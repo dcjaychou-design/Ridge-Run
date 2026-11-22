@@ -1,12 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  CURRENT_TERRAIN_VERSION,
   DAILY_FIRST_BOUNTY,
   DAILY_RECORD_BOUNTY,
+  LEGACY_TERRAIN_VERSION,
   VEHICLE_ORDER,
 } from "../src/constants.ts";
 import {
   dailySeedFor,
+  dailyTerrainVersionFor,
   dailyVehicleFor,
   fairUpgrades,
   refreshDaily,
@@ -71,21 +74,21 @@ test("settleDaily awards first completion, record bonus, and supports pre-rollov
   save.dailyDate = "2026-11-15";
 
   // Under thresholds: sets dailyBest, zero bounty
-  const r1 = settleDaily(save, 120);
+  const r1 = settleDaily(save, "2026-11-15", 120);
   assert.equal(r1.dailyRecord, true);
   assert.equal(r1.firstClaim, false);
   assert.equal(r1.bounty, 0);
   assert.equal(save.dailyBest, 120);
 
   // Beats previous best and passes 200m + first >150m claim: earns both bounties
-  const r2 = settleDaily(save, 240);
+  const r2 = settleDaily(save, "2026-11-15", 240);
   assert.equal(r2.dailyRecord, true);
   assert.equal(r2.firstClaim, true);
   assert.equal(r2.bounty, DAILY_FIRST_BOUNTY + DAILY_RECORD_BOUNTY);
   assert.equal(save.dailyBest, 240);
 
   // Slower run: no record, no duplicate first claim
-  const r3 = settleDaily(save, 190);
+  const r3 = settleDaily(save, "2026-11-15", 190);
   assert.equal(r3.dailyRecord, false);
   assert.equal(r3.firstClaim, false);
   assert.equal(r3.bounty, 0);
@@ -95,6 +98,26 @@ test("settleDaily awards first completion, record bonus, and supports pre-rollov
   assert.equal(refreshDaily(save, "2026-11-16"), true);
   assert.equal(save.dailyBest, 0);
   assert.equal(save.dailyFirstClaimed, false);
+});
+
+test("daily payout uses the launch board and refuses to credit a different date", () => {
+  const save = defaultSave();
+  const launchDate = "2026-11-22";
+  const nextDate = "2026-11-23";
+  assert.equal(dailyTerrainVersionFor(launchDate), LEGACY_TERRAIN_VERSION);
+  assert.equal(dailyTerrainVersionFor(nextDate), CURRENT_TERRAIN_VERSION);
+  refreshDaily(save, launchDate);
+  save.dailyBest = 200;
+  save.dailyFirstClaimed = true;
+
+  const settlement = settleDaily(save, launchDate, 240);
+  assert.deepEqual(settlement, { dailyRecord: true, firstClaim: false, bounty: DAILY_RECORD_BOUNTY });
+  assert.equal(save.dailyBest, 240);
+
+  refreshDaily(save, nextDate);
+  const nextBoard = { ...save };
+  assert.deepEqual(settleDaily(save, launchDate, 360), { dailyRecord: false, firstClaim: false, bounty: 0 });
+  assert.deepEqual(save, nextBoard);
 });
 
 test("missions roll without duplicate kinds and scale tier every 5 completions", () => {

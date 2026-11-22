@@ -1,13 +1,12 @@
 import type { AudioController } from "../audio/AudioController";
 import { VEHICLES } from "../constants";
-import { dailySeedFor, dailyVehicleFor, refreshDaily, seedHex, utcDateKey } from "../daily";
+import { dailySeedFor, dailyVehicleFor, seedHex, utcDateKey } from "../daily";
 import {
   challengeFromHash,
   decodeChallengeCode,
   encodeGhostCode,
 } from "../ghost/GhostSystem";
-import { getSaveReport, persistSave } from "../storage";
-import type { GameSave, GhostRecord, RunMode, VehicleId } from "../types";
+import type { GameSave, GhostRecord, RunMode, TerrainVersion, VehicleId } from "../types";
 import { byId } from "./dom";
 import type { HudController } from "./HudController";
 import type { Overlays } from "./Overlays";
@@ -28,6 +27,7 @@ export interface RunSummary {
   highestStunt: string;
   runCoins: number;
   seed: number;
+  terrainVersion: TerrainVersion;
   dateKey: string;
   stageCount: number;
   challengeCode: string;
@@ -189,16 +189,11 @@ export class ChallengeController {
 
   updateModeUi(): void {
     const { save } = this.deps;
-    const today = utcDateKey();
-    if (save.dailyDate !== today) {
-      if (refreshDaily(save, today) && !getSaveReport().preserveRawPrimary) {
-        persistSave(save, true);
-      }
-    }
-    const seed = dailySeedFor(save.dailyDate || today);
+    const dateKey = save.dailyDate || utcDateKey();
+    const seed = dailySeedFor(dateKey);
     const vehicle = VEHICLES[dailyVehicleFor(seed)];
     const bestLine = save.dailyBest > 0 ? ` · 今日最佳 ${save.dailyBest}m` : "";
-    this.dailyBtnMeta.textContent = `${save.dailyDate || today} · #${vehicle.number} ${vehicle.name}${bestLine}`;
+    this.dailyBtnMeta.textContent = `${dateKey} · #${vehicle.number} ${vehicle.name}${bestLine}`;
 
     if (this.loaded) {
       const daily = this.loaded.mode === "daily";
@@ -321,6 +316,7 @@ export class ChallengeController {
         mode: summary.mode,
         modeLabel: summary.modeLabel,
         seed: summary.seed,
+        terrainVersion: summary.terrainVersion,
         dateKey: summary.dateKey,
         record: summary.record,
         dailyRecord: summary.dailyRecord,

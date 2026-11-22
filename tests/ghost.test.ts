@@ -1,9 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  CURRENT_TERRAIN_VERSION,
+  FIRST_TERRAIN_CHANGE_DISTANCE,
   GHOST_CODE_PREFIX,
   GHOST_MAX_FRAMES,
   GHOST_SAMPLE_INTERVAL,
+  LEGACY_TERRAIN_VERSION,
   MAX_GHOST_DISTANCE,
   START_X,
   VEHICLE_ORDER,
@@ -16,16 +19,20 @@ import {
   decodeChallengeCode,
   encodeChallengeCode,
   ghostProgress,
+  ghostTerrainVersion,
   sanitizeGhostRecord,
 } from "../src/ghost/GhostSystem.ts";
 import {
   embedChallengeInPng,
   extractChallengeFromPng,
 } from "../src/ui/PosterGenerator.ts";
+import { createTerrainSampler } from "../src/physics/terrain.ts";
 import type { GhostRecord } from "../src/types.ts";
 
-function buildLegacyWireCode(options: {
-  wireVersion: 1 | 2;
+function buildWireFixture(options: {
+  wireVersion: 1 | 2 | 3 | 4;
+  durationMs?: number;
+  terrainVersion?: number;
   mode: "standard" | "daily";
   seed: number;
   vehicleId: "rally" | "moto" | "truck";
@@ -66,10 +73,12 @@ function buildLegacyWireCode(options: {
   u8(options.mode === "daily" ? 1 : 0);
   u32(options.seed);
   u8(VEHICLE_ORDER.indexOf(options.vehicleId));
-  if (options.wireVersion === 2) u16(options.stride);
+  if (options.wireVersion >= 2) u16(options.stride);
   else u8(options.stride);
   u32(options.distance);
   u16(options.frames.length);
+  if (options.wireVersion >= 3) u32(options.durationMs ?? 0);
+  if (options.wireVersion === 4) u8(options.terrainVersion ?? CURRENT_TERRAIN_VERSION);
 
   if (options.mode === "daily") {
     const dk = options.dateKey ?? "2026-11-15";
@@ -201,7 +210,7 @@ test("decodes legacy v1 and v2 wire challenge codes", () => {
     { x: START_X + 12, y: 0.9, angle: 0.02 },
   ];
 
-  const v1Code = buildLegacyWireCode({
+  const v1Code = buildWireFixture({
     wireVersion: 1,
     mode: "standard",
     seed: 0,
@@ -216,11 +225,13 @@ test("decodes legacy v1 and v2 wire challenge codes", () => {
   assert.equal(decodedV1.stride, 2);
   assert.equal(decodedV1.distance, 12);
   assert.equal(decodedV1.duration, undefined);
+  assert.equal(ghostTerrainVersion(decodedV1), LEGACY_TERRAIN_VERSION);
+  assert.equal(encodeChallengeCode(decodedV1), v1Code);
 
   const v2Date = "2026-11-12";
   const v2Seed = dailySeedFor(v2Date);
   const v2Vehicle = dailyVehicleFor(v2Seed);
-  const v2Code = buildLegacyWireCode({
+  const v2Code = buildWireFixture({
     wireVersion: 2,
     mode: "daily",
     seed: v2Seed,
@@ -235,12 +246,78 @@ test("decodes legacy v1 and v2 wire challenge codes", () => {
   assert.equal(decodedV2.mode, "daily");
   assert.equal(decodedV2.stride, 512);
   assert.equal(decodedV2.dateKey, v2Date);
+  assert.equal(ghostTerrainVersion(decodedV2), LEGACY_TERRAIN_VERSION);
+  assert.equal(encodeChallengeCode(decodedV2), v2Code);
 
   // Also test hash extraction with % encoding and surrounding URL
   const hashRecord = challengeFromHash(`#challenge=${encodeURIComponent(v1Code)}`);
   assert.ok(hashRecord);
   assert.equal(hashRecord.distance, 12);
   assert.equal(challengeFromHash("#challenge=RR2.INVALID!!"), null);
+});
+
+test("v3 stays on its original route and v4 round-trips the selected route and finish time", () => {
+  const frames = [
+    { x: START_X, y: -0.8, angle: 0 },
+    { x: START_X + 4, y: -1, angle: 0.05 },
+    { x: START_X + 7, y: -0.8, angle: 0.08 },
+  ];
+  const fixture = { stride: 2, distance: 7, durationMs: 573, frames };
+  const v3 = buildWireFixture({ ...fixture, wireVersion: 3, mode: "standard", seed: 0, vehicleId: "rally" });
+  const legacy = decodeChallengeCode(v3);
+  assert.ok(legacy);
+  assert.equal(ghostTerrainVersion(legacy), LEGACY_TERRAIN_VERSION);
+  assert.equal(encodeChallengeCode(legacy), v3);
+
+  const dateKey = "2026-11-23";
+  const seed = dailySeedFor(dateKey);
+  const daily = { ...fixture, wireVersion: 4, mode: "daily", seed, vehicleId: dailyVehicleFor(seed), dateKey } as const;
+  const v4 = buildWireFixture(daily);
+  const current = decodeChallengeCode(v4);
+  assert.ok(current);
+  assert.equal(current.dateKey, dateKey);
+  assert.equal(current.terrainVersion, CURRENT_TERRAIN_VERSION);
+  assert.equal(current.duration, 0.573);
+  assert.equal(encodeChallengeCode(current), v4);
+  assert.deepEqual(sanitizeGhostRecord(JSON.parse(JSON.stringify(current))), current);
+  assert.equal(new GhostPlayback(current).sample(0.572).finished, false);
+  assert.deepEqual(new GhostPlayback(current).sample(0.573), { ...frames[2], vx: 0, finished: true });
+  assert.equal(decodeChallengeCode(buildWireFixture({ ...daily, terrainVersion: 99 })), null);
+  assert.equal(decodeChallengeCode(buildWireFixture({ ...daily, wireVersion: 4, seed: seed ^ 1 })), null);
+  assert.equal(sanitizeGhostRecord({ ...current, terrainVersion: "2" }), null);
+});
+
+test("legacy PB projection preserves route-relative clearance, progress and the saved samples", () => {
+  const legacy = createTerrainSampler(0, LEGACY_TERRAIN_VERSION);
+  const current = createTerrainSampler(0, CURRENT_TERRAIN_VERSION);
+  const seam = START_X + FIRST_TERRAIN_CHANGE_DISTANCE;
+  const frames = [START_X, START_X + FIRST_TERRAIN_CHANGE_DISTANCE / 2, seam - 1, seam + 1].map((x) => ({
+    x,
+    y: legacy.heightAt(x) - 0.8,
+    angle: Math.atan(legacy.slopeAt(x)),
+  }));
+  const code = buildWireFixture({
+    wireVersion: 3, mode: "standard", seed: 0, vehicleId: "rally",
+    stride: 400, distance: FIRST_TERRAIN_CHANGE_DISTANCE + 1, durationMs: 122_000, frames,
+  });
+  const record = decodeChallengeCode(code);
+  assert.ok(record);
+  const native = new GhostPlayback(record);
+  const adapted = new GhostPlayback(record, current);
+  assert.deepEqual(adapted.sample(0), native.sample(0));
+  const sourceFinish = native.sample(122);
+  const displayFinish = adapted.sample(122);
+  assert.equal(sourceFinish.x, seam + 1);
+  assert.equal(displayFinish.x, sourceFinish.x);
+  assert.equal(displayFinish.finished, true);
+  assert.equal(displayFinish.vx, 0);
+  assert.ok(Math.abs(displayFinish.y - (current.heightAt(seam + 1) - 0.8)) < 0.06);
+  assert.ok(Math.abs(displayFinish.angle - Math.atan(current.slopeAt(seam + 1))) < 0.006);
+  const before = adapted.sample(120.999);
+  const after = adapted.sample(121.001);
+  assert.ok(Math.abs(before.y - after.y) < 0.001);
+  assert.equal(ghostProgress(record, displayFinish), record.distance);
+  assert.equal(encodeChallengeCode(record), code);
 });
 
 test("rejects corrupt, truncated, mismatched, and implausible challenge codes", () => {
@@ -296,10 +373,15 @@ test("poster PNG tEXt chunk embeds and extracts full challenge code losslessly",
     0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0, 144, 119, 83, 222,
     0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
   ]);
-  const code = "RR2.TEST_CHALLENGE_CODE_12345";
+  const recorder = new GhostRecorder();
+  recorder.reset({ mode: "standard", seed: 0, vehicleId: "rally", terrainVersion: CURRENT_TERRAIN_VERSION });
+  recorder.tick(0.15, START_X, 0, 0);
+  recorder.tick(0.15, START_X + 4, -0.8, 0);
+  const code = encodeChallengeCode(recorder.finish(4, START_X + 4, -0.8, 0)!);
   const embedded = embedChallengeInPng(minimalPng, code);
   assert.ok(embedded.length > minimalPng.length);
   assert.equal(extractChallengeFromPng(embedded), code);
+  assert.equal(decodeChallengeCode(extractChallengeFromPng(embedded)!)?.terrainVersion, CURRENT_TERRAIN_VERSION);
   assert.equal(extractChallengeFromPng(minimalPng), null);
   assert.equal(extractChallengeFromPng(new Uint8Array([1, 2, 3, 4])), null);
 });

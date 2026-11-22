@@ -1,0 +1,357 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  CURRENT_TERRAIN_VERSION,
+  DAILY_RECORD_BOUNTY,
+  GOAL_STEP,
+  LEGACY_TERRAIN_VERSION,
+  SAVE_KEY,
+  START_X,
+} from "../src/constants.ts";
+import { decodeChallengeCode, GhostRecorder, encodeGhostCode } from "../src/ghost/GhostSystem.ts";
+import { VehiclePhysics } from "../src/physics/VehiclePhysics.ts";
+import { getWorldTerrainVersion } from "../src/physics/terrain.ts";
+import { acquireSaveWriter, releaseSaveWriter } from "../src/storage.ts";
+import type { GameSave } from "../src/types.ts";
+
+class Events {
+  private listeners = new Map<string, Array<(event: Event) => void>>();
+
+  addEventListener(type: string, callback: (event: Event) => void): void {
+    const list = this.listeners.get(type) ?? [];
+    list.push(callback);
+    this.listeners.set(type, list);
+  }
+
+  dispatch(type: string, properties: Record<string, unknown> = {}): Event {
+    const event = new Event(type, { cancelable: true });
+    for (const [key, value] of Object.entries({ target: this, currentTarget: this, ...properties })) {
+      Object.defineProperty(event, key, { value });
+    }
+    for (const callback of this.listeners.get(type) ?? []) callback(event);
+    return event;
+  }
+}
+
+function browserFixture() {
+  let paints = 0;
+  let reducedMotion = true;
+  let instant = Date.parse("2026-11-22T23:59:58Z");
+  const storage = new Map([[SAVE_KEY, JSON.stringify({
+    dailyDate: "2026-11-22", dailyBest: 200, dailyFirstClaimed: true,
+    missions: [
+      { id: "wheelie-3.5", kind: "wheelie", target: 3.5, reward: 50, progress: 0, done: false },
+      { id: "distance-300", kind: "distance", target: 300, reward: 35, progress: 0, done: false },
+      { id: "stage-500", kind: "stage", target: 500, reward: 45, progress: 0, done: false },
+    ],
+  })]]);
+  const noop = () => {};
+  const gradient = { addColorStop: noop };
+  const query = Object.defineProperty(new Events(), "matches", { get: () => reducedMotion });
+  const raf = new Map<number, FrameRequestCallback>();
+  const timers = new Map<number, () => void>();
+  let nextId = 1;
+  let timestamp = 100;
+
+  class Element extends Events {
+    private classes = new Set<string>();
+    readonly classList = {
+      add: (name: string) => this.classes.add(name),
+      remove: (name: string) => this.classes.delete(name),
+      contains: (name: string) => this.classes.has(name),
+      toggle: (name: string, on: boolean) => on ? this.classes.add(name) : this.classes.delete(name),
+    };
+    readonly tagName: string;
+    readonly style = { setProperty: noop };
+    readonly dataset = {};
+    readonly isConnected = true;
+    readonly offsetWidth = 20;
+    readonly values = new Map<string, string>();
+    textContent = "";
+    innerHTML = "";
+    value = "";
+    hidden = false;
+    inert = false;
+    width = 1200;
+    height = 630;
+
+    readonly id: string;
+
+    constructor(id = "") {
+      super();
+      this.id = id;
+      this.tagName = id.endsWith("Btn") ? "BUTTON" : id.endsWith("Range") ? "INPUT" : "DIV";
+      if (id.endsWith("Overlay")) this.classes.add("is-hidden");
+    }
+
+    getContext() {
+      const context = {
+        getTransform: () => ({ a: 1, b: 0 }),
+        createLinearGradient: () => gradient,
+        createRadialGradient: () => gradient,
+        createPattern: () => null,
+        createImageData: (width: number, height: number) => ({ data: new Uint8ClampedArray(width * height * 4) }),
+        measureText: (text: string) => ({ width: text.length * 8 }),
+        setTransform: this.id === "scene" ? () => paints++ : noop,
+      };
+      return new Proxy(context, { get: (target, key) => Reflect.get(target, key) ?? noop });
+    }
+
+    setAttribute(key: string, value: string) { this.values.set(key, value); }
+    removeAttribute(key: string) { this.values.delete(key); }
+    closest(selector: string) {
+      if (selector === ".hud-tools") return ["muteBtn", "fovBtn", "pauseBtn"].includes(this.id) ? this : null;
+      return (this.classes.has("is-hidden") || this.inert) ? this : null;
+    }
+    querySelector() { return new Element(); }
+    querySelectorAll(selector: string) {
+      return selector === ".upgrade-pip" ? Array.from({ length: 10 }, () => new Element()) : [];
+    }
+    appendChild(child: Element) { return child; }
+    contains(other: Element) { return this === other; }
+    focus() { document.activeElement = this; }
+    blur() { if (document.activeElement === this) document.activeElement = document.body; }
+    click(detail = 0) { return this.dispatch("click", { detail }); }
+  }
+
+  const nodes = new Map<string, Element>();
+  const node = (id: string) => {
+    if (!nodes.has(id)) nodes.set(id, new Element(id));
+    return nodes.get(id)!;
+  };
+  const body = node("body");
+  const document = Object.assign(new Events(), {
+    body, activeElement: body, hidden: false,
+    createElement: (tag: string) => new Element(tag), getElementById: node,
+  });
+  const window = Object.assign(new Events(), {
+    innerWidth: 390, innerHeight: 844, devicePixelRatio: 2,
+    matchMedia: () => query,
+    setTimeout(callback: () => void, delay = 0) {
+      const id = nextId++;
+      // Keep focus restoration controllable. Toast expiration is irrelevant here.
+      if (delay < 100) timers.set(id, callback);
+      return id;
+    },
+    clearTimeout: (id: number) => timers.delete(id),
+    setInterval: noop,
+  });
+  const RealDate = Date;
+  const location = { href: "https://ridge-run.test/", hash: "" };
+  const globals = {
+    document, window, location, HTMLElement: Element,
+    performance: { now: () => timestamp },
+    Path2D: class { moveTo() {} lineTo() {} closePath() {} },
+    Date: class extends RealDate {
+      constructor(...args: [string?]) { super(args.length ? args[0]! : instant); }
+      static now() { return instant; }
+    },
+    localStorage: {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => storage.set(key, value),
+    },
+    requestAnimationFrame(callback: FrameRequestCallback) { raf.set(nextId, callback); return nextId++; },
+    cancelAnimationFrame(id: number) { raf.delete(id); },
+  };
+  const original = new Map(Object.keys(globals).map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+  for (const [key, value] of Object.entries(globals)) {
+    Object.defineProperty(globalThis, key, { configurable: true, value });
+  }
+  return {
+    body, document, node, window, location,
+    tick(ms = 1000 / 60 + 0.001) {
+      const before = paints;
+      timestamp += ms;
+      for (const [id, callback] of [...raf]) if (raf.delete(id)) callback(timestamp);
+      return { paints: paints - before, pending: raf.size };
+    },
+    focusTimers() {
+      for (const [id, callback] of [...timers]) if (timers.delete(id)) callback();
+    },
+    key(code: string, target = document.activeElement) {
+      return window.dispatch("keydown", { code, target, repeat: false });
+    },
+    keyUp(code: string) { window.dispatch("keyup", { code }); },
+    setReduced(value: boolean) { reducedMotion = value; query.dispatch("change"); },
+    advanceClock(ms: number) { instant += ms; },
+    save: (): GameSave => JSON.parse(storage.get(SAVE_KEY)!),
+    restore() {
+      for (const [key, descriptor] of original) {
+        if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+        else Reflect.deleteProperty(globalThis, key);
+      }
+    },
+  };
+}
+
+test("game entry coalesces end and restart frames, keeps UTC entry dates and routes focused buttons", async () => {
+  const h = browserFixture();
+  const originalSolve = VehiclePhysics.prototype.solve;
+  let forceFinish = false;
+  let balancing = false;
+  let balancedSteps = 0;
+  let steps = 0;
+  let gasSteps = 0;
+  VehiclePhysics.prototype.solve = function (dt, input) {
+    assert.equal(dt, GOAL_STEP);
+    steps++;
+    if (input.throttle) gasSteps++;
+    if (forceFinish) {
+      this.car.crashed = true;
+      this.car.crashTimer = 10;
+    } else if (balancing) {
+      balancedSteps++;
+      this.car.angle = -0.5;
+      this.car.vx = 5;
+      this.car.contact[0] = true;
+      this.car.contactCount = 1;
+    } else {
+      this.car.x = Math.min(START_X + 240.2, this.car.x + 36 * dt);
+      this.car.y = -15;
+    }
+    return { wasGrounded: balancing, grounded: balancing, wasWheelGrounded: balancing, wheelGrounded: balancing,
+      bodyContact: false, crashed: false, impacts: [] };
+  };
+
+  try {
+    await acquireSaveWriter(null);
+    await import("../src/main.ts");
+    assert.deepEqual(h.tick(), { paints: 1, pending: 0 });
+    h.node("dailyBtn").click();
+    assert.equal(getWorldTerrainVersion(), LEGACY_TERRAIN_VERSION);
+    assert.equal(h.tick().paints, 1);
+    for (let i = 0; i < 20; i++) h.tick();
+    const firstRunDistance = h.node("distanceValue").textContent;
+    assert.ok(Number(firstRunDistance) > 0);
+    h.key("KeyR", h.body);
+    h.keyUp("KeyR");
+    assert.equal(h.node("distanceValue").textContent, firstRunDistance);
+    assert.match(h.node("toastMain").textContent, /再按一次 R/);
+    h.key("KeyR", h.body);
+    h.keyUp("KeyR");
+    assert.equal(h.node("distanceValue").textContent, "0");
+    const initialSteps = steps;
+    for (let i = 0; i < 410; i++) assert.equal(h.tick().paints, 1);
+    assert.equal(steps - initialSteps, 820);
+
+    h.advanceClock(5000);
+    h.location.hash = "#challenge=invalid";
+    h.window.dispatch("hashchange");
+    assert.equal(h.save().dailyDate, "2026-11-22");
+    assert.equal(h.save().dailyFirstClaimed, true);
+    forceFinish = true;
+    assert.deepEqual(h.tick(), { paints: 1, pending: 1 });
+    assert.deepEqual(h.tick(), { paints: 1, pending: 1 });
+    assert.equal(h.node("resultBounty").textContent, `+${DAILY_RECORD_BOUNTY}`);
+    assert.equal(h.save().dailyBest, 240);
+    assert.equal(h.save().dailyGhost?.dateKey, "2026-11-22");
+    assert.equal(decodeChallengeCode(h.node("posterCodeOutput").value)?.dateKey, "2026-11-22");
+    h.window.dispatch("hashchange");
+    assert.equal(h.save().dailyDate, "2026-11-22");
+
+    forceFinish = false;
+    h.node("againBtn").click();
+    assert.deepEqual(h.tick(), { paints: 1, pending: 1 });
+    assert.equal(h.save().dailyDate, "2026-11-23");
+    assert.equal(h.save().dailyBest, 0);
+    assert.equal(getWorldTerrainVersion(), CURRENT_TERRAIN_VERSION);
+
+    const mute = h.node("muteBtn");
+    mute.focus();
+    assert.equal(h.key("Enter").defaultPrevented, false);
+    assert.equal(h.key("Space").defaultPrevented, false);
+    h.tick();
+    assert.equal(gasSteps, 0);
+    mute.click(0);
+    assert.equal(h.document.activeElement, mute);
+    mute.click(1);
+    assert.equal(h.document.activeElement, h.body);
+    assert.equal(h.key("Space").defaultPrevented, true);
+    h.tick();
+    assert.ok(gasSteps > 0);
+    h.keyUp("Space");
+
+    const gasPedal = h.node("gasBtn");
+    const brakePedal = h.node("brakeBtn");
+    gasPedal.dispatch("pointerdown", { pointerId: 1 });
+    gasPedal.dispatch("pointerdown", { pointerId: 2 });
+    brakePedal.dispatch("pointerdown", { pointerId: 3 });
+    const beforePedals = gasSteps;
+    h.tick();
+    assert.equal(gasSteps, beforePedals, "both pedals keep ground braking priority");
+    brakePedal.dispatch("pointercancel", { pointerId: 3 });
+    gasPedal.dispatch("lostpointercapture", { pointerId: 1 });
+    h.tick();
+    assert.ok(gasSteps > beforePedals, "releasing one finger must retain the other");
+    assert.equal(gasPedal.classList.contains("is-pressed"), true);
+    h.window.dispatch("blur");
+    const afterBlur = gasSteps;
+    h.tick();
+    assert.equal(gasSteps, afterBlur);
+    assert.equal(gasPedal.classList.contains("is-pressed"), false);
+
+    const pause = h.node("pauseBtn");
+    pause.focus();
+    assert.equal(h.key("NumpadEnter").defaultPrevented, false);
+    pause.click(0);
+    h.focusTimers();
+    assert.equal(h.document.activeElement, h.node("resumeBtn"));
+    const beforePause = steps;
+    assert.deepEqual(h.tick(), { paints: 1, pending: 0 });
+    assert.deepEqual(h.tick(10_000), { paints: 0, pending: 0 });
+    h.node("resumeBtn").click();
+    h.focusTimers();
+    assert.equal(h.document.activeElement, pause);
+    h.tick();
+    assert.equal(steps, beforePause);
+    h.tick();
+    assert.equal(steps, beforePause + 2);
+
+    h.document.hidden = true;
+    h.document.dispatch("visibilitychange");
+    assert.deepEqual(h.tick(10_000), { paints: 0, pending: 0 });
+    h.document.hidden = false;
+    h.document.dispatch("visibilitychange");
+    assert.deepEqual(h.tick(), { paints: 1, pending: 0 });
+    h.node("pauseHomeBtn").click();
+    assert.deepEqual(h.tick(), { paints: 1, pending: 0 });
+    h.setReduced(false);
+    assert.deepEqual(h.tick(), { paints: 1, pending: 1 });
+    h.setReduced(true);
+    assert.deepEqual(h.tick(), { paints: 1, pending: 0 });
+
+    const recorder = new GhostRecorder();
+    recorder.reset({ mode: "standard", seed: 0, vehicleId: "rally" });
+    recorder.tick(0.15, START_X, 0, 0);
+    recorder.tick(0.15, START_X + 4, -0.8, 0);
+    h.location.hash = `#challenge=${encodeGhostCode(recorder.finish(4, START_X + 4, -0.8, 0)!)}`;
+    h.window.dispatch("hashchange");
+    h.node("challengeStartBtn").click();
+    assert.equal(getWorldTerrainVersion(), LEGACY_TERRAIN_VERSION);
+    h.location.hash = "";
+    h.window.dispatch("hashchange");
+    h.key("Escape", h.body);
+    h.node("pauseRestartBtn").click();
+    assert.equal(getWorldTerrainVersion(), LEGACY_TERRAIN_VERSION);
+    assert.match(h.node("modeChip").textContent, /战书/);
+
+    h.tick();
+    balancing = true;
+    const tickMs = GOAL_STEP * 1000 + 0.0001;
+    const targetSteps = Math.round(3.5 / GOAL_STEP);
+    for (let i = 0; i < targetSteps - 1; i++) h.tick(tickMs);
+    assert.equal(balancedSteps, targetSteps - 1);
+    assert.equal(h.save().missions[0]?.done, false);
+    h.tick(tickMs);
+    assert.equal(balancedSteps, targetSteps);
+    assert.equal(h.save().missions[0]?.done, true);
+    assert.equal(h.save().missions[0]?.progress, 3.5);
+    const afterClaim = h.save().coins;
+    h.tick(tickMs);
+    assert.equal(h.save().coins, afterClaim);
+  } finally {
+    VehiclePhysics.prototype.solve = originalSolve;
+    releaseSaveWriter();
+    h.restore();
+  }
+});

@@ -1,9 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { STAGE_LENGTH, START_X } from "../src/constants.ts";
+import {
+  BIOME_PERIOD,
+  CURRENT_TERRAIN_VERSION,
+  FIRST_TERRAIN_CHANGE_DISTANCE,
+  LEGACY_TERRAIN_VERSION,
+  STAGE_LENGTH,
+  START_X,
+  TERRAIN_LOOP_BOOST_RAMP,
+} from "../src/constants.ts";
 import { generateChunkItems } from "../src/items.ts";
 import { stageInfoAt } from "../src/physics/biomes.ts";
-import { setWorldSeed } from "../src/physics/terrain.ts";
+import { createTerrainSampler, getWorldSeed, getWorldTerrainVersion, heightAt, setWorldSeed } from "../src/physics/terrain.ts";
 import type { Item } from "../src/types.ts";
 
 test("chunk items avoid overlap and space fuel evenly after launch", () => {
@@ -63,4 +71,37 @@ test("stageInfoAt formats multi-loop global stage numbers continuously", () => {
   assert.equal(s10.index, 1);
   assert.equal(s10.cycle, 2);
   assert.equal(s10.stageLabel, "STAGE 10");
+});
+
+
+test("new terrain joins successive loops without height or slope jumps", () => {
+  const epsilon = 0.0001;
+  for (const seed of [0, 1234, 987654321]) {
+    const legacy = createTerrainSampler(seed, LEGACY_TERRAIN_VERSION);
+    const smooth = createTerrainSampler(seed, CURRENT_TERRAIN_VERSION);
+    for (let loop = 1; loop <= 10; loop++) {
+      const seam = START_X + loop * BIOME_PERIOD;
+      assert.ok(Math.abs(smooth.heightAt(seam + epsilon) - smooth.heightAt(seam - epsilon)) < 0.001);
+      assert.ok(Math.abs(smooth.slopeAt(seam + epsilon) - smooth.slopeAt(seam - epsilon)) < 0.001);
+      const afterRamp = seam + TERRAIN_LOOP_BOOST_RAMP;
+      assert.ok(Math.abs(smooth.heightAt(afterRamp) - legacy.heightAt(afterRamp)) < 1e-12);
+    }
+    for (let distance = 0; distance < FIRST_TERRAIN_CHANGE_DISTANCE; distance += 17) {
+      assert.equal(smooth.heightAt(START_X + distance), legacy.heightAt(START_X + distance));
+    }
+  }
+});
+
+test("isolated old-route sampler preserves known heights and leaves live world selection alone", () => {
+  const firstSeam = START_X + FIRST_TERRAIN_CHANGE_DISTANCE;
+  try {
+    setWorldSeed(1234, CURRENT_TERRAIN_VERSION);
+    const before = heightAt(firstSeam);
+    const historical = createTerrainSampler(0, LEGACY_TERRAIN_VERSION);
+    assert.ok(Math.abs(historical.heightAt(firstSeam - 0.0001) - -6.89533) < 0.00001);
+    assert.ok(Math.abs(historical.heightAt(firstSeam + 0.0001) - -6.26845) < 0.00001);
+    assert.equal(getWorldSeed(), 1234);
+    assert.equal(getWorldTerrainVersion(), CURRENT_TERRAIN_VERSION);
+    assert.equal(heightAt(firstSeam), before);
+  } finally { setWorldSeed(0); }
 });

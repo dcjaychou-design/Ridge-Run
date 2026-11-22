@@ -88,6 +88,7 @@
         </div>
         <span class="combo-chip" id="comboChip" hidden>COMBO <b>×<span id="comboValue">1</span></b></span>
       </div>
+      <span class="save-status save-status--hud" id="hudSaveStatus" hidden>仅暂存</span>
     </div>
   </header>
 
@@ -123,7 +124,7 @@
               <path d="M10 19.1a2.1 2.1 0 0 0 4 0"/>
             </svg>
           </span>
-          <span class="notice-btn-copy"><strong>山脊公报</strong><small id="noticeVersion">v2.7.0</small></span>
+          <span class="notice-btn-copy"><strong>山脊公报</strong><small id="noticeVersion">v2.7.1</small></span>
           <span class="notice-dot" id="noticeDot" hidden></span>
         </button>
         <div class="record is-empty"><span>个人最佳距离</span><strong id="introBest" class="is-empty">尚无</strong><small>M</small></div>
@@ -167,6 +168,7 @@
           <span class="home-balance" title="累计金币"><span class="coin-mark" aria-hidden="true"></span><b id="homeCoinsValue">0</b><small>金币</small></span>
           <span class="press-hint">按 ENTER 开始</span>
         </div>
+        <p class="save-status save-status--home" id="homeSaveStatus" role="status" hidden></p>
 
         <div class="mode-row">
           <button class="mode-card" id="dailyBtn" type="button">
@@ -439,6 +441,6 @@
 
   <noscript><div style="position:absolute;inset:0;display:grid;place-items:center;background:#071511;color:#f4e8d2;font-family:sans-serif;z-index:99">这个游戏需要启用 JavaScript。</div></noscript>
 </div>
-<script type="module" src="/src/main.ts"></script>
+<script type="module" src="/src/bootstrap.ts"></script>
 </body>
 </html>

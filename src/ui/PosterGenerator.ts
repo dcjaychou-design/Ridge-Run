@@ -1,12 +1,12 @@
 import { STAGE_LENGTH, START_X, VEHICLES } from "../constants";
 import { seedHex } from "../daily";
 import { biomePaletteAt, stageInfoAt } from "../physics/biomes";
-import { heightAt, slopeAt } from "../physics/terrain";
+import { createTerrainSampler, type TerrainSampler } from "../physics/terrain";
 import { SkyRenderer } from "../render/SkyRenderer";
 import { MountainRenderer } from "../render/MountainRenderer";
 import { pine } from "../render/scenery";
 import { VehicleRenderer } from "../render/VehicleRenderer";
-import type { BiomePalette, RunMode, StageInfo, VehicleId } from "../types";
+import type { BiomePalette, RunMode, StageInfo, TerrainVersion, VehicleId } from "../types";
 import { clamp, hash, mixHex, roundRect, withAlpha } from "../utils";
 import { byId } from "./dom";
 
@@ -194,6 +194,7 @@ export interface PosterData {
   mode: RunMode;
   modeLabel: string;
   seed: number;
+  terrainVersion: TerrainVersion;
   dateKey: string;
   record: boolean;
   dailyRecord: boolean;
@@ -274,6 +275,7 @@ export class PosterGenerator {
     const palette = biomePaletteAt(data.distance);
     const stage = stageInfoAt(data.distance);
     const finalX = START_X + data.distance;
+    const terrain = createTerrainSampler(data.seed, data.terrainVersion);
     const groundY = 505;
 
     ctx.save();
@@ -282,9 +284,9 @@ export class PosterGenerator {
       view: { x: finalX, y: 0, scale: 30 }, time: 18, stage, palette };
     this.sky.draw(rc);
     this.mountains.draw(rc, finalX);
-    this.drawForeground(ctx, palette, finalX, groundY);
+    this.drawForeground(ctx, palette, terrain, finalX, groundY);
     this.drawDataScrim(ctx);
-    this.drawVehicle(ctx, data, finalX, groundY);
+    this.drawVehicle(ctx, data, terrain, finalX, groundY);
     this.drawHeader(ctx, data);
     this.drawDistance(ctx, data);
     this.drawStats(ctx, data);
@@ -297,13 +299,14 @@ export class PosterGenerator {
   private drawForeground(
     ctx: CanvasRenderingContext2D,
     p: BiomePalette,
+    terrain: TerrainSampler,
     finalX: number,
     groundY: number,
   ): void {
-    const baseHeight = heightAt(finalX);
+    const baseHeight = terrain.heightAt(finalX);
     const worldAt = (px: number): number => finalX + (px - 790) / 30;
     const screenAt = (px: number): number =>
-      posterTerrainScreenY(groundY, heightAt(worldAt(px)), baseHeight);
+      posterTerrainScreenY(groundY, terrain.heightAt(worldAt(px)), baseHeight);
 
     const path = (): void => {
       ctx.beginPath();
@@ -394,6 +397,7 @@ export class PosterGenerator {
   private drawVehicle(
     ctx: CanvasRenderingContext2D,
     data: PosterData,
+    terrain: TerrainSampler,
     finalX: number,
     groundY: number,
   ): void {
@@ -401,7 +405,7 @@ export class PosterGenerator {
     const scale = 380 / config.displayLength;
     const x = 790;
     const y = groundY - scale * (config.wheelRadius + config.wheelLocalY) + 3;
-    const angle = Math.atan(slopeAt(finalX)) * 0.45 - 0.025;
+    const angle = Math.atan(terrain.slopeAt(finalX)) * 0.45 - 0.025;
     const accent = config.accent;
 
     ctx.save();

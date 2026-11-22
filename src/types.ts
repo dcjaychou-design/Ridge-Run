@@ -23,6 +23,8 @@ export type GhostMode = "standard" | "daily";
 
 export type GhostKind = "pb" | "rival";
 
+export type TerrainVersion = 1 | 2;
+
 /**
  * A compressed run replay. `frames` stores `[x, y, angle]` triplets: the
  * first is absolute in quantised units (0.1 m / 0.01 rad), every later frame
@@ -33,6 +35,7 @@ export interface GhostRecord {
   version: 1;
   mode: GhostMode;
   seed: number;
+  terrainVersion?: TerrainVersion;
   dateKey?: string;
   vehicleId: VehicleId;
   distance: number;

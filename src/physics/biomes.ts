@@ -381,7 +381,7 @@ interface StageProfile {
 
 const profileCache = new Map<number, StageProfile>();
 
-// A new world seed invalidates every cached hazard layout.
+// Seed or terrain-version changes invalidate cached hazard layouts.
 onWorldSeedChange(() => profileCache.clear());
 
 /** Sample the ridge and return low points (visual valleys) for hazards. */

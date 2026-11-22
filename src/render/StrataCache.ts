@@ -1,4 +1,8 @@
-import { getWorldSeed, heightAt } from "../physics/terrain";
+import {
+  getWorldSeed,
+  getWorldTerrainVersion,
+  heightAt,
+} from "../physics/terrain";
 import { fbm } from "./scenery";
 
 const TILE_METRES = 8;
@@ -6,15 +10,21 @@ const SAMPLE_STEP = 0.125;
 const MAX_TILES = 24;
 
 /** World-space paths survive camera movement, zoom and biome colour fades.
- * Keep only a small sliding window, and discard it when the route seed changes. */
+ * Keep only a small sliding window for the active seed and terrain version. */
 export class StrataCache {
   private seed = -1;
+  private terrainVersion = -1;
   private tiles = new Map<number, Path2D[]>();
   private visible: Path2D[][] = [];
 
   get(left: number, right: number): readonly Path2D[][] {
     const seed = getWorldSeed();
-    if (seed !== this.seed) { this.tiles.clear(); this.seed = seed; }
+    const terrainVersion = getWorldTerrainVersion();
+    if (seed !== this.seed || terrainVersion !== this.terrainVersion) {
+      this.tiles.clear();
+      this.seed = seed;
+      this.terrainVersion = terrainVersion;
+    }
     const visible = this.visible;
     visible.length = 0;
     for (let tile = Math.floor(left / TILE_METRES); tile <= Math.floor(right / TILE_METRES); tile++) {

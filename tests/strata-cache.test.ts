@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { CURRENT_TERRAIN_VERSION, FIRST_TERRAIN_CHANGE_DISTANCE, LEGACY_TERRAIN_VERSION, START_X } from "../src/constants.ts";
 import { heightAt, setWorldSeed } from "../src/physics/terrain.ts";
 import { StrataCache } from "../src/render/StrataCache.ts";
 import { fbm } from "../src/render/scenery.ts";
@@ -27,6 +28,16 @@ test("strata paths reuse world geometry and refresh when the challenge seed chan
         assert.ok(Math.abs(y! - expected) < 1e-10);
       }
     }
+    const seam = START_X + FIRST_TERRAIN_CHANGE_DISTANCE;
+    const currentRoute = cache.get(seam, seam + 8)[0]!;
+    setWorldSeed(1234, LEGACY_TERRAIN_VERSION);
+    const oldRoute = cache.get(seam, seam + 8)[0]!;
+    assert.notEqual(oldRoute, currentRoute);
+    assert.notDeepEqual(oldRoute, currentRoute);
+    setWorldSeed(1234, CURRENT_TERRAIN_VERSION);
+    const restored = cache.get(seam, seam + 8)[0]!;
+    assert.notEqual(restored, oldRoute);
+    assert.deepEqual(restored, currentRoute);
     for (let x = 200; x < 1000; x += 24) cache.get(x, x + 36);
     assert.ok((cache as unknown as { tiles: Map<number, Path2D[]> }).tiles.size <= 24,
       "long runs must not accumulate unbounded terrain paths");

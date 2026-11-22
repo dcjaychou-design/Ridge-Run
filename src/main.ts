@@ -13,6 +13,7 @@ import {
   CAMERA_WIDTH_STEP,
   CHALLENGE_WIN_BOUNTY,
   CRASH_SETTLE_TIME,
+  CURRENT_TERRAIN_VERSION,
   DEFAULT_CAMERA_WIDTH,
   FLIP_REWARD,
   FLIP_TOLERANCE,
@@ -34,6 +35,7 @@ import {
   PERFECT_MAX_COMBO,
   PERFECT_MIN_AIR,
   RESPAWN_FUEL_COST,
+  SAVE_KEY,
   STAGE_LENGTH,
   START_X,
   STUCK_RECOVER_TIME,
@@ -51,6 +53,7 @@ import {
 } from "./constants";
 import {
   dailySeedFor,
+  dailyTerrainVersionFor,
   dailyVehicleFor,
   fairUpgrades,
   refreshDaily,
@@ -62,6 +65,7 @@ import {
   GhostRecorder,
   encodeGhostCode,
   ghostProgress,
+  ghostTerrainVersion,
 } from "./ghost/GhostSystem";
 import type { GhostPose } from "./ghost/GhostSystem";
 import { ensureChunksAhead, updateWorldItems } from "./items";
@@ -77,6 +81,7 @@ import {
 } from "./physics/biomes";
 import { VehiclePhysics } from "./physics/VehiclePhysics";
 import {
+  createTerrainSampler,
   heightAt,
   slopeAt,
   setWorldSeed,
@@ -92,11 +97,15 @@ import { TerrainRenderer } from "./render/TerrainRenderer";
 import { TrackRenderer } from "./render/TrackRenderer";
 import { VehicleRenderer, type GhostScreenPos } from "./render/VehicleRenderer";
 import {
+  acquireSaveWriter,
+  checkSaveForConflict,
   flushSave,
   getSaveReport,
   loadSave,
   onStorageError,
   persistSave,
+  releaseSaveWriter,
+  type StorageErrorKind,
 } from "./storage";
 import type {
   CameraState,
@@ -114,6 +123,7 @@ import type {
   RunEndReason,
   RunMode,
   RunResult,
+  TerrainVersion,
   UpgradeLevels,
   VehicleId,
   VehicleStats,
@@ -158,14 +168,6 @@ const view: ViewState = { x: START_X, y: 0, scale: 30 };
 const hud = new HudController();
 const overlays = new Overlays();
 const save = loadSave();
-const bootSaveReport = getSaveReport();
-if (
-  refreshDaily(save) &&
-  !bootSaveReport.preserveRawPrimary &&
-  !bootSaveReport.storageReadBlocked
-) {
-  persistSave(save, true);
-}
 
 const missionTracker = new MissionTracker(save.missions);
 const missionBoard = new MissionBoard();
@@ -230,6 +232,7 @@ let lastStageGlobal = 0;
 
 interface RunConfig {
   seed: number;
+  terrainVersion: TerrainVersion;
   vehicleId: VehicleId;
   upgrades: UpgradeLevels;
   ghost: GhostRecord | null;
@@ -249,7 +252,7 @@ let runTime = 0;
 
 let runFlips = 0;
 let perfectLandings = 0;
-let wheelieTotal = 0;
+let wheelieSteps = 0;
 let coinsCollected = 0;
 let bestCombo = 0;
 let highestStunt = "";
@@ -307,7 +310,7 @@ const pedalPointers = {
   gas: new Set<number>(),
   brake: new Set<number>(),
 };
-let restartArmedAt = 0;
+let restartArmedAt: number | null = null;
 
 function readGas(): boolean {
   return !!(keys["ArrowRight"] || keys["KeyD"] || keys["Space"] || touch.gas);
@@ -753,39 +756,36 @@ function updateItems(dt: number): void {
 }
 
 /* ---------- run lifecycle ---------- */
-function dailyContext(): {
-  dateKey: string;
-  seed: number;
-  vehicleId: VehicleId;
-} {
-  if (refreshDaily(save) && !getSaveReport().preserveRawPrimary) {
-    persistSave(save, true);
-  }
-  const seed = dailySeedFor(save.dailyDate);
-  return {
-    dateKey: save.dailyDate,
-    seed,
-    vehicleId: dailyVehicleFor(seed),
-  };
+function refreshDailyBoard(): void {
+  if (refreshDaily(save)) persistSave(save, true);
 }
 
-function resolveRunConfig(mode: RunMode): RunConfig {
+function updateHomeModes(): void {
+  refreshDailyBoard();
+  challengeController.updateModeUi();
+}
+
+function resolveRunConfig(mode: RunMode, rival?: GhostRecord | null): RunConfig {
   if (mode === "daily") {
-    const context = dailyContext();
-    const config = VEHICLES[context.vehicleId];
+    refreshDailyBoard();
+    const dateKey = save.dailyDate;
+    const seed = dailySeedFor(dateKey);
+    const vehicleId = dailyVehicleFor(seed);
+    const config = VEHICLES[vehicleId];
     return {
-      seed: context.seed,
-      vehicleId: context.vehicleId,
+      seed,
+      terrainVersion: dailyTerrainVersionFor(dateKey),
+      vehicleId,
       upgrades: fairUpgrades(),
       ghost: save.dailyGhost,
       ghostKind: "pb",
       recordMode: "daily",
-      dateKey: context.dateKey,
+      dateKey,
       modeLabel: `每日试炼 · #${config.number} ${config.name}`,
     };
   }
-  if (mode === "challenge" && challengeController.loadedChallenge) {
-    const ghost = challengeController.loadedChallenge;
+  if (mode === "challenge" && rival) {
+    const ghost = rival;
     const daily = ghost.mode === "daily";
     const vehicleId = daily
       ? dailyVehicleFor(ghost.seed)
@@ -793,6 +793,7 @@ function resolveRunConfig(mode: RunMode): RunConfig {
     const config = VEHICLES[vehicleId];
     return {
       seed: ghost.seed,
+      terrainVersion: ghostTerrainVersion(ghost),
       vehicleId,
       upgrades: daily ? fairUpgrades() : save.upgrades[vehicleId],
       ghost,
@@ -804,6 +805,7 @@ function resolveRunConfig(mode: RunMode): RunConfig {
   }
   return {
     seed: 0,
+    terrainVersion: CURRENT_TERRAIN_VERSION,
     vehicleId: save.selectedVehicle,
     upgrades: save.upgrades[save.selectedVehicle],
     ghost: save.bestGhost,
@@ -827,7 +829,7 @@ function settleMissions(): void {
 function resetRun(): void {
   const config = VEHICLES[runConfig.vehicleId];
   stats = deriveVehicleStats(runConfig.upgrades);
-  setWorldSeed(runConfig.seed);
+  setWorldSeed(runConfig.seed, runConfig.terrainVersion);
   physics.setVehicle(config);
   physics.reset();
 
@@ -874,7 +876,7 @@ function resetRun(): void {
   runTime = 0;
   runFlips = 0;
   perfectLandings = 0;
-  wheelieTotal = 0;
+  wheelieSteps = 0;
   coinsCollected = 0;
   bestCombo = 0;
   highestStunt = "";
@@ -887,10 +889,20 @@ function resetRun(): void {
   activeGhost = runConfig.ghost
     ? { record: runConfig.ghost, kind: runConfig.ghostKind }
     : null;
-  ghostPlayback = activeGhost ? new GhostPlayback(activeGhost.record) : null;
+  ghostPlayback = null;
+  if (activeGhost) {
+    const record = activeGhost.record;
+    const projectToCurrentRoute = activeGhost.kind === "pb" &&
+      ghostTerrainVersion(record) !== runConfig.terrainVersion;
+    const playbackTerrain = projectToCurrentRoute
+      ? createTerrainSampler(runConfig.seed, runConfig.terrainVersion)
+      : undefined;
+    ghostPlayback = new GhostPlayback(record, playbackTerrain);
+  }
   ghostRecorder.reset({
     mode: runConfig.recordMode,
     seed: runConfig.seed,
+    terrainVersion: runConfig.terrainVersion,
     dateKey: runConfig.dateKey,
     vehicleId: runConfig.vehicleId,
   });
@@ -933,7 +945,9 @@ function snapshot(): HudSnapshot {
 }
 
 function startRun(mode: RunMode = runMode): void {
-  const loadedChallenge = challengeController.loadedChallenge;
+  const loadedChallenge = state !== "intro" && runMode === "challenge"
+    ? runConfig.ghost
+    : challengeController.loadedChallenge;
   if (mode === "challenge" && !loadedChallenge) {
     audio.deny();
     hud.showToast("尚无战书", "先在首页载入好友的挑战码");
@@ -941,7 +955,7 @@ function startRun(mode: RunMode = runMode): void {
   }
   const previousDailyDate = save.dailyDate;
   runMode = mode;
-  runConfig = resolveRunConfig(mode);
+  runConfig = resolveRunConfig(mode, loadedChallenge);
   const dailyRolledOnStart =
     mode === "daily" &&
     previousDailyDate !== "" &&
@@ -952,7 +966,7 @@ function startRun(mode: RunMode = runMode): void {
   overlays.hideAll();
   overlays.hideNotice();
   resetRun();
-  restartArmedAt = 0;
+  restartArmedAt = null;
   overSettleTimer = 0;
   state = "playing";
   clearPressed();
@@ -991,19 +1005,19 @@ function startRun(mode: RunMode = runMode): void {
 
 function pauseGame(): void {
   if (state !== "playing") return;
-  restartArmedAt = 0;
+  restartArmedAt = null;
   state = "paused";
   clearPressed();
   audio.updateEngine(false, false, 0, false);
   hud.hideToast();
   hud.update(snapshot(), true);
-  hud.setMode("paused");
   missionBoard.sync(save.missions, true);
   overlays.showPause({
     distance,
     coins: runCoins,
     fuelPercent: Math.ceil((fuel / stats.fuelCapacity) * 100),
   });
+  hud.setMode("paused");
   requestSceneRefresh();
 }
 
@@ -1032,7 +1046,7 @@ function endRun(reason: RunEndReason): void {
     record = finalDistance > save.best;
     if (record) save.best = finalDistance;
   } else if (mode === "daily") {
-    const settlement = settleDaily(save, finalDistance);
+    const settlement = settleDaily(save, runConfig.dateKey, finalDistance);
     dailyRecord = settlement.dailyRecord;
     endBounty += settlement.bounty;
     record = dailyRecord;
@@ -1096,6 +1110,7 @@ function endRun(reason: RunEndReason): void {
     highestStunt,
     runCoins,
     seed: runConfig.seed,
+    terrainVersion: runConfig.terrainVersion,
     dateKey: runConfig.dateKey ?? utcDateKey(),
     stageCount: Math.min(
       4,
@@ -1118,7 +1133,7 @@ function endRun(reason: RunEndReason): void {
 
   persistSave(save, true);
 
-  restartArmedAt = 0;
+  restartArmedAt = null;
   overSettleTimer = 1.25;
   state = "over";
   clearPressed();
@@ -1149,13 +1164,10 @@ function endRun(reason: RunEndReason): void {
 
 function goHome(): void {
   if (garage.isOpen) garage.close();
-  restartArmedAt = 0;
+  restartArmedAt = null;
   overSettleTimer = 0;
   state = "intro";
   runMode = "standard";
-  if (refreshDaily(save) && !getSaveReport().preserveRawPrimary) {
-    persistSave(save, true);
-  }
   runConfig = resolveRunConfig("standard");
   challengeController.setLastSummary(null);
   clearPressed();
@@ -1169,7 +1181,7 @@ function goHome(): void {
   hud.updateMeta(save.best, save.coins);
   hud.update(snapshot(), true);
   overlays.showIntro();
-  challengeController.updateModeUi();
+  updateHomeModes();
   resetRun();
   snapCamera();
   missionBoard.sync(save.missions, true);
@@ -1226,7 +1238,9 @@ function updateWheelie(dt: number): void {
   }
 
   jump.wheelieTime += dt;
-  wheelieTotal += dt;
+  // Count fixed physics steps so an exact target such as 3.5 s is
+  // not postponed by accumulated floating-point error.
+  wheelieSteps++;
   if (jump.wheelieTime < WHEELIE_START) return;
   jump.wheelieTick += dt;
   if (jump.wheelieTick < WHEELIE_INTERVAL) return;
@@ -1275,7 +1289,7 @@ function updateMissions(dt: number): void {
     flips: runFlips,
     perfect: perfectLandings,
     coins: coinsCollected,
-    wheelie: wheelieTotal,
+    wheelie: wheelieSteps * GOAL_STEP,
     stage: distance,
   });
   for (const mission of completed) {
@@ -1622,7 +1636,6 @@ function shouldContinueLoop(): boolean {
 
 function scheduleFrame(): void {
   if (rafId !== 0 || document.hidden) return;
-  lastFrame = 0;
   rafId = requestAnimationFrame(frame);
 }
 
@@ -1659,10 +1672,10 @@ function frame(now: number): void {
   }
 
   if (animateScene || sceneDirty) {
+    sceneDirty = false;
     syncRenderCar();
     if (animateScene) updateCamera(dt);
     render(sceneTime);
-    sceneDirty = false;
   }
 
   const engineAlive = state === "playing" && !car.crashed && fuel > 0;
@@ -1674,9 +1687,9 @@ function frame(now: number): void {
   );
   if (garage.isOpen) garage.tick(now / 1000);
 
-  if (shouldContinueLoop()) {
-    rafId = requestAnimationFrame(frame);
-  } else {
+  if (shouldContinueLoop() || sceneDirty) {
+    scheduleFrame();
+  } else if (rafId === 0) {
     lastFrame = 0;
   }
 }
@@ -1731,9 +1744,15 @@ function isFormControl(target: EventTarget | null): boolean {
 }
 
 function handleKeyDown(event: KeyboardEvent): void {
-  if (event.repeat) return;
   const code = event.code;
-  const targetTag = event.target instanceof HTMLElement ? event.target.tagName : "";
+  const target = event.target instanceof HTMLElement ? event.target : null;
+  const targetTag = target?.tagName;
+  const activatesButton = code === "Enter" || code === "NumpadEnter" || code === "Space";
+  if (event.repeat) {
+    // A held Enter must not activate the next button after a focus change.
+    if (targetTag === "BUTTON" && activatesButton) event.preventDefault();
+    return;
+  }
 
   if (garage.isOpen) {
     if (code === "Escape" || code === "KeyG") {
@@ -1848,8 +1867,8 @@ function handleKeyDown(event: KeyboardEvent): void {
     } else if (state === "playing") {
       event.preventDefault();
       const now = performance.now();
-      if (now - restartArmedAt <= RESTART_CONFIRM_WINDOW_MS) {
-        restartArmedAt = 0;
+      if (restartArmedAt !== null && now - restartArmedAt <= RESTART_CONFIRM_WINDOW_MS) {
+        restartArmedAt = null;
         startRun();
       } else {
         restartArmedAt = now;
@@ -1868,13 +1887,13 @@ function handleKeyDown(event: KeyboardEvent): void {
     openGarage();
     return;
   }
-  if (
-    state === "playing" &&
-    targetTag === "BUTTON" &&
-    (code === "Enter" || code === "NumpadEnter")
-  ) {
-    event.preventDefault();
-    return;
+  // Tab-focused HUD controls keep native activation. Pointer clicks release focus.
+  if (state === "playing" && targetTag === "BUTTON" && activatesButton) {
+    if (target?.closest(".hud-tools")) return;
+    if (code !== "Space") {
+      event.preventDefault();
+      return;
+    }
   }
   if (
     state !== "playing" &&
@@ -1933,9 +1952,29 @@ function bindPedal(button: HTMLElement, name: "gas" | "brake"): void {
 /* ---------- boot ---------- */
 let lastStorageToastAt = 0;
 
-function notifyStorageError(): void {
+function updateStorageStatus(): void {
+  const report = getSaveReport();
+  const message = report.writeConflict
+    ? "存档由另一页面占用或已更新。本页进度仅暂存，关闭其他游戏页后刷新可重新读取。"
+    : report.preserveRawPrimary
+      ? "本页进度仅暂存。检查浏览器的本地存储设置后再刷新。"
+      : "";
+  const homeStatus = byId("homeSaveStatus");
+  const hudStatus = byId("hudSaveStatus");
+  if (homeStatus.textContent !== message) homeStatus.textContent = message;
+  homeStatus.hidden = !message;
+  hudStatus.hidden = !message;
+  hudStatus.title = message;
+}
+
+function notifyStorageError(kind: StorageErrorKind): void {
+  updateStorageStatus();
+  if (kind === "write-conflict") {
+    hud.showToast("本页进度仅暂存", "另一页面正在使用存档或已写入新进度", "high");
+    return;
+  }
   const now = performance.now();
-  if (now - lastStorageToastAt < 6000) return;
+  if (lastStorageToastAt && now - lastStorageToastAt < 6000) return;
   lastStorageToastAt = now;
   hud.showToast(
     "存档写入受限",
@@ -1964,7 +2003,7 @@ function boot(): void {
   overlays.hideNotice();
   overlays.showIntro();
   noticeModal.updateBadge();
-  challengeController.updateModeUi();
+  updateHomeModes();
 
   state = "intro";
   hud.setMode("intro");
@@ -1975,7 +2014,10 @@ function boot(): void {
   missionBoard.sync(save.missions, true);
   hud.hideToast();
   const startupReport = getSaveReport();
-  if (startupReport.storageReadBlocked) {
+  updateStorageStatus();
+  if (startupReport.writeConflict) {
+    notifyStorageError("write-conflict");
+  } else if (startupReport.storageReadBlocked) {
     lastStorageToastAt = performance.now();
     hud.showToast(
       "本地存档受限",
@@ -1985,12 +2027,10 @@ function boot(): void {
   } else if (startupReport.corruptRecovered) {
     if (startupReport.writeFailed) lastStorageToastAt = performance.now();
     hud.showToast(
-      "已恢复损坏存档",
-      startupReport.backupSaved && !startupReport.writeFailed
-        ? "异常数据已备份至 ridge-run-v2-backup"
-        : startupReport.backupSaved
-          ? "已备份异常数据至 ridge-run-v2-backup，但新存档写入受限（暂存内存）"
-          : "备份与写入受限，当前以只读内存模式运行并保留原存档",
+      startupReport.backupSaved ? "异常存档已备份" : "本地存档需要恢复",
+      startupReport.preserveRawPrimary || startupReport.writeFailed
+        ? "已保留现有数据，本页进度暂存于内存"
+        : "恢复数据已写入本地存档",
       "high",
     );
   } else if (startupReport.writeFailed) {
@@ -2021,12 +2061,25 @@ function boot(): void {
 window.addEventListener("keydown", handleKeyDown, { passive: false });
 window.addEventListener("keyup", handleKeyUp);
 window.addEventListener("blur", clearPressed);
-window.addEventListener("beforeunload", () => flushSave(save));
-
+window.addEventListener("pagehide", () => {
+  flushSave();
+  releaseSaveWriter();
+});
+window.addEventListener("pageshow", (event) => {
+  if (!event.persisted) return;
+  void acquireSaveWriter().then(() => {
+    flushSave();
+    updateStorageStatus();
+  });
+});
+window.addEventListener("storage", (event) => {
+  if (event.key === SAVE_KEY || event.key === null) checkSaveForConflict();
+});
 window.addEventListener("hashchange", () => challengeController.handleHashChange());
 
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
+    flushSave();
     if (rafId !== 0) {
       cancelAnimationFrame(rafId);
       rafId = 0;
@@ -2038,14 +2091,14 @@ document.addEventListener("visibilitychange", () => {
     return;
   }
   audio.setBackgrounded(false);
-  if (state === "intro") challengeController.updateModeUi();
+  if (state === "intro") updateHomeModes();
   requestSceneRefresh();
 });
 window.addEventListener("focus", () => {
-  if (state === "intro") challengeController.updateModeUi();
+  if (state === "intro") updateHomeModes();
 });
 window.setInterval(() => {
-  if (state === "intro") challengeController.updateModeUi();
+  if (state === "intro") updateHomeModes();
 }, 30_000);
 
 byId("startBtn").addEventListener("click", () => startRun("standard"));
@@ -2081,7 +2134,7 @@ byId("posterCloseBtn").addEventListener("click", () =>
   overlays.hidePoster(),
 );
 byId("pauseBtn").addEventListener("click", (event) => {
-  (event.currentTarget as HTMLElement | null)?.blur();
+  if ((event as MouseEvent).detail > 0) (event.currentTarget as HTMLElement).blur();
   pauseGame();
 });
 byId("resumeBtn").addEventListener("click", resumeGame);
@@ -2092,7 +2145,7 @@ byId("homeBtn").addEventListener("click", goHome);
 byId("muteBtn").addEventListener("click", (event) => {
   audio.ensure();
   audio.toggleMuted();
-  (event.currentTarget as HTMLElement | null)?.blur();
+  if ((event as MouseEvent).detail > 0) (event.currentTarget as HTMLElement).blur();
 });
 byId("pauseMuteBtn").addEventListener("click", () => {
   audio.ensure();
@@ -2100,7 +2153,7 @@ byId("pauseMuteBtn").addEventListener("click", () => {
 });
 byId("fovBtn").addEventListener("click", (event) => {
   cycleCameraPreset();
-  (event.currentTarget as HTMLElement | null)?.blur();
+  if ((event as MouseEvent).detail > 0) (event.currentTarget as HTMLElement).blur();
 });
 canvas.addEventListener("contextmenu", (event) => event.preventDefault());
 for (const id of ["introFovRange", "pauseFovRange"] as const) {

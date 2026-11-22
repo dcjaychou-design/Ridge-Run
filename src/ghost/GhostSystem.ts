@@ -1,8 +1,11 @@
 import {
+  FIRST_TERRAIN_CHANGE_DISTANCE,
   GHOST_CODE_PREFIX,
+  GHOST_DISTANCE_OVERSHOOT,
   GHOST_MAX_FRAMES,
   GHOST_SAMPLE_INTERVAL,
   GHOST_SHARE_MAX_FRAMES,
+  LEGACY_TERRAIN_VERSION,
   MAX_GHOST_DISTANCE,
   MAX_GHOST_SHARE_STRIDE_V1,
   MAX_GHOST_STRIDE,
@@ -10,7 +13,13 @@ import {
   VEHICLE_ORDER,
 } from "../constants";
 import { dailySeedFor, dailyVehicleFor, isDateKey } from "../daily";
-import type { GhostMode, GhostRecord, VehicleId } from "../types";
+import {
+  createTerrainSampler,
+  isTerrainVersion,
+  SLOPE_SAMPLE_HALF_WIDTH,
+  type TerrainSampler,
+} from "../physics/terrain";
+import type { GhostMode, GhostRecord, TerrainVersion, VehicleId } from "../types";
 import { clamp, lerp } from "../utils";
 
 export interface GhostFrame {
@@ -29,6 +38,7 @@ export interface GhostPose extends GhostFrame {
 export interface GhostMeta {
   mode: GhostMode;
   seed: number;
+  terrainVersion?: TerrainVersion;
   dateKey?: string;
   vehicleId: VehicleId;
 }
@@ -37,6 +47,10 @@ const MAX_PLAUSIBLE_STEP_X_COEFF = 120;
 const MAX_PLAUSIBLE_STEP_Y_COEFF = 80;
 const MIN_PLAUSIBLE_STEP_X = 60;
 const MIN_PLAUSIBLE_STEP_Y = 40;
+
+export function ghostTerrainVersion(record: GhostRecord): TerrainVersion {
+  return record.terrainVersion ?? LEGACY_TERRAIN_VERSION;
+}
 
 function quantize(value: number, scale: number): number {
   return Math.round(value * scale);
@@ -164,6 +178,7 @@ export class GhostRecorder {
       version: 1,
       mode: this.meta.mode,
       seed: this.meta.seed >>> 0,
+      ...(this.meta.terrainVersion !== undefined && { terrainVersion: this.meta.terrainVersion }),
       dateKey: this.meta.mode === "daily" ? this.meta.dateKey : undefined,
       vehicleId: this.meta.vehicleId,
       distance: Math.max(0, Math.round(distance)),
@@ -233,9 +248,23 @@ export class GhostPlayback {
   private readonly step: number;
   private readonly duration?: number;
 
-  constructor(record: GhostRecord) {
+  constructor(record: GhostRecord, targetTerrain?: TerrainSampler) {
     this.record = record;
     this.frames = decodeGhostFrames(record);
+    // Only PB display on a different route uses this projection. Keep the
+    // original record untouched and interpolate between projected keyframes
+    // so crossing an old discontinuity does not add a new mid-frame jump.
+    if (targetTerrain) {
+      const source = createTerrainSampler(record.seed, ghostTerrainVersion(record));
+      const firstChangedSlope = START_X + FIRST_TERRAIN_CHANGE_DISTANCE - SLOPE_SAMPLE_HALF_WIDTH;
+      for (const frame of this.frames) {
+        if (frame.x < firstChangedSlope) continue;
+        const sourceSlope = Math.atan(source.slopeAt(frame.x));
+        const targetSlope = Math.atan(targetTerrain.slopeAt(frame.x));
+        frame.y += targetTerrain.heightAt(frame.x) - source.heightAt(frame.x);
+        frame.angle = normalizeAngle(frame.angle + targetSlope - sourceSlope);
+      }
+    }
     const stride = Math.max(1, Math.floor(record.stride ?? 1));
     this.step = GHOST_SAMPLE_INTERVAL * stride;
     this.duration =
@@ -377,7 +406,7 @@ function clampInt16(value: number): number {
 
 function encodeBinary(record: GhostRecord, maxFrames: number): string {
   const absolute = decodeGhostFrames(record);
-  if (absolute.length === 0) return "";
+  if (absolute.length === 0 || !isTerrainVersion(ghostTerrainVersion(record))) return "";
 
   // The incoming record may already have been thinned: its frames then
   // represent `record.stride` sample ticks each. Keep that time base when
@@ -385,15 +414,16 @@ function encodeBinary(record: GhostRecord, maxFrames: number): string {
   const baseStride = Math.max(1, Math.floor(record.stride ?? 1));
   const thinStep = Math.max(1, Math.ceil(absolute.length / maxFrames));
   const encodedStride = clamp(baseStride * thinStep, 1, MAX_GHOST_STRIDE);
+  const terrainVersion = ghostTerrainVersion(record);
   const hasDuration =
     typeof record.duration === "number" &&
     Number.isFinite(record.duration) &&
     record.duration >= 0;
-  const wireVersion = hasDuration
-    ? 3
-    : encodedStride > MAX_GHOST_SHARE_STRIDE_V1
-      ? 2
-      : 1;
+  const wireVersion = terrainVersion !== LEGACY_TERRAIN_VERSION
+    ? 4
+    : hasDuration
+      ? 3
+      : encodedStride > MAX_GHOST_SHARE_STRIDE_V1 ? 2 : 1;
   const kept: GhostFrame[] = [];
   for (let i = 0; i < absolute.length; i += thinStep) kept.push(absolute[i]!);
   const trueLast = absolute[absolute.length - 1]!;
@@ -440,9 +470,11 @@ function encodeBinary(record: GhostRecord, maxFrames: number): string {
   else u8(encodedStride);
   u32(Math.max(0, Math.round(record.distance)));
   u16(kept.length);
-  if (wireVersion === 3) {
-    u32(clamp(Math.round(record.duration! * 1000), 0, 0xffffffff));
+  if (wireVersion >= 3) {
+    const duration = hasDuration ? record.duration! : (absolute.length - 1) * baseStride * GHOST_SAMPLE_INTERVAL;
+    u32(clamp(Math.round(duration * 1000), 0, 0xffffffff));
   }
+  if (wireVersion === 4) u8(terrainVersion);
 
   if (record.mode === "daily") {
     const date = record.dateKey ?? "";
@@ -483,7 +515,8 @@ function encodeBinary(record: GhostRecord, maxFrames: number): string {
 
 /** Serialise a record into a shareable `RR2.` code, thinned to 240 frames. */
 export function encodeChallengeCode(record: GhostRecord): string {
-  return `${GHOST_CODE_PREFIX}${encodeBinary(record, GHOST_SHARE_MAX_FRAMES)}`;
+  const payload = encodeBinary(record, GHOST_SHARE_MAX_FRAMES);
+  return payload ? `${GHOST_CODE_PREFIX}${payload}` : "";
 }
 
 export const encodeGhostCode = encodeChallengeCode;
@@ -524,7 +557,7 @@ function decodeChallengeCodeInner(input: string): GhostRecord | null {
 
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const wireVersion = view.getUint8(0);
-  if (wireVersion < 1 || wireVersion > 3) return null;
+  if (wireVersion < 1 || wireVersion > 4) return null;
   const modeByte = view.getUint8(1);
   if (modeByte > 1) return null;
   const mode: GhostMode = modeByte === 1 ? "daily" : "standard";
@@ -534,7 +567,7 @@ function decodeChallengeCodeInner(input: string): GhostRecord | null {
   const vehicleId = VEHICLE_ORDER[view.getUint8(6)];
   if (!vehicleId) return null;
 
-  const baseHeader = wireVersion === 3 ? 19 : wireVersion === 2 ? 15 : 14;
+  const baseHeader = wireVersion === 4 ? 20 : wireVersion === 3 ? 19 : wireVersion === 2 ? 15 : 14;
   if (bytes.length < baseHeader + 12) return null;
   const stride =
     wireVersion >= 2 ? view.getUint16(7, true) : view.getUint8(7);
@@ -545,7 +578,9 @@ function decodeChallengeCodeInner(input: string): GhostRecord | null {
   const frameCount = view.getUint16(metaOffset + 4, true);
   if (frameCount < 1 || frameCount > GHOST_MAX_FRAMES) return null;
   const duration =
-    wireVersion === 3 ? view.getUint32(15, true) / 1000 : undefined;
+    wireVersion >= 3 ? view.getUint32(15, true) / 1000 : undefined;
+  const terrainVersion = wireVersion === 4 ? view.getUint8(19) : undefined;
+  if (terrainVersion !== undefined && !isTerrainVersion(terrainVersion)) return null;
 
   // Validate the exact payload size before touching any frame/date bytes.
   const headerLength = baseHeader + (mode === "daily" ? 10 : 0);
@@ -603,6 +638,7 @@ function decodeChallengeCodeInner(input: string): GhostRecord | null {
     frames,
     stride,
     ...(duration !== undefined ? { duration } : {}),
+    ...(terrainVersion !== undefined ? { terrainVersion } : {}),
   };
   return isValidGhostPayload(record) ? record : null;
 }
@@ -699,7 +735,7 @@ function isValidGhostPayload(record: GhostRecord): boolean {
     maxFrameDist = Math.max(maxFrameDist, curr.x - START_X);
   }
 
-  if (maxFrameDist > record.distance + 5) return false;
+  if (maxFrameDist > record.distance + GHOST_DISTANCE_OVERSHOOT) return false;
   if (record.distance > maxFrameDist + maxStepDeltaX) return false;
   return true;
 }
@@ -759,6 +795,9 @@ export function sanitizeGhostRecord(raw: unknown): GhostRecord | null {
     duration = Math.round(source.duration * 1000) / 1000;
   }
 
+  const terrainVersion = source.terrainVersion;
+  if (terrainVersion !== undefined && !isTerrainVersion(terrainVersion)) return null;
+
   let dateKey: string | undefined;
   if (mode === "daily") {
     if (!isDateKey(source.dateKey)) return null;
@@ -777,6 +816,7 @@ export function sanitizeGhostRecord(raw: unknown): GhostRecord | null {
     frames,
     stride,
     ...(duration !== undefined ? { duration } : {}),
+    ...(terrainVersion !== undefined ? { terrainVersion } : {}),
   };
   return isValidGhostPayload(record) ? record : null;
 }

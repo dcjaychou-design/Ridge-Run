@@ -11,17 +11,17 @@ import {
 } from "../src/constants.ts";
 import { dailySeedFor, dailyVehicleFor } from "../src/daily.ts";
 import { GhostRecorder } from "../src/ghost/GhostSystem.ts";
-import {
-  getLastWriteError,
-  getSaveReport,
-  loadSave,
-  onStorageError,
-  persistSave,
-} from "../src/storage.ts";
+import { defaultSave, type SaveWriterManager } from "../src/storage.ts";
+import { MissionTracker } from "../src/missions.ts";
+
+type SaveSession = typeof import("../src/storage.ts");
+let sessionId = 0;
+const newSession = (): Promise<SaveSession> => import(`../src/storage.ts?test-tab=${++sessionId}`);
 
 class MemoryStorage implements Storage {
   private map = new Map<string, string>();
   failGet = false;
+  writes = 0;
   failSetKeys = new Set<string>();
   failAllSet = false;
 
@@ -51,10 +51,11 @@ class MemoryStorage implements Storage {
       throw new Error("QuotaExceededError");
     }
     this.map.set(key, value);
+    this.writes++;
   }
 }
 
-function withMockStorage(storage: Storage | undefined, fn: () => void): void {
+async function withMockStorage(storage: Storage, fn: (session: SaveSession) => void | Promise<void>): Promise<void> {
   const prevDesc = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   Object.defineProperty(globalThis, "localStorage", {
     configurable: true,
@@ -62,18 +63,24 @@ function withMockStorage(storage: Storage | undefined, fn: () => void): void {
     value: storage,
   });
   try {
-    fn();
+    const session = await newSession();
+    try {
+      await session.acquireSaveWriter(null);
+      await fn(session);
+    } finally {
+      session.releaseSaveWriter();
+    }
   } finally {
     if (prevDesc) Object.defineProperty(globalThis, "localStorage", prevDesc);
     else delete (globalThis as { localStorage?: unknown }).localStorage;
   }
 }
 
-test("migrates v1 save into v2 with stock garage and career progress preserved", () => {
+test("migrates v1 save into v2 with stock garage and career progress preserved", async () => {
   const store = new MemoryStorage();
   store.setItem(LEGACY_SAVE_KEY, JSON.stringify({ best: 642, coins: 310, muted: true }));
 
-  withMockStorage(store, () => {
+  await withMockStorage(store, async ({ loadSave, getSaveReport, getLastWriteError, onStorageError, persistSave, flushSave }) => {
     const save = loadSave();
     const report = getSaveReport();
     assert.equal(save.best, 642);
@@ -87,7 +94,7 @@ test("migrates v1 save into v2 with stock garage and career progress preserved",
   });
 });
 
-test("normalizes invalid fields including out-of-range cameraWidth into repairedFields", () => {
+test("normalizes invalid fields including out-of-range cameraWidth into repairedFields", async () => {
   const store = new MemoryStorage();
   store.setItem(
     SAVE_KEY,
@@ -102,7 +109,7 @@ test("normalizes invalid fields including out-of-range cameraWidth into repaired
     }),
   );
 
-  withMockStorage(store, () => {
+  await withMockStorage(store, async ({ loadSave, getSaveReport, getLastWriteError, onStorageError, persistSave, flushSave }) => {
     const save = loadSave();
     const report = getSaveReport();
     assert.equal(save.best, 0);
@@ -121,18 +128,19 @@ test("normalizes invalid fields including out-of-range cameraWidth into repaired
 
     // Below min threshold also gets flagged & clamped
     store.setItem(SAVE_KEY, JSON.stringify({ cameraWidth: MIN_CAMERA_WIDTH - 10 }));
-    const lowSave = loadSave();
+    const nextTab = await newSession();
+    const lowSave = nextTab.loadSave();
     assert.equal(lowSave.cameraWidth, MIN_CAMERA_WIDTH);
-    assert.ok(getSaveReport().repairedFields.includes("cameraWidth"));
+    assert.ok(nextTab.getSaveReport().repairedFields.includes("cameraWidth"));
   });
 });
 
-test("backs up corrupt JSON save and locks read-only memory session if backup fails", () => {
+test("backs up corrupt JSON save and locks read-only memory session if backup fails", async () => {
   const store = new MemoryStorage();
   const badPayload = "{broken-json";
   store.setItem(SAVE_KEY, badPayload);
 
-  withMockStorage(store, () => {
+  await withMockStorage(store, async ({ loadSave, getSaveReport, getLastWriteError, onStorageError, persistSave, flushSave }) => {
     const save = loadSave();
     const report = getSaveReport();
     assert.equal(report.corruptRecovered, true);
@@ -149,7 +157,7 @@ test("backs up corrupt JSON save and locks read-only memory session if backup fa
   lockedStore.setItem(SAVE_KEY, badPayload);
   lockedStore.failSetKeys.add(SAVE_BACKUP_KEY);
 
-  withMockStorage(lockedStore, () => {
+  await withMockStorage(lockedStore, async ({ loadSave, getSaveReport, getLastWriteError, onStorageError, persistSave, flushSave }) => {
     const save = loadSave();
     const report = getSaveReport();
     assert.equal(report.corruptRecovered, true);
@@ -165,18 +173,18 @@ test("backs up corrupt JSON save and locks read-only memory session if backup fa
   // Corrupt legacy v1 save backup
   const legacyBadStore = new MemoryStorage();
   legacyBadStore.setItem(LEGACY_SAVE_KEY, "{not-json");
-  withMockStorage(legacyBadStore, () => {
+  await withMockStorage(legacyBadStore, async ({ loadSave, getSaveReport, getLastWriteError, onStorageError, persistSave, flushSave }) => {
     loadSave();
     assert.equal(legacyBadStore.getItem(LEGACY_BACKUP_KEY), "{not-json");
     assert.equal(getSaveReport().corruptRecovered, true);
   });
 });
 
-test("protects blocked reads and notifies listener on runtime write failure", () => {
+test("protects blocked reads and notifies listener on runtime write failure", async () => {
   const blocked = new MemoryStorage();
   blocked.failGet = true;
 
-  withMockStorage(blocked, () => {
+  await withMockStorage(blocked, async ({ loadSave, getSaveReport, getLastWriteError, onStorageError, persistSave, flushSave }) => {
     const save = loadSave();
     const report = getSaveReport();
     assert.equal(report.storageReadBlocked, true);
@@ -187,7 +195,7 @@ test("protects blocked reads and notifies listener on runtime write failure", ()
   });
 
   const full = new MemoryStorage();
-  withMockStorage(full, () => {
+  await withMockStorage(full, async ({ loadSave, getSaveReport, getLastWriteError, onStorageError, persistSave, flushSave }) => {
     const save = loadSave();
     let errorCount = 0;
     const unsub = onStorageError((kind) => {
@@ -200,10 +208,14 @@ test("protects blocked reads and notifies listener on runtime write failure", ()
     assert.equal(errorCount, 1);
     assert.equal(getSaveReport().writeFailed, true);
     assert.equal(getLastWriteError(), "QuotaExceededError");
+    full.failAllSet = false;
+    flushSave();
+    assert.equal(JSON.parse(full.getItem(SAVE_KEY)!).coins, 100);
+    assert.equal(getSaveReport().writeFailed, false);
   });
 });
 
-test("rejects stale ghosts whose distance exceeds saved best or dailyBest", () => {
+test("rejects stale ghosts whose distance exceeds saved best or dailyBest", async () => {
   const buildGhost = (
     mode: "standard" | "daily",
     seed: number,
@@ -235,7 +247,7 @@ test("rejects stale ghosts whose distance exceeds saved best or dailyBest", () =
     }),
   );
 
-  withMockStorage(inconsistent, () => {
+  await withMockStorage(inconsistent, async ({ loadSave, getSaveReport, getLastWriteError, onStorageError, persistSave, flushSave }) => {
     const save = loadSave();
     const report = getSaveReport();
     assert.equal(save.bestGhost, null);
@@ -256,11 +268,222 @@ test("rejects stale ghosts whose distance exceeds saved best or dailyBest", () =
     }),
   );
 
-  withMockStorage(consistent, () => {
+  await withMockStorage(consistent, async ({ loadSave, getSaveReport, getLastWriteError, onStorageError, persistSave, flushSave }) => {
     const save = loadSave();
     const report = getSaveReport();
     assert.equal(save.bestGhost?.distance, 520);
     assert.equal(save.dailyGhost?.distance, 480);
     assert.equal(report.repairedFields.length, 0);
+  });
+});
+
+
+class ExclusiveLocks implements SaveWriterManager {
+  held = false;
+
+  async request<T>(_name: string, options: LockOptions, callback: LockGrantedCallback<T>): Promise<T> {
+    assert.deepEqual(options, { mode: "exclusive", ifAvailable: true });
+    if (this.held) return await callback(null);
+    this.held = true;
+    try {
+      return await callback({ name: "ridge-run-v2-writer", mode: "exclusive" } as Lock);
+    } finally {
+      this.held = false;
+    }
+  }
+}
+
+function savedCoins(store: Storage): number {
+  return JSON.parse(store.getItem(SAVE_KEY)!).coins;
+}
+
+test("an idle or editing secondary tab cannot overwrite a native writer", async () => {
+  const store = new MemoryStorage();
+  store.setItem(SAVE_KEY, JSON.stringify({ ...defaultSave(), coins: 100 }));
+  await withMockStorage(store, async () => {
+    const locks = new ExclusiveLocks();
+    const writer = await newSession();
+    const secondary = await newSession();
+    try {
+      await writer.acquireSaveWriter(locks);
+      await secondary.acquireSaveWriter(locks);
+      const first = writer.loadSave();
+      const second = secondary.loadSave();
+      assert.equal(second.coins, 100);
+      assert.equal(secondary.getSaveReport().writeConflict, true);
+      const before = store.writes;
+      secondary.flushSave();
+      assert.equal(store.writes, before);
+      first.coins += 40;
+      writer.persistSave(first, true);
+      second.coins -= 20;
+      second.upgrades.rally.engine++;
+      secondary.persistSave(second, true);
+      secondary.flushSave();
+      assert.equal(savedCoins(store), 140);
+      assert.equal(JSON.parse(store.getItem(SAVE_KEY)!).upgrades.rally.engine, 1);
+      writer.releaseSaveWriter();
+      await secondary.acquireSaveWriter(locks);
+      secondary.persistSave(second, true);
+      assert.equal(savedCoins(store), 140);
+      const fresh = await newSession();
+      try {
+        await fresh.acquireSaveWriter(locks);
+        const current = fresh.loadSave();
+        assert.equal(current.coins, 140);
+        current.coins -= 20;
+        current.upgrades.rally.engine++;
+        fresh.persistSave(current, true);
+        assert.equal(savedCoins(store), 120);
+        assert.equal(JSON.parse(store.getItem(SAVE_KEY)!).upgrades.rally.engine, 2);
+      } finally { fresh.releaseSaveWriter(); }
+    } finally {
+      writer.releaseSaveWriter();
+      secondary.releaseSaveWriter();
+    }
+  });
+});
+
+test("an optimistic writer detects newer bytes and keeps the existing save", async () => {
+  const store = new MemoryStorage();
+  store.setItem(SAVE_KEY, JSON.stringify({ ...defaultSave(), coins: 100 }));
+  await withMockStorage(store, async (first) => {
+    const stale = await newSession();
+    try {
+      await stale.acquireSaveWriter(null);
+      const a = first.loadSave();
+      const b = stale.loadSave();
+      const kinds: string[] = [];
+      const unsubscribe = stale.onStorageError((kind) => kinds.push(kind));
+      a.coins += 40;
+      first.persistSave(a, true);
+      b.coins -= 20;
+      stale.persistSave(b, true);
+      stale.flushSave();
+      assert.equal(savedCoins(store), 140);
+      assert.deepEqual(kinds, ["write-conflict"]);
+      unsubscribe();
+    } finally { stale.releaseSaveWriter(); }
+  });
+});
+
+test("dirty data survives a temporary read error and flushes without extra idle writes", async () => {
+  const store = new MemoryStorage();
+  await withMockStorage(store, (session) => {
+    const save = session.loadSave();
+    save.coins++;
+    session.persistSave(save);
+    store.failGet = true;
+    session.flushSave();
+    assert.equal(store.writes, 0);
+    assert.equal(session.getSaveReport().writeFailed, true);
+    store.failGet = false;
+    session.flushSave();
+    session.flushSave();
+    assert.equal(store.writes, 1);
+    assert.equal(savedCoins(store), 1);
+  });
+});
+
+test("page restore reacquires a single lock and detects writes while frozen", async () => {
+  const store = new MemoryStorage();
+  store.setItem(SAVE_KEY, JSON.stringify({ ...defaultSave(), coins: 100 }));
+  await withMockStorage(store, async () => {
+    const locks = new ExclusiveLocks();
+    const session = await newSession();
+    try {
+      await session.acquireSaveWriter(locks);
+      const save = session.loadSave();
+      session.releaseSaveWriter();
+      const restore = session.acquireSaveWriter(locks);
+      assert.equal(restore, session.acquireSaveWriter(locks));
+      await restore;
+      assert.ok(locks.held);
+      save.coins++;
+      session.persistSave(save, true);
+      assert.equal(savedCoins(store), 101);
+      session.releaseSaveWriter();
+      store.setItem(SAVE_KEY, JSON.stringify({ ...defaultSave(), coins: 140 }));
+      await session.acquireSaveWriter(locks);
+      assert.equal(session.getSaveReport().writeConflict, true);
+      save.coins++;
+      session.persistSave(save, true);
+      assert.equal(savedCoins(store), 140);
+    } finally { session.releaseSaveWriter(); }
+  });
+});
+
+test("busy and rejected lock requests cannot migrate or replace backups", async () => {
+  const store = new MemoryStorage();
+  store.setItem(SAVE_KEY, "{old-damaged-save");
+  store.setItem(LEGACY_SAVE_KEY, JSON.stringify({ best: 642, coins: 310 }));
+  await withMockStorage(store, async () => {
+    const locks = new ExclusiveLocks();
+    locks.held = true;
+    const busy = await newSession();
+    const rejected = await newSession();
+    await busy.acquireSaveWriter(locks);
+    await rejected.acquireSaveWriter({ request: () => Promise.reject(new Error("lock denied")) });
+    for (const session of [busy, rejected]) {
+      const save = session.loadSave();
+      assert.equal(save.coins, 310);
+      assert.equal(session.getSaveReport().preserveRawPrimary, true);
+      save.coins--;
+      session.persistSave(save, true);
+      assert.equal(store.getItem(SAVE_KEY), "{old-damaged-save");
+      assert.equal(store.getItem(SAVE_BACKUP_KEY), null);
+    }
+    assert.equal(busy.getSaveReport().writeConflict, true);
+    assert.equal(rejected.getSaveReport().writeFailed, true);
+  });
+});
+
+test("abandoning a pending lock request does not grant late write permission", async () => {
+  const store = new MemoryStorage();
+  await withMockStorage(store, async () => {
+    const session = await newSession();
+    let grant!: () => void;
+    const ready = session.acquireSaveWriter({
+      request: (_name, _options, callback) => new Promise((resolve) => {
+        grant = () => resolve(callback({} as Lock));
+      }),
+    });
+    session.releaseSaveWriter();
+    await ready;
+    grant();
+    const save = session.loadSave();
+    save.coins++;
+    session.persistSave(save, true);
+    assert.equal(store.writes, 0);
+  });
+});
+
+test("wheelie targets survive a reload and award once at their saved threshold", async () => {
+  const store = new MemoryStorage();
+  const save = defaultSave();
+  save.missions = [
+    { id: "wheelie-3.5", kind: "wheelie", target: 3.5, reward: 50, progress: 0, done: false },
+    { id: "distance-300", kind: "distance", target: 300, reward: 35, progress: 300, done: true },
+    { id: "coins-15", kind: "coins", target: 15, reward: 32, progress: 0, done: false },
+  ];
+  store.setItem(SAVE_KEY, JSON.stringify(save));
+  await withMockStorage(store, async (session) => {
+    const loaded = session.loadSave();
+    const tracker = new MissionTracker(loaded.missions);
+    const progress = { distance: 0, flips: 0, perfect: 0, coins: 0, wheelie: 3, stage: 0 };
+    assert.equal(tracker.update(progress).length, 0);
+    assert.deepEqual(tracker.update({ ...progress, wheelie: 3.5 }).map(({ reward }) => reward), [50]);
+    assert.equal(tracker.update({ ...progress, wheelie: 3.5 }).length, 0);
+    session.persistSave(loaded, true);
+    const nextTab = await newSession();
+    assert.equal(nextTab.loadSave().missions[0]?.target, 3.5);
+    assert.equal(nextTab.loadSave().missions[0]?.done, true);
+    assert.equal(nextTab.loadSave().missions[1]?.done, true);
+    for (const target of [3, 4]) {
+      const prior = structuredClone(save);
+      prior.missions[0]!.target = target;
+      store.setItem(SAVE_KEY, JSON.stringify(prior));
+      assert.equal((await newSession()).loadSave().missions[0]?.target, target);
+    }
   });
 });

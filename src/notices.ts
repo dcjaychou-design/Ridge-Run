@@ -14,6 +14,37 @@ import type { NoticeEntry } from "./types";
 
 export const NOTICES: NoticeEntry[] = [
   {
+    id: "update-v2.7.1",
+    category: "update",
+    version: "v2.7.1",
+    date: "2026-11-22",
+    title: "存档保护与赛道接缝修复",
+    summary: "多开时会提示本页进度是否暂存。修复每日试炼跨日结算、长途赛道接缝和重开卡顿。",
+    pinned: true,
+    items: [
+      {
+        tag: "FIX",
+        tone: "fix",
+        text: "存档保护：另一页正在保存时，本页会显示「仅暂存」。单轮悬赏的 3.5 秒目标读档后保持准确。",
+      },
+      {
+        tag: "FIX",
+        tone: "fix",
+        text: "跨日结算：跑过 UTC 零点仍按发车那天计算成绩与奖励，下一程切到新榜。",
+      },
+      {
+        tag: "TUNE",
+        tone: "tune",
+        text: "长途赛道：新版山脊的周目交界处更平顺，旧战书会在原路线发车。",
+      },
+      {
+        tag: "FIX",
+        tone: "fix",
+        text: "操控重开：结算后立即发车时消除重复绘制。用 Tab 选中右上按钮后可按 Enter 或空格操作。",
+      },
+    ],
+  },
+  {
     id: "update-v2.7.0",
     category: "update",
     version: "v2.7.0",
@@ -21,7 +52,6 @@ export const NOTICES: NoticeEntry[] = [
     title: "道具节奏重整、悬赏三档平衡与多周目阶段展示",
     summary:
       "优化开局油桶站位与道具互斥间距，统一六类悬赏三档进阶奖励并补充 1500m 极夜目标；冲破 2000m 后将累计显示多周目阶段号与周目提示。",
-    pinned: true,
     items: [
       {
         tag: "TUNE",

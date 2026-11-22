@@ -1,14 +1,22 @@
 import {
+  CURRENT_TERRAIN_VERSION,
   DAILY_FAIR_LEVEL,
   DAILY_FIRST_BOUNTY,
   DAILY_FIRST_MIN_DISTANCE,
   DAILY_RECORD_BOUNTY,
   DAILY_RECORD_MIN_DISTANCE,
+  LEGACY_TERRAIN_VERSION,
   VEHICLE_ORDER,
 } from "./constants";
-import type { GameSave, UpgradeLevels, VehicleId } from "./types";
+import type { GameSave, TerrainVersion, UpgradeLevels, VehicleId } from "./types";
 
 const DATE_KEY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+// Change official routes at a UTC day boundary, independent of each player's save.
+const SMOOTH_DAILY_FROM = "2026-11-23";
+
+export function dailyTerrainVersionFor(dateKey: string): TerrainVersion {
+  return dateKey < SMOOTH_DAILY_FROM ? LEGACY_TERRAIN_VERSION : CURRENT_TERRAIN_VERSION;
+}
 
 /** UTC calendar day used by the daily trial, e.g. `"2026-11-06"`. */
 export function utcDateKey(date: Date = new Date()): string {
@@ -94,8 +102,13 @@ export interface DailySettlement {
  */
 export function settleDaily(
   save: GameSave,
+  runDateKey: string | undefined,
   finalDistance: number,
 ): DailySettlement {
+  // Wall-clock midnight is allowed during a run. A different board is not.
+  if (!runDateKey || save.dailyDate !== runDateKey) {
+    return { dailyRecord: false, firstClaim: false, bounty: 0 };
+  }
   const dist = Number.isFinite(finalDistance)
     ? Math.max(0, Math.floor(finalDistance))
     : 0;

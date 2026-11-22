@@ -34,9 +34,10 @@ export interface SaveReport {
   storageReadBlocked: boolean;
   preserveRawPrimary: boolean;
   writeFailed: boolean;
+  writeConflict: boolean;
 }
 
-export type StorageErrorKind = "write-failed";
+export type StorageErrorKind = "write-failed" | "write-conflict";
 export type StorageErrorListener = (kind: StorageErrorKind) => void;
 
 const UPGRADE_KEYS: UpgradeKey[] = ["engine", "suspension", "tires", "fuel"];
@@ -154,7 +155,9 @@ function normalizeMission(value: unknown): MissionState | null {
   const rawTarget = parseFiniteNumber(source.target);
   const rawReward = parseFiniteNumber(source.reward);
   if (rawTarget === null || rawReward === null) return null;
-  const target = Math.floor(rawTarget);
+  // Wheelie contracts are timed in tenths of a second; keep legacy targets
+  // such as 3 s and 4 s as authored instead of rewriting them during hydrate.
+  const target = kind === "wheelie" ? rawTarget : Math.floor(rawTarget);
   const reward = Math.floor(rawReward);
   if (target < 1 || target > 100000) return null;
   if (reward < 0 || reward > 10000) return null;
@@ -354,9 +357,34 @@ function emptyReport(): SaveReport {
     storageReadBlocked: false,
     preserveRawPrimary: false,
     writeFailed: false,
+    writeConflict: false,
   };
 }
 
+const SAVE_LOCK_NAME = "ridge-run-v2-writer";
+
+export interface SaveWriterManager {
+  request<T>(
+    name: string,
+    options: LockOptions,
+    callback: LockGrantedCallback<T>,
+  ): Promise<T>;
+}
+
+type WriterState = "idle" | "writable" | "released" | "conflict" | "blocked";
+interface WriterAttempt {
+  ready: Promise<void>;
+  finish: () => void;
+}
+
+let writerState: WriterState = "idle";
+let writerAttempt: WriterAttempt | null = null;
+let lockRequest: Promise<unknown> | null = null;
+let releaseWriterLock: (() => void) | null = null;
+// undefined means the primary was never successfully read. null means it was absent.
+let expectedPrimaryRaw: string | null | undefined;
+let pending: GameSave | null = null;
+let timer: ReturnType<typeof setTimeout> | null = null;
 let lastSaveReport: SaveReport = emptyReport();
 let lastWriteError: string | null = null;
 const errorListeners = new Set<StorageErrorListener>();
@@ -387,43 +415,226 @@ function safeStorage(): Storage | null {
   }
 }
 
+function emitStorageError(kind: StorageErrorKind): void {
+  for (const listener of errorListeners) listener(kind);
+}
+
+function cancelSaveTimer(): void {
+  if (timer !== null) globalThis.clearTimeout(timer);
+  timer = null;
+}
+
+function stopWriter(nextState: "released" | "conflict" | "blocked"): void {
+  writerState = nextState;
+  cancelSaveTimer();
+  releaseWriterLock?.();
+  releaseWriterLock = null;
+  const attempt = writerAttempt;
+  writerAttempt = null;
+  attempt?.finish();
+}
+
+function markWriteConflict(): void {
+  if (lastSaveReport.writeConflict) return;
+  lastSaveReport.writeConflict = true;
+  lastSaveReport.preserveRawPrimary = true;
+  lastWriteError = "write-conflict";
+  pending = null;
+  stopWriter("conflict");
+  emitStorageError("write-conflict");
+}
+
+function markWriteFailure(error: unknown): void {
+  lastWriteError = error instanceof Error ? error.message : "write-failed";
+  lastSaveReport.writeFailed = true;
+  emitStorageError("write-failed");
+}
+
+function markWriterBlocked(error: unknown): void {
+  lastSaveReport.preserveRawPrimary = true;
+  pending = null;
+  stopWriter("blocked");
+  markWriteFailure(error);
+}
+
+function protectUnreadableSave(report: SaveReport): void {
+  report.storageReadBlocked = true;
+  report.preserveRawPrimary = true;
+  expectedPrimaryRaw = undefined;
+  if (writerState !== "conflict" && writerState !== "blocked") stopWriter("blocked");
+}
+
+function canWrite(): boolean {
+  return (
+    writerState === "writable" &&
+    expectedPrimaryRaw !== undefined &&
+    !lastSaveReport.preserveRawPrimary
+  );
+}
+
+function primaryUnchanged(storage: Storage): boolean {
+  let current: string | null;
+  try {
+    current = storage.getItem(SAVE_KEY);
+  } catch (error) {
+    markWriteFailure(error);
+    return false;
+  }
+  if (current === expectedPrimaryRaw) return true;
+  markWriteConflict();
+  return false;
+}
+
+/** Detect writes by a different document, including tabs using an older build. */
+export function checkSaveForConflict(): void {
+  if (!canWrite()) return;
+  const storage = safeStorage();
+  if (storage) primaryUnchanged(storage);
+}
+
 function backupRawPayload(
   storage: Storage,
+  sourceKey: string,
   backupKey: string,
   raw: string,
 ): boolean {
-  try {
-    storage.setItem(backupKey, raw);
-    return true;
-  } catch (_) {
+  if (!canWrite()) return false;
+  if (!primaryUnchanged(storage)) {
+    lastSaveReport.preserveRawPrimary = true;
     return false;
+  }
+  try {
+    if (sourceKey === SAVE_KEY || storage.getItem(sourceKey) === raw) {
+      storage.setItem(backupKey, raw);
+      return true;
+    }
+  } catch (_) {
+    lastSaveReport.preserveRawPrimary = true;
+    markWriteFailure(new Error("backup-write-failed"));
+    return false;
+  }
+  markWriteConflict();
+  return false;
+}
+
+function activateWriter(): void {
+  writerState = "writable";
+  // A restored document retains its old memory state. Check the primary even
+  // when nothing is pending so it cannot resume on top of another writer.
+  if (expectedPrimaryRaw === undefined) return;
+  const storage = safeStorage();
+  if (storage) primaryUnchanged(storage);
+  else markWriteFailure(new Error("storage-unavailable"));
+}
+
+async function requestWriter(
+  attempt: WriterAttempt,
+  manager: SaveWriterManager | null | undefined,
+): Promise<void> {
+  try {
+    // A prior lock is released when its callback promise settles. Wait before
+    // requesting again so ifAvailable cannot reject our own pending release.
+    if (lockRequest) await lockRequest;
+    if (writerAttempt !== attempt) return;
+
+    const locks = manager === undefined ? globalThis.navigator?.locks : manager;
+    if (!locks || typeof locks.request !== "function") {
+      activateWriter();
+      attempt.finish();
+      return;
+    }
+
+    let release!: () => void;
+    const hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const request = locks.request(
+      SAVE_LOCK_NAME,
+      { mode: "exclusive", ifAvailable: true },
+      (lock) => {
+        if (writerAttempt !== attempt) return;
+        if (!lock) {
+          markWriteConflict();
+          return;
+        }
+        releaseWriterLock = release;
+        activateWriter();
+        attempt.finish();
+        return hold;
+      },
+    ).then(
+      () => {
+        if (writerAttempt === attempt) {
+          markWriterBlocked(new Error("save writer lock ended"));
+        }
+      },
+      (error: unknown) => {
+        if (writerAttempt === attempt) markWriterBlocked(error);
+      },
+    );
+    lockRequest = request;
+    void request.then(() => {
+      if (lockRequest === request) lockRequest = null;
+    });
+  } catch (error) {
+    if (writerAttempt === attempt) markWriterBlocked(error);
   }
 }
 
+/** Resolve when the document can load its save. The lock outlives this promise. */
+export function acquireSaveWriter(manager?: SaveWriterManager | null): Promise<void> {
+  if (lastSaveReport.preserveRawPrimary) return Promise.resolve();
+  if (writerAttempt) return writerAttempt.ready;
+  let finish!: () => void;
+  const ready = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const attempt = { ready, finish };
+  writerAttempt = attempt;
+  void requestWriter(attempt, manager);
+  return ready;
+}
+
+/** Call after the synchronous pagehide flush. Retain dirty data for BFcache. */
+export function releaseSaveWriter(): void {
+  if (writerState === "conflict" || writerState === "blocked") return;
+  stopWriter("released");
+}
+
 export function loadSave(): GameSave {
-  const report = emptyReport();
-  lastSaveReport = report;
-  lastWriteError = null;
+  cancelSaveTimer();
   pending = null;
-  if (timer !== null) {
-    globalThis.clearTimeout(timer);
-    timer = null;
+  const report = emptyReport();
+  if (writerState === "conflict") {
+    report.writeConflict = true;
+    report.preserveRawPrimary = true;
+    lastWriteError = "write-conflict";
+  } else if (writerState === "blocked") {
+    report.preserveRawPrimary = true;
+    report.writeFailed = true;
+  } else {
+    lastWriteError = null;
   }
+  lastSaveReport = report;
 
   const storage = safeStorage();
   if (!storage) {
-    report.storageReadBlocked = true;
-    report.preserveRawPrimary = true;
+    protectUnreadableSave(report);
     return defaultSave();
   }
 
-  let raw: string | null = null;
+  let raw: string | null;
   try {
     raw = storage.getItem(SAVE_KEY);
   } catch (_) {
-    report.storageReadBlocked = true;
-    report.preserveRawPrimary = true;
+    protectUnreadableSave(report);
     return defaultSave();
+  }
+
+  if (expectedPrimaryRaw === undefined) {
+    expectedPrimaryRaw = raw;
+  } else if (writerState === "writable" && raw !== expectedPrimaryRaw) {
+    markWriteConflict();
   }
 
   if (raw !== null) {
@@ -436,16 +647,20 @@ export function loadSave(): GameSave {
       validJsonObject = false;
     }
 
-    if (validJsonObject) {
-      return normalize(parsed, report.repairedFields);
-    }
+    if (validJsonObject) return normalize(parsed, report.repairedFields);
 
     report.corruptRecovered = true;
-    report.backupSaved = backupRawPayload(storage, SAVE_BACKUP_KEY, raw);
+    report.backupSaved = backupRawPayload(
+      storage,
+      SAVE_KEY,
+      SAVE_BACKUP_KEY,
+      raw,
+    );
     if (!report.backupSaved) {
       report.preserveRawPrimary = true;
-      report.writeFailed = true;
-      lastWriteError = "backup-write-failed";
+      if (writerState !== "conflict" && writerState !== "blocked") {
+        markWriterBlocked(new Error("backup-write-failed"));
+      }
     }
   }
 
@@ -453,8 +668,8 @@ export function loadSave(): GameSave {
   try {
     legacyRaw = storage.getItem(LEGACY_SAVE_KEY);
   } catch (_) {
-    report.storageReadBlocked = true;
-    report.preserveRawPrimary = true;
+    protectUnreadableSave(report);
+    return defaultSave();
   }
 
   if (legacyRaw !== null) {
@@ -479,18 +694,27 @@ export function loadSave(): GameSave {
         truck: defaultUpgradeLevels(),
       };
       report.repairedFields.push(...legacyRepaired);
-      if (!report.preserveRawPrimary && !report.storageReadBlocked) {
-        flushSaveInternal(save);
+      if (canWrite() && !report.preserveRawPrimary) {
+        persistSave(save, true);
+      } else if (!report.storageReadBlocked) {
+        report.preserveRawPrimary = true;
       }
       return save;
     }
 
     report.corruptRecovered = true;
-    const legacyBackedUp = backupRawPayload(storage, LEGACY_BACKUP_KEY, legacyRaw);
+    const legacyBackedUp = backupRawPayload(
+      storage,
+      LEGACY_SAVE_KEY,
+      LEGACY_BACKUP_KEY,
+      legacyRaw,
+    );
+    report.backupSaved ||= legacyBackedUp;
     if (!legacyBackedUp) {
-      report.backupSaved = false;
-      report.writeFailed = true;
-      lastWriteError = "backup-write-failed";
+      report.preserveRawPrimary = true;
+      if (writerState !== "conflict" && writerState !== "blocked") {
+        markWriterBlocked(new Error("backup-write-failed"));
+      }
     }
   }
 
@@ -498,55 +722,47 @@ export function loadSave(): GameSave {
 }
 
 /* ---------- debounced persistence ---------- */
-let pending: GameSave | null = null;
-let timer: ReturnType<typeof setTimeout> | null = null;
-
-function flushSaveInternal(save: GameSave | null): void {
-  if (timer !== null) {
-    globalThis.clearTimeout(timer);
-    timer = null;
-  }
-  const snapshot = save ?? pending;
-  pending = null;
+function flushSaveInternal(): void {
+  cancelSaveTimer();
+  const snapshot = pending;
   if (!snapshot) return;
-  if (lastSaveReport.storageReadBlocked || lastSaveReport.preserveRawPrimary) {
-    // Keep session read-only in memory so unreadable or unbacked-up corrupt SAVE_KEY data is never overwritten.
-    return;
-  }
+  if (!canWrite()) return;
   const storage = safeStorage();
   if (!storage) {
-    lastWriteError = "storage-unavailable";
-    lastSaveReport.writeFailed = true;
-    for (const listener of errorListeners) listener("write-failed");
+    markWriteFailure(new Error("storage-unavailable"));
     return;
   }
+  if (!primaryUnchanged(storage)) return;
+  const raw = JSON.stringify(snapshot);
   try {
-    storage.setItem(SAVE_KEY, JSON.stringify(snapshot));
+    storage.setItem(SAVE_KEY, raw);
+    expectedPrimaryRaw = raw;
     lastWriteError = null;
     lastSaveReport.writeFailed = false;
     lastSaveReport.preserveRawPrimary = false;
-  } catch (err) {
-    lastWriteError = err instanceof Error ? err.message : "write-failed";
-    lastSaveReport.writeFailed = true;
-    for (const listener of errorListeners) listener("write-failed");
+    pending = null;
+  } catch (error) {
+    // Keep the object pending: pagehide or a later explicit flush can retry.
+    markWriteFailure(error);
   }
 }
 
 /** Coalesce high-frequency coin pickups into one write. */
 export function persistSave(save: GameSave, immediate = false): void {
+  if (lastSaveReport.preserveRawPrimary) return;
   pending = save;
   if (immediate) {
-    flushSaveInternal(save);
+    flushSaveInternal();
     return;
   }
-  if (timer !== null) return;
+  if (timer !== null || writerState !== "writable") return;
   timer = globalThis.setTimeout(() => {
     timer = null;
-    flushSaveInternal(null);
+    flushSaveInternal();
   }, 220);
 }
 
-export function flushSave(save?: GameSave): void {
-  if (save) pending = save;
-  flushSaveInternal(null);
+/** Flush only pending state. A caller must call persistSave before this. */
+export function flushSave(): void {
+  flushSaveInternal();
 }

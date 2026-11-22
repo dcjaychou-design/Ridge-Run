@@ -14,6 +14,9 @@ function readText(relPath: string): string {
 test("package.json, index.html, notices.ts, and README.md stay synchronized on the same SemVer release", () => {
   const pkg = JSON.parse(readText("package.json")) as { version: string };
   assert.match(pkg.version, /^\d+\.\d+\.\d+$/);
+  const lock = JSON.parse(readText("package-lock.json"));
+  assert.equal(lock.version, pkg.version);
+  assert.equal(lock.packages[""].version, pkg.version);
   const expectedTag = `v${pkg.version}`;
 
   const html = readText("index.html");

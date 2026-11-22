@@ -91,6 +91,8 @@ export const GHOST_SAMPLE_INTERVAL = 0.15;
 export const GHOST_MAX_FRAMES = 1200;
 export const GHOST_SHARE_MAX_FRAMES = 240;
 export const MAX_GHOST_DISTANCE = 250_000;
+/** Maximum sampled endpoint travel beyond the scored run distance. */
+export const GHOST_DISTANCE_OVERSHOOT = 5;
 export const MAX_GHOST_SHARE_STRIDE_V1 = 255;
 export const MAX_GHOST_STRIDE = 65535;
 export const GHOST_CODE_PREFIX = "RR2.";
@@ -114,6 +116,13 @@ export const MISSION_SLOTS = 3;
 export const STAGE_LENGTH = 500;
 export const BIOME_PERIOD = 2000;
 export const BIOME_TRANSITION = 45;
+export const LEGACY_TERRAIN_VERSION = 1;
+export const CURRENT_TERRAIN_VERSION = 2;
+/** The first seam that had a nonzero boost to carry over. */
+export const FIRST_TERRAIN_CHANGE_DISTANCE = BIOME_PERIOD * 2;
+export const TERRAIN_LOOP_BOOST_STEP = 0.12;
+export const TERRAIN_LOOP_BOOST_CAP = 0.42;
+export const TERRAIN_LOOP_BOOST_RAMP = 140;
 export const ICE_GRIP = 0.52;
 export const MUD_GRIP = 0.78;
 export const TIRE_PENALTY_OFFSET = 0.45;

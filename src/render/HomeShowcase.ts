@@ -1,6 +1,6 @@
 import { START_X, VEHICLES } from "../constants";
 import { VehiclePhysics } from "../physics/VehiclePhysics";
-import { getWorldSeed } from "../physics/terrain";
+import { getWorldSeed, getWorldTerrainVersion } from "../physics/terrain";
 import type { RenderContext, VehicleConfig, ViewState } from "../types";
 
 /** The menu presents a parked rig on an open ridge, away from the launch
@@ -15,7 +15,7 @@ export class HomeShowcase {
   get car() { return this.machine.car; }
 
   compose(rc: RenderContext, config: VehicleConfig): RenderContext {
-    const key = `${config.id}:${getWorldSeed()}`;
+    const key = `${config.id}:${getWorldSeed()}:${getWorldTerrainVersion()}`;
     if (key !== this.poseKey) {
       this.machine.setVehicle(config);
       this.machine.teleportTo(START_X + 45);
