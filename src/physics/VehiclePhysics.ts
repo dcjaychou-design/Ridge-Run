@@ -6,12 +6,13 @@ import {
   GRAVITY,
   GROUND_DAMPING,
   MAX_LINEAR_SPEED,
-  NITRO_CRUISE,
+  MAX_VERTICAL_SPEED,
   NITRO_MAX_SPEED,
+  NITRO_OVERSPEED_DECEL,
   NITRO_THRUST,
   REVERSE_DRAG,
   REVERSE_ENGAGE_SPEED,
-  REVERSE_THRUST,
+  REVERSE_FORCE,
   SPRING,
   START_X,
 } from "../constants";
@@ -32,12 +33,14 @@ import { heightAt, slopeAt } from "./terrain";
 const SPRING_FORCE_CAP = 62000;
 const BODY_FORCE_CAP = 46000;
 /**
- * Whole-car coasting drag, shared across contact wheels by `wheelShares`.
- * Two-wheel rigs keep the exact pre-v2.6 feel (2 × 62 N per wheel); the
- * six-wheel hauler no longer pays a third wheel's worth of drag.
+ * Off-throttle engine braking, applied as a whole-car deceleration in m/s^2 so
+ * a heavy hauler does not coast twice as far as a light bike. Shared across
+ * contact wheels by `wheelShares`.
  */
-const COAST_DRAG_RATE = 32;
-const COAST_DRAG_CAP = 124;
+const COAST_DRAG_DECEL = 3.4;
+/** Extra coasting drag per m/s of speed, capped so top speed stays reachable. */
+const COAST_SPEED_DRAG = 0.1;
+const COAST_SPEED_DRAG_CAP = 2.4;
 const MAX_ANGULAR_SPEED = 13;
 const MIN_X = START_X - 4.5;
 
@@ -254,9 +257,8 @@ export class VehiclePhysics {
     const sinA = Math.sin(car.angle);
     const wheelCount = config.wheelPositions.length;
     const wheelRadius = config.wheelRadius;
-    // Nitro cruise is still engine thrust, so it needs fuel too.
-    const cruising =
-      !input.throttle && modifiers.nitro && !input.brake && input.canDrive;
+    const throttle = input.canDrive && input.throttle && !input.brake && !car.crashed;
+    const boosting = throttle && modifiers.nitro;
 
     for (let i = 0; i < wheelCount; i++) {
       const lx = config.wheelPositions[i]!;
@@ -297,17 +299,14 @@ export class VehiclePhysics {
         alpha += (rx * ny * fn - ry * nx * fn) / config.inertia;
 
         let ft = 0;
-        if (input.throttle) {
-          const boost = modifiers.nitro ? NITRO_THRUST : 1;
+        if (throttle) {
+          const boost = boosting ? NITRO_THRUST : 1;
           ft += config.engineBase * stats.engineFactor * share * boost;
-        } else if (cruising) {
-          // Nitro keeps at least 60% cruise thrust even off the throttle.
-          ft += config.engineBase * stats.engineFactor * share * NITRO_CRUISE;
         }
         if (input.brake) {
           // Reverse gear is engine-driven: a dry tank leaves only the brakes.
           if (this.reverseMode && input.canDrive) {
-            ft -= config.engineBase * REVERSE_THRUST * share;
+            ft -= REVERSE_FORCE * share;
           } else if (vt > 0.8) {
             ft -= BRAKE * share;
           } else if (vt < -0.8) {
@@ -324,12 +323,18 @@ export class VehiclePhysics {
         if (surface.rollingResistance > 0 && Math.abs(vt) > 0.05) {
           ft -= Math.sign(vt) * surface.rollingResistance * share;
         }
-        if (!input.throttle && !cruising) {
-          ft -=
-            Math.sign(vt) *
-            Math.min(Math.abs(vt) * COAST_DRAG_RATE, COAST_DRAG_CAP) *
-            share *
+        // Coasting only bites when the drivetrain is idle: braking and reverse
+        // already apply their own resistance, and engine braking on top of them
+        // would stall the reverse gear entirely.
+        if (!throttle && !input.brake) {
+          // Engine braking plus rolling drag, expressed as a target deceleration
+          // so every rig bleeds speed at the same rate instead of the hauler
+          // coasting twice as far as the bike.
+          const speed = Math.abs(vt);
+          const decel = (COAST_DRAG_DECEL + Math.min(speed * COAST_SPEED_DRAG, COAST_SPEED_DRAG_CAP)) *
             surface.dragMultiplier;
+          const stopDecel = dt > 0 ? speed / dt : decel;
+          ft -= Math.sign(vt) * config.mass * Math.min(decel, stopDecel) * share;
         }
         const traction = fn * 1.45 * stats.gripFactor * surface.grip;
         ft = clamp(ft, -traction, traction);
@@ -337,7 +342,7 @@ export class VehiclePhysics {
         ay += (ty * ft) / config.mass;
         alpha += ((rx * ty - ry * tx) * ft * 0.38) / config.inertia;
 
-        car.wheelSpin[i]! += (vt / wheelRadius) * dt + (input.throttle ? 7.5 * dt : 0);
+        car.wheelSpin[i]! += (vt / wheelRadius) * dt + (throttle ? 7.5 * dt : 0);
       } else {
         car.wheelSpin[i]! += (car.vx / wheelRadius) * dt * 0.45;
       }
@@ -410,9 +415,14 @@ export class VehiclePhysics {
     ay -= car.vy * Math.abs(car.vy) * 0.0017;
     ax -= car.vx * 0.035;
 
-    const maxSpeed = modifiers.nitro ? NITRO_MAX_SPEED : MAX_LINEAR_SPEED;
-    car.vx = clamp(car.vx + ax * dt, -maxSpeed, maxSpeed);
-    car.vy = clamp(car.vy + ay * dt, -maxSpeed, maxSpeed);
+    // Fade out leftover overspeed after a burst so releasing the gas never
+    // abruptly snaps the car back to its normal speed ceiling.
+    const speedLimit = boosting ? NITRO_MAX_SPEED : Math.max(
+      MAX_LINEAR_SPEED,
+      Math.min(Math.abs(car.vx), NITRO_MAX_SPEED) - NITRO_OVERSPEED_DECEL * dt,
+    );
+    car.vx = clamp(car.vx + ax * dt, -speedLimit, speedLimit);
+    car.vy = clamp(car.vy + ay * dt, -MAX_VERTICAL_SPEED, MAX_VERTICAL_SPEED);
     car.omega = clamp(
       car.omega + alpha * dt,
       -MAX_ANGULAR_SPEED,

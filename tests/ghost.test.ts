@@ -8,6 +8,7 @@ import {
   GHOST_SAMPLE_INTERVAL,
   LEGACY_TERRAIN_VERSION,
   MAX_GHOST_DISTANCE,
+  SMOOTH_TERRAIN_VERSION,
   START_X,
   VEHICLE_ORDER,
 } from "../src/constants.ts";
@@ -272,19 +273,22 @@ test("v3 stays on its original route and v4 round-trips the selected route and f
   const dateKey = "2026-11-23";
   const seed = dailySeedFor(dateKey);
   const daily = { ...fixture, wireVersion: 4, mode: "daily", seed, vehicleId: dailyVehicleFor(seed), dateKey } as const;
-  const v4 = buildWireFixture(daily);
-  const current = decodeChallengeCode(v4);
-  assert.ok(current);
-  assert.equal(current.dateKey, dateKey);
-  assert.equal(current.terrainVersion, CURRENT_TERRAIN_VERSION);
-  assert.equal(current.duration, 0.573);
-  assert.equal(encodeChallengeCode(current), v4);
-  assert.deepEqual(sanitizeGhostRecord(JSON.parse(JSON.stringify(current))), current);
-  assert.equal(new GhostPlayback(current).sample(0.572).finished, false);
-  assert.deepEqual(new GhostPlayback(current).sample(0.573), { ...frames[2], vx: 0, finished: true });
+  for (const terrainVersion of [SMOOTH_TERRAIN_VERSION, CURRENT_TERRAIN_VERSION]) {
+    const v4 = buildWireFixture({ ...daily, terrainVersion });
+    const record = decodeChallengeCode(v4);
+    assert.ok(record);
+    assert.equal(record.dateKey, dateKey);
+    assert.equal(record.terrainVersion, terrainVersion);
+    assert.equal(record.duration, 0.573);
+    assert.equal(encodeChallengeCode(record), v4);
+    assert.deepEqual(sanitizeGhostRecord(JSON.parse(JSON.stringify(record))), record);
+    const playback = new GhostPlayback(record);
+    assert.equal(playback.sample(0.572).finished, false);
+    assert.deepEqual(playback.sample(0.573), { ...frames[2], vx: 0, finished: true });
+    assert.equal(sanitizeGhostRecord({ ...record, terrainVersion: "2" }), null);
+  }
   assert.equal(decodeChallengeCode(buildWireFixture({ ...daily, terrainVersion: 99 })), null);
-  assert.equal(decodeChallengeCode(buildWireFixture({ ...daily, wireVersion: 4, seed: seed ^ 1 })), null);
-  assert.equal(sanitizeGhostRecord({ ...current, terrainVersion: "2" }), null);
+  assert.equal(decodeChallengeCode(buildWireFixture({ ...daily, seed: seed ^ 1 })), null);
 });
 
 test("legacy PB projection preserves route-relative clearance, progress and the saved samples", () => {
@@ -303,8 +307,21 @@ test("legacy PB projection preserves route-relative clearance, progress and the 
   const record = decodeChallengeCode(code);
   assert.ok(record);
   const native = new GhostPlayback(record);
-  const adapted = new GhostPlayback(record, current);
+  const adapted = new GhostPlayback(record, {
+    terrain: current,
+    version: CURRENT_TERRAIN_VERSION,
+  });
   assert.deepEqual(adapted.sample(0), native.sample(0));
+  const earlyTime = 400 * GHOST_SAMPLE_INTERVAL;
+  const early = adapted.sample(earlyTime);
+  assert.equal(early.x, native.sample(earlyTime).x);
+  assert.ok(Math.abs(early.y - (current.heightAt(early.x) - 0.8)) < 0.06);
+  assert.ok(Math.abs(early.angle - Math.atan(current.slopeAt(early.x))) < 0.006);
+  const smooth = new GhostPlayback(record, {
+    terrain: createTerrainSampler(0, SMOOTH_TERRAIN_VERSION),
+    version: SMOOTH_TERRAIN_VERSION,
+  });
+  assert.deepEqual(smooth.sample(earlyTime), native.sample(earlyTime));
   const sourceFinish = native.sample(122);
   const displayFinish = adapted.sample(122);
   assert.equal(sourceFinish.x, seam + 1);

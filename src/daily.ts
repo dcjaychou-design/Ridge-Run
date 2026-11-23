@@ -1,21 +1,26 @@
 import {
-  CURRENT_TERRAIN_VERSION,
   DAILY_FAIR_LEVEL,
   DAILY_FIRST_BOUNTY,
   DAILY_FIRST_MIN_DISTANCE,
   DAILY_RECORD_BOUNTY,
   DAILY_RECORD_MIN_DISTANCE,
   LEGACY_TERRAIN_VERSION,
+  PLANTED_TERRAIN_VERSION,
+  SMOOTH_TERRAIN_VERSION,
   VEHICLE_ORDER,
 } from "./constants";
 import type { GameSave, TerrainVersion, UpgradeLevels, VehicleId } from "./types";
 
 const DATE_KEY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
-// Change official routes at a UTC day boundary, independent of each player's save.
+// Change official routes at a UTC day boundary, independent of each player's
+// save, so two players on the same board always ride the same ridge.
 const SMOOTH_DAILY_FROM = "2026-11-23";
+const PLANTED_DAILY_FROM = "2026-11-24";
 
 export function dailyTerrainVersionFor(dateKey: string): TerrainVersion {
-  return dateKey < SMOOTH_DAILY_FROM ? LEGACY_TERRAIN_VERSION : CURRENT_TERRAIN_VERSION;
+  if (dateKey < SMOOTH_DAILY_FROM) return LEGACY_TERRAIN_VERSION;
+  if (dateKey < PLANTED_DAILY_FROM) return SMOOTH_TERRAIN_VERSION;
+  return PLANTED_TERRAIN_VERSION;
 }
 
 /** UTC calendar day used by the daily trial, e.g. `"2026-11-06"`. */

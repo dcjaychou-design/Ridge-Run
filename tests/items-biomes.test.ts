@@ -2,9 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   BIOME_PERIOD,
+  CHUNK,
   CURRENT_TERRAIN_VERSION,
   FIRST_TERRAIN_CHANGE_DISTANCE,
+  FUEL_CHUNK_INTERVAL,
   LEGACY_TERRAIN_VERSION,
+  SMOOTH_TERRAIN_VERSION,
   STAGE_LENGTH,
   START_X,
   TERRAIN_LOOP_BOOST_RAMP,
@@ -25,7 +28,7 @@ test("chunk items avoid overlap and space fuel evenly after launch", () => {
         generateChunkItems(chunk, all);
         const chunkItems = all.slice(before);
         const fuels = chunkItems.filter((item) => item.type === "fuel");
-        if (chunk >= 2 && chunk % 4 === 2) {
+        if (chunk >= 2 && chunk % FUEL_CHUNK_INTERVAL === 2) {
           assert.equal(fuels.length, 1, `expected 1 fuel in chunk ${chunk}`);
         } else {
           assert.equal(fuels.length, 0, `unexpected fuel in chunk ${chunk}`);
@@ -48,7 +51,7 @@ test("chunk items avoid overlap and space fuel evenly after launch", () => {
           }
         }
         for (const item of chunkItems) {
-          assert.ok(item.x >= START_X + chunk * 44);
+          assert.ok(item.x >= START_X + chunk * CHUNK);
         }
       }
     }
@@ -74,15 +77,18 @@ test("stageInfoAt formats multi-loop global stage numbers continuously", () => {
 });
 
 
-test("new terrain joins successive loops without height or slope jumps", () => {
+test("v2 and v3 join successive loops without height or slope jumps", () => {
   const epsilon = 0.0001;
   for (const seed of [0, 1234, 987654321]) {
     const legacy = createTerrainSampler(seed, LEGACY_TERRAIN_VERSION);
-    const smooth = createTerrainSampler(seed, CURRENT_TERRAIN_VERSION);
+    const smooth = createTerrainSampler(seed, SMOOTH_TERRAIN_VERSION);
+    const planted = createTerrainSampler(seed, CURRENT_TERRAIN_VERSION);
     for (let loop = 1; loop <= 10; loop++) {
       const seam = START_X + loop * BIOME_PERIOD;
-      assert.ok(Math.abs(smooth.heightAt(seam + epsilon) - smooth.heightAt(seam - epsilon)) < 0.001);
-      assert.ok(Math.abs(smooth.slopeAt(seam + epsilon) - smooth.slopeAt(seam - epsilon)) < 0.001);
+      for (const route of [smooth, planted]) {
+        assert.ok(Math.abs(route.heightAt(seam + epsilon) - route.heightAt(seam - epsilon)) < 0.001);
+        assert.ok(Math.abs(route.slopeAt(seam + epsilon) - route.slopeAt(seam - epsilon)) < 0.001);
+      }
       const afterRamp = seam + TERRAIN_LOOP_BOOST_RAMP;
       assert.ok(Math.abs(smooth.heightAt(afterRamp) - legacy.heightAt(afterRamp)) < 1e-12);
     }

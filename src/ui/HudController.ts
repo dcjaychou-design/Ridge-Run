@@ -2,16 +2,21 @@ import { cameraWidthTag } from "../camera";
 import {
   DEFAULT_CAMERA_WIDTH,
   JUMP_STAGES,
+  LOW_FUEL_RATIO,
   MAGNET_DURATION,
   MAX_CAMERA_WIDTH,
   MAX_NITRO_TIME,
   MIN_CAMERA_WIDTH,
+  NITRO_MAX_SPEED,
 } from "../constants";
 import type { FrameFxState, GameState, HudSnapshot } from "../types";
 import { clamp, formatCoins } from "../utils";
 import { byId } from "./dom";
 
 export { cameraWidthTag };
+
+/** Speedo bar tops out at the nitro ceiling so a normal run never pegs it. */
+const SPEED_BAR_MAX_KMH = Math.round(NITRO_MAX_SPEED * 3.6);
 
 export type ToastPriority = "low" | "normal" | "high";
 
@@ -138,7 +143,7 @@ export class HudController {
       this.fuelFill.style.transform = `scaleX(${fuelFill})`;
       this.last.fuelFill = fuelFill;
     }
-    const low = ratio <= 0.2;
+    const low = ratio <= LOW_FUEL_RATIO;
     if (force || low !== this.last.low) {
       this.fuelPanel.classList.toggle("is-low", low);
       this.last.low = low;
@@ -195,7 +200,7 @@ export class HudController {
     const speed = Math.round(Math.abs(snapshot.speed) * 3.6);
     if (force || speed !== this.last.speed) {
       this.speedValue.textContent = String(speed);
-      this.speedFill.style.transform = `scaleX(${clamp(speed / 110, 0, 1)})`;
+      this.speedFill.style.transform = `scaleX(${clamp(speed / SPEED_BAR_MAX_KMH, 0, 1)})`;
       this.last.speed = speed;
     }
 

@@ -131,6 +131,7 @@ export class Overlays {
   private readonly againBtn = byId<HTMLButtonElement>("againBtn");
   private readonly overTitle = byId("overTitle");
   private readonly overCopy = byId("overCopy");
+  private readonly resultRunStatus = byId("resultRunStatus");
   private readonly resultDistance = byId("resultDistance");
   private readonly resultCoins = byId("resultCoins");
   private readonly resultBest = byId("resultBest");
@@ -170,6 +171,9 @@ export class Overlays {
     this.resultStunt.textContent = result.highlightStunt || "—";
     this.resultGhost.textContent = result.ghostOutcome || "—";
     this.resultBounty.textContent = result.bounty > 0 ? `+${result.bounty}` : "+0";
+    const rescue = result.rescueUsed ? "救援已用 1/1" : "救援未用 0/1";
+    const cause = result.reason === "fuel" ? "燃油耗尽" : "翻车";
+    this.resultRunStatus.textContent = `${cause} · ${rescue}`;
 
     const achieved = result.record || result.challengeWin || result.dailyRecord;
     this.overTitle.classList.toggle(
@@ -215,9 +219,15 @@ export class Overlays {
       }
     } else if (result.reason === "crash") {
       this.overTitle.textContent = "翻车出局";
-      this.overCopy.textContent = result.record
-        ? "虽然失控翻覆，但山脊记住了你的新纪录！"
-        : "车身失控翻覆。稳住重心，下一程冲得更远。";
+      if (result.rescueUsed) {
+        this.overCopy.textContent = result.record
+          ? "救援已用完，第二次翻覆终止了本程——但山脊记住了你的新纪录！"
+          : "山脊救援已经用完，第二次翻覆终止了本程。留一点余量给下一个坡。";
+      } else {
+        this.overCopy.textContent = result.record
+          ? "虽然失控翻覆，但山脊记住了你的新纪录！"
+          : "车身失控翻覆。稳住重心，下一程冲得更远。";
+      }
     } else {
       this.overTitle.textContent = "油箱见底";
       this.overCopy.textContent = result.record

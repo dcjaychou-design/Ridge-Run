@@ -1,4 +1,10 @@
-import { CHUNK, MAGNET_RADIUS, START_X } from "./constants";
+import {
+  CHUNK,
+  FUEL_CHUNK_INTERVAL,
+  MAGNET_RADIUS,
+  NITRO_SPAWN_CHANCE,
+  START_X,
+} from "./constants";
 import { getWorldSeed, heightAt } from "./physics/terrain";
 import type { CarState, Item } from "./types";
 import { mulberry32, TAU } from "./utils";
@@ -47,9 +53,10 @@ export function generateChunkItems(chunk: number, items: Item[]): void {
     }
   }
 
-  // Fuel spawns on evenly spaced even chunks (2, 6, 10...) so it never lands inside
-  // odd-chunk coin arcs and the first pickup arrives once the tank has room for +34.
-  if (chunk >= 2 && chunk % 4 === 2) {
+  // Fuel spawns on evenly spaced even chunks (2, 8, 14...) so it never lands inside
+  // odd-chunk coin arcs. The interval is deliberately sparse: supply must stay
+  // below throttle demand or a tank can never run dry and the run has no stakes.
+  if (chunk >= 2 && chunk % FUEL_CHUNK_INTERVAL === 2) {
     const x = baseX + 13 + rng() * 17;
     fuelX = x;
     items.push({
@@ -81,7 +88,7 @@ export function generateChunkItems(chunk: number, items: Item[]): void {
   }
 
   // Turbo cylinder: placed in an unoccupied stretch of the chunk.
-  if (chunk >= 1 && rng() < 0.35) {
+  if (chunk >= 1 && rng() < NITRO_SPAWN_CHANCE) {
     const u = rng();
     const candidates =
       chunk % 2 === 0

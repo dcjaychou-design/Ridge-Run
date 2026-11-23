@@ -7,6 +7,7 @@ import {
   effectiveCameraWidth,
 } from "../src/camera.ts";
 import {
+  NITRO_MAX_SPEED,
   START_X,
   VEHICLES,
   deriveVehicleStats,
@@ -152,8 +153,8 @@ test("camera scale is strictly linear across desktop and mobile and reflects dyn
     1080,
     desktopBase,
     desktopBase,
-    { x: START_X, y: 0, vx: 0, crashed: false },
-    { nitroTime: 0 },
+    { x: START_X, y: 0, vx: 0 },
+    false,
   );
   assert.equal(introCam.scale, desktopBase);
 
@@ -164,16 +165,16 @@ test("camera scale is strictly linear across desktop and mobile and reflects dyn
     1080,
     desktopBase,
     desktopBase,
-    { x: START_X + 100, y: 0, vx: 46, crashed: false },
-    { nitroTime: 2 },
+    { x: START_X + 100, y: 0, vx: NITRO_MAX_SPEED },
+    true,
   );
-  const zoom = computeZoomMultiplier(46, true);
+  const zoom = computeZoomMultiplier(NITRO_MAX_SPEED, true);
   assert.ok(zoom < 0.9);
   assert.equal(targetCam.scale, desktopBase * zoom);
   assert.ok(effectiveCameraWidth(1920, targetCam.scale) > 36);
 });
 
-test("empty fuel blocks reverse gear and nitro cruise thrust", () => {
+test("empty fuel blocks reverse gear and boosted throttle", () => {
   setWorldSeed(0);
   const stats = deriveVehicleStats({ engine: 5, suspension: 5, tires: 5, fuel: 5 });
 
@@ -192,47 +193,59 @@ test("empty fuel blocks reverse gear and nitro cruise thrust", () => {
     `empty tank should not power reverse, got vx=${physics.car.vx}`,
   );
 
-  // Dry tank + active nitro off-throttle must not propel forward
+  // A dry tank takes priority even when the caller requests boosted throttle.
   physics.reset();
   stepPhysics(
     physics,
     180,
-    { throttle: false, brake: false, gasHeld: false, brakeHeld: false, canDrive: false },
+    { throttle: true, brake: false, gasHeld: true, brakeHeld: false, canDrive: false },
     stats,
     true,
   );
   assert.ok(
     physics.car.vx < 0.5,
-    `empty tank should not drive nitro cruise, got vx=${physics.car.vx}`,
+    `empty tank should not drive boosted throttle, got vx=${physics.car.vx}`,
   );
 });
 
-test("coasting drag is shared across axles rather than multiplying on 3-axle truck", () => {
+test("coasting drag is a shared deceleration rather than a per-wheel force", () => {
   setWorldSeed(0);
   const stats = deriveVehicleStats({ engine: 1, suspension: 1, tires: 1, fuel: 1 });
-  const truck = new VehiclePhysics(VEHICLES.truck);
-  truck.reset();
-  // Settle suspension on the flat apron before measuring pure coasting deceleration
-  stepPhysics(
-    truck,
-    60,
-    { throttle: false, brake: false, gasHeld: false, brakeHeld: false, canDrive: true },
-    stats,
-    false,
-  );
-  truck.car.vx = 10;
-  const res = stepPhysics(
-    truck,
-    60, // 0.5 s over x = 6..11 (all within the flat d < 7 smoothstep zone)
-    { throttle: false, brake: false, gasHeld: false, brakeHeld: false, canDrive: true },
-    stats,
-    false,
-  );
-  assert.equal(res.wheelGrounded, true);
-  // Shared 124 N drag + aero drag drops vx from 10 to ~9.46 m/s in 0.5 s (vs ~9.33 if 3x unshared)
+  const coast = (config: (typeof VEHICLES)[keyof typeof VEHICLES]) => {
+    const physics = new VehiclePhysics(config);
+    physics.reset();
+    // Settle the suspension on the flat apron before measuring pure coasting.
+    stepPhysics(
+      physics,
+      60,
+      { throttle: false, brake: false, gasHeld: false, brakeHeld: false, canDrive: true },
+      stats,
+      false,
+    );
+    physics.car.vx = 10;
+    const res = stepPhysics(
+      physics,
+      60, // 0.5 s over x = 6..11 (all within the flat d < 7 smoothstep zone)
+      { throttle: false, brake: false, gasHeld: false, brakeHeld: false, canDrive: true },
+      stats,
+      false,
+    );
+    assert.equal(res.wheelGrounded, true);
+    return 10 - physics.car.vx;
+  };
+  // Engine braking is expressed as m/s^2, so axle count and mass must not change
+  // it: the six-wheel hauler has to bleed speed exactly like the two-wheel rigs.
+  const rallyDrop = coast(VEHICLES.rally);
+  const motoDrop = coast(VEHICLES.moto);
+  const truckDrop = coast(VEHICLES.truck);
+  assert.ok(rallyDrop > 2, `coasting must actually slow the car, dropped ${rallyDrop.toFixed(2)} m/s`);
   assert.ok(
-    truck.car.vx > 9.42 && truck.car.vx < 9.52,
-    `truck coasting drag should stay around 124 N total (~9.46 m/s), got vx=${truck.car.vx}`,
+    Math.abs(truckDrop - rallyDrop) < 0.03,
+    `3-axle truck coasting should match the 2-wheel rally car, got ${truckDrop.toFixed(3)} vs ${rallyDrop.toFixed(3)}`,
+  );
+  assert.ok(
+    Math.abs(motoDrop - rallyDrop) < 0.03,
+    `light bike coasting should match the rally car, got ${motoDrop.toFixed(3)} vs ${rallyDrop.toFixed(3)}`,
   );
 });
 

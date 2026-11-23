@@ -2,9 +2,10 @@ import {
   CAMERA_WIDTH_PRESETS,
   DEFAULT_CAMERA_WIDTH,
   MAX_CAMERA_WIDTH,
+  MAX_LINEAR_SPEED,
   MIN_CAMERA_WIDTH,
 } from "./constants";
-import type { CameraState, CarState, GameState, JumpState, ViewState } from "./types";
+import type { CameraState, CarState, GameState, ViewState } from "./types";
 import { clamp, lerp } from "./utils";
 
 export function clampCameraWidth(cameraWidth: number): number {
@@ -30,7 +31,9 @@ export function computeZoomMultiplier(
   vx: number,
   nitroActive: boolean,
 ): number {
-  const speedZoom = 1 - clamp(Math.abs(vx) / 92, 0, 0.1);
+  // The speed term saturates exactly at the design top speed so the 94 km/h
+  // cruise reads as "wide open" and a nitro burst adds its own extra pull-back.
+  const speedZoom = 1 - clamp(Math.abs(vx) / MAX_LINEAR_SPEED, 0, 1) * 0.1;
   const nitroZoom = nitroActive ? 0.94 : 1;
   return speedZoom * nitroZoom;
 }
@@ -58,8 +61,8 @@ export function computeTargetCamera(
   viewportHeight: number,
   currentScale: number,
   baseScale: number,
-  renderCar: Pick<CarState, "x" | "y" | "vx" | "crashed">,
-  jump: Pick<JumpState, "nitroTime">,
+  renderCar: Pick<CarState, "x" | "y" | "vx">,
+  boosting: boolean,
 ): CameraState {
   const safeScale = currentScale > 0 ? currentScale : baseScale;
   const visW = viewportWidth / safeScale;
@@ -71,11 +74,8 @@ export function computeTargetCamera(
       scale: baseScale,
     };
   }
-  const look = clamp(renderCar.vx * 0.4, -visW * 0.17, visW * 0.22);
-  const zoom = computeZoomMultiplier(
-    renderCar.vx,
-    jump.nitroTime > 0 && !renderCar.crashed,
-  );
+  const look = clamp(renderCar.vx * 0.55, -visW * 0.17, visW * 0.28);
+  const zoom = computeZoomMultiplier(renderCar.vx, boosting);
   return {
     x: renderCar.x + look,
     y: renderCar.y - visH * 0.13,

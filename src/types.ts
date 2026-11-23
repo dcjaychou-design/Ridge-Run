@@ -23,7 +23,15 @@ export type GhostMode = "standard" | "daily";
 
 export type GhostKind = "pb" | "rival";
 
-export type TerrainVersion = 1 | 2;
+/**
+ * Ridge profile revisions. Each revision is a distinct, frozen track formula so
+ * saved ghosts, daily boards and shared challenge codes keep replaying on the
+ * exact terrain they were recorded on.
+ *   1 = original (loop boost dropped at every seam)
+ *   2 = smooth loop seams (`2026-11-23` daily cutover)
+ *   3 = longer crests and a longer progression ramp
+ */
+export type TerrainVersion = 1 | 2 | 3;
 
 /**
  * A compressed run replay. `frames` stores `[x, y, angle]` triplets: the
@@ -79,6 +87,12 @@ export interface GameSave {
   completedMissions: number;
   /** Id of the newest pit-bulletin entry the player has opened. */
   lastSeenNoticeId: string;
+  /**
+   * Balance ruleset the recorded distances were set under. Records from an
+   * older, faster ruleset are cleared once because they would otherwise stand
+   * as unbeatable walls forever.
+   */
+  ruleset: number;
 }
 
 export interface VehicleConfig {
@@ -122,7 +136,7 @@ export interface VehicleStats {
   damperFactor: number;
   gripFactor: number;
   fuelCapacity: number;
-  fuelBurnFactor: number;
+  fuelEfficiency: number;
 }
 
 export interface CarState {
@@ -420,6 +434,8 @@ export interface RunResult {
   highlightStunt: string;
   ghostOutcome: string;
   bounty: number;
+  /** True when the run already spent its single ridge-rescue on a rollover. */
+  rescueUsed: boolean;
 }
 
 export type GameState = "intro" | "playing" | "paused" | "over";

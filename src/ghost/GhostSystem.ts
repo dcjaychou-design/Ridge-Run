@@ -1,10 +1,10 @@
 import {
-  FIRST_TERRAIN_CHANGE_DISTANCE,
   GHOST_CODE_PREFIX,
   GHOST_DISTANCE_OVERSHOOT,
   GHOST_MAX_FRAMES,
   GHOST_SAMPLE_INTERVAL,
   GHOST_SHARE_MAX_FRAMES,
+  firstTerrainChangeDistance,
   LEGACY_TERRAIN_VERSION,
   MAX_GHOST_DISTANCE,
   MAX_GHOST_SHARE_STRIDE_V1,
@@ -248,20 +248,31 @@ export class GhostPlayback {
   private readonly step: number;
   private readonly duration?: number;
 
-  constructor(record: GhostRecord, targetTerrain?: TerrainSampler) {
+  constructor(
+    record: GhostRecord,
+    target?: { terrain: TerrainSampler; version: TerrainVersion },
+  ) {
     this.record = record;
     this.frames = decodeGhostFrames(record);
     // Only PB display on a different route uses this projection. Keep the
     // original record untouched and interpolate between projected keyframes
     // so crossing an old discontinuity does not add a new mid-frame jump.
-    if (targetTerrain) {
-      const source = createTerrainSampler(record.seed, ghostTerrainVersion(record));
-      const firstChangedSlope = START_X + FIRST_TERRAIN_CHANGE_DISTANCE - SLOPE_SAMPLE_HALF_WIDTH;
+    if (target) {
+      const sourceVersion = ghostTerrainVersion(record);
+      const source = createTerrainSampler(record.seed, sourceVersion);
+      // Where the two revisions start disagreeing depends on the revision pair:
+      // v1 vs v2 only diverged at the second loop seam, while any revision that
+      // reshapes the crest wavelengths diverges right after the launch apron.
+      const changeDistance = firstTerrainChangeDistance(
+        sourceVersion,
+        target.version,
+      );
+      const firstChangedSlope = START_X + changeDistance - SLOPE_SAMPLE_HALF_WIDTH;
       for (const frame of this.frames) {
         if (frame.x < firstChangedSlope) continue;
         const sourceSlope = Math.atan(source.slopeAt(frame.x));
-        const targetSlope = Math.atan(targetTerrain.slopeAt(frame.x));
-        frame.y += targetTerrain.heightAt(frame.x) - source.heightAt(frame.x);
+        const targetSlope = Math.atan(target.terrain.slopeAt(frame.x));
+        frame.y += target.terrain.heightAt(frame.x) - source.heightAt(frame.x);
         frame.angle = normalizeAngle(frame.angle + targetSlope - sourceSlope);
       }
     }

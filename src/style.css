@@ -765,6 +765,7 @@ kbd{
 .modal-section{margin-top:18px;padding-top:11px;border-top:1px solid var(--line-soft)}
 .modal-section .mission-board-head{padding-bottom:5px}
 
+.result-run-status{margin:4px 0 10px;color:var(--paper-dim);font-size:12px;line-height:1.4}
 .result-highlights{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1px;margin-top:12px;border:1px solid var(--line-soft);background:var(--line-soft)}
 .result-highlight{min-width:0;padding:8px 10px 9px;background:rgba(6,17,13,.72)}
 .result-highlight span{display:block;font-family:var(--mono);font-size:7px;letter-spacing:.12em;color:rgba(244,232,210,.42);text-transform:uppercase;white-space:nowrap}

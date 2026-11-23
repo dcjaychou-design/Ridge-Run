@@ -1,11 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  CURRENT_RULESET,
   DEFAULT_CAMERA_WIDTH,
   LEGACY_BACKUP_KEY,
   LEGACY_SAVE_KEY,
   MAX_CAMERA_WIDTH,
   MIN_CAMERA_WIDTH,
+  RULESET_BACKUP_KEY,
   SAVE_BACKUP_KEY,
   SAVE_KEY,
 } from "../src/constants.ts";
@@ -78,19 +80,94 @@ async function withMockStorage(storage: Storage, fn: (session: SaveSession) => v
 
 test("migrates v1 save into v2 with stock garage and career progress preserved", async () => {
   const store = new MemoryStorage();
+  // A v1 save predates the current balance ruleset, so its fastest-ever
+  // distance is cleared by design; the coins and garage survive the migration.
   store.setItem(LEGACY_SAVE_KEY, JSON.stringify({ best: 642, coins: 310, muted: true }));
 
   await withMockStorage(store, async ({ loadSave, getSaveReport, getLastWriteError, onStorageError, persistSave, flushSave }) => {
     const save = loadSave();
     const report = getSaveReport();
-    assert.equal(save.best, 642);
+    assert.equal(save.best, 0);
+    assert.equal(save.ruleset, CURRENT_RULESET);
+    assert.equal(report.recordsReset, true);
     assert.equal(save.coins, 310);
     assert.equal(save.muted, true);
     assert.equal(save.selectedVehicle, "rally");
-    assert.deepEqual(save.unlockedVehicles, ["rally"]);
+    assert.deepEqual(save.unlockedVehicles, ["rally", "moto"], "earned mileage unlock is honored");
     assert.equal(save.cameraWidth, DEFAULT_CAMERA_WIDTH);
     assert.equal(report.writeFailed, false);
     assert.ok(store.getItem(SAVE_KEY) !== null);
+  });
+});
+
+test("backs up and resets old records once while keeping the career and today's claimed bounty", async () => {
+  const store = new MemoryStorage();
+  const old = defaultSave();
+  old.best = 1275;
+  old.coins = 415;
+  old.muted = true;
+  old.cameraWidth = 41;
+  old.selectedVehicle = "moto";
+  old.unlockedVehicles = ["rally", "moto"];
+  old.upgrades.moto.engine = 7;
+  old.dailyDate = "2026-11-23";
+  old.dailyBest = 420;
+  old.dailyFirstClaimed = true;
+  old.completedMissions = 6;
+  const record = (mode: "standard" | "daily", seed: number) => {
+    const recorder = new GhostRecorder();
+    recorder.reset({ mode, seed, dateKey: old.dailyDate, vehicleId: seed ? dailyVehicleFor(seed) : "rally" });
+    recorder.tick(0, 6, -0.8, 0);
+    recorder.tick(0.15, 12, -0.8, 0);
+    return recorder.finish(6, 12, -0.8, 0)!;
+  };
+  old.bestGhost = record("standard", 0);
+  old.dailyGhost = record("daily", dailySeedFor(old.dailyDate));
+  const legacy = JSON.stringify({ ...old, ruleset: undefined });
+  store.setItem(SAVE_KEY, legacy);
+  store.setItem(SAVE_BACKUP_KEY, "previous recovery backup");
+
+  await withMockStorage(store, (session) => {
+    const save = session.loadSave();
+    assert.equal(session.getSaveReport().recordsReset, true);
+    assert.equal(session.getSaveReport().backupSaved, true);
+    assert.equal(store.getItem(RULESET_BACKUP_KEY), legacy);
+    assert.equal(store.getItem(SAVE_BACKUP_KEY), "previous recovery backup");
+    assert.deepEqual(save, {
+      ...old,
+      best: 0, bestGhost: null, dailyBest: 0, dailyGhost: null,
+      unlockedVehicles: ["rally", "moto", "truck"],
+    });
+    assert.deepEqual(JSON.parse(store.getItem(SAVE_KEY)!), save);
+    save.best = 6;
+    save.bestGhost = old.bestGhost;
+    session.persistSave(save, true);
+  });
+  await withMockStorage(store, (session) => {
+    const before = store.writes;
+    const save = session.loadSave();
+    assert.equal(save.best, 6);
+    assert.equal(save.bestGhost?.distance, 6);
+    assert.equal(session.getSaveReport().recordsReset, false);
+    assert.equal(store.writes, before);
+    assert.equal(store.getItem(RULESET_BACKUP_KEY), legacy);
+  });
+});
+
+test("keeps primary bytes if the balance migration cannot back them up", async () => {
+  const raw = JSON.stringify({ best: 740, dailyBest: 320, coins: 415 });
+  const store = new MemoryStorage();
+  store.setItem(SAVE_KEY, raw);
+  store.failSetKeys.add(RULESET_BACKUP_KEY);
+  await withMockStorage(store, (session) => {
+    const save = session.loadSave();
+    assert.equal(save.coins, 415);
+    assert.equal(session.getSaveReport().preserveRawPrimary, true);
+    assert.equal(session.getSaveReport().writeFailed, true);
+    save.coins++;
+    session.persistSave(save, true);
+    assert.equal(store.getItem(SAVE_KEY), raw);
+    assert.equal(store.getItem(RULESET_BACKUP_KEY), null);
   });
 });
 
@@ -239,6 +316,7 @@ test("rejects stale ghosts whose distance exceeds saved best or dailyBest", asyn
   inconsistent.setItem(
     SAVE_KEY,
     JSON.stringify({
+      ruleset: CURRENT_RULESET,
       best: 300,
       bestGhost: buildGhost("standard", 0, "rally", 520),
       dailyDate,
@@ -260,6 +338,7 @@ test("rejects stale ghosts whose distance exceeds saved best or dailyBest", asyn
   consistent.setItem(
     SAVE_KEY,
     JSON.stringify({
+      ruleset: CURRENT_RULESET,
       best: 520,
       bestGhost: buildGhost("standard", 0, "rally", 520),
       dailyDate,

@@ -2,10 +2,14 @@ import {
   BIOME_PERIOD,
   CURRENT_TERRAIN_VERSION,
   LEGACY_TERRAIN_VERSION,
+  PLANTED_TERRAIN_VERSION,
+  SMOOTH_TERRAIN_VERSION,
   START_X,
   TERRAIN_LOOP_BOOST_CAP,
+  TERRAIN_LOOP_BOOST_CAP_V2,
   TERRAIN_LOOP_BOOST_RAMP,
   TERRAIN_LOOP_BOOST_STEP,
+  TERRAIN_RAMP_START,
 } from "../constants";
 import type { TerrainVersion } from "../types";
 import { mulberry32, smoothstep } from "../utils";
@@ -16,9 +20,16 @@ import { mulberry32, smoothstep } from "../utils";
  * ground drops away steeply, and the game clamps the car's X before the fall,
  * so the world has no visible wall.
  *
- * Version 1 preserves the original cycle boost, which faded back to zero at
- * each 2000 m seam. Version 2 continuously ramps from the previous capped
- * boost to the current capped boost instead.
+ * ## Frozen revisions
+ * Every shipped revision must keep producing byte-identical heights, because
+ * saved ghosts, daily boards and shared codes replay against the revision they
+ * were recorded on. Never "clean up" an old branch below — add a new one.
+ *
+ * - **v1** reproduces the original cycle boost, which faded back to zero at
+ *   each 2000 m seam.
+ * - **v2** ramps continuously from the previous capped boost to the current
+ *   capped boost instead.
+ * - **v3** widens the tighter crests and extends the difficulty ramp.
  *
  * When a daily / challenge seed is active, the same three sine terms get a
  * deterministic phase offset and a ±12% frequency modulation. Seed 0 is the
@@ -34,18 +45,48 @@ interface RidgeParams {
   freqC: number;
 }
 
-const DEFAULT_PARAMS: RidgeParams = {
-  phaseA: 0.55,
-  phaseB: 2.1,
-  phaseC: 1.35,
-  freqA: 0.029,
-  freqB: 0.073,
-  freqC: 0.172,
+interface RidgeAmplitudes {
+  a: number;
+  b: number;
+  c: number;
+}
+
+interface RidgeTuning {
+  /** Distance over which the distance term ramps to its full gain. */
+  distRamp: number;
+  /** Multiplier added once `distRamp` is reached. */
+  distGain: number;
+  /** Ceiling of the per-loop amplification. */
+  loopCap: number;
+}
+
+const DEFAULT_PHASES = { phaseA: 0.55, phaseB: 2.1, phaseC: 1.35 };
+
+/**
+ * v3 uses a longer, shallower third wave to reduce unwanted airtime at
+ * normal driving speeds and leave jumps at faster crests.
+ */
+const VERSION_AMPLITUDES: Record<TerrainVersion, RidgeAmplitudes> = {
+  1: { a: 5.6, b: 2.7, c: 1.05 },
+  2: { a: 5.6, b: 2.7, c: 1.05 },
+  3: { a: 6.4, b: 2.9, c: 0.62 },
+};
+
+const VERSION_BASE_FREQUENCIES: Record<TerrainVersion, RidgeAmplitudes> = {
+  1: { a: 0.029, b: 0.073, c: 0.172 },
+  2: { a: 0.029, b: 0.073, c: 0.172 },
+  3: { a: 0.026, b: 0.062, c: 0.128 },
+};
+
+const VERSION_TUNING: Record<TerrainVersion, RidgeTuning> = {
+  1: { distRamp: 2200, distGain: 0.38, loopCap: TERRAIN_LOOP_BOOST_CAP_V2 },
+  2: { distRamp: 2200, distGain: 0.38, loopCap: TERRAIN_LOOP_BOOST_CAP_V2 },
+  3: { distRamp: 6000, distGain: 0.55, loopCap: TERRAIN_LOOP_BOOST_CAP },
 };
 
 let currentSeed = 0;
 let currentVersion: TerrainVersion = CURRENT_TERRAIN_VERSION;
-let params: RidgeParams = { ...DEFAULT_PARAMS };
+let params: RidgeParams = deriveParams(0, CURRENT_TERRAIN_VERSION);
 
 type SeedListener = () => void;
 const seedListeners = new Set<SeedListener>();
@@ -65,15 +106,28 @@ function normalizeSeed(seed: number): number {
 }
 
 export function isTerrainVersion(version: unknown): version is TerrainVersion {
-  return version === LEGACY_TERRAIN_VERSION || version === CURRENT_TERRAIN_VERSION;
+  return (
+    version === LEGACY_TERRAIN_VERSION ||
+    version === SMOOTH_TERRAIN_VERSION ||
+    version === PLANTED_TERRAIN_VERSION
+  );
 }
 
 function assertTerrainVersion(version: TerrainVersion): void {
   if (!isTerrainVersion(version)) throw new RangeError(`Unsupported terrain version: ${version}`);
 }
 
-function deriveParams(seed: number): RidgeParams {
-  if (seed === 0) return { ...DEFAULT_PARAMS };
+function deriveParams(seed: number, version: TerrainVersion): RidgeParams {
+  if (seed === 0) {
+    const base = VERSION_BASE_FREQUENCIES[version];
+    return {
+      ...DEFAULT_PHASES,
+      freqA: base.a,
+      freqB: base.b,
+      freqC: base.c,
+    };
+  }
+  const base = VERSION_BASE_FREQUENCIES[version];
   const rng = mulberry32(seed);
   return {
     phaseA: 0.55 + (rng() - 0.5) * TAU,
@@ -81,10 +135,43 @@ function deriveParams(seed: number): RidgeParams {
     phaseC: 1.35 + (rng() - 0.5) * TAU,
     // Keep every frequency within ±12% so the solver never meets a
     // pathological slope, while different seeds still feel distinct.
-    freqA: 0.029 * (0.88 + rng() * 0.24),
-    freqB: 0.073 * (0.88 + rng() * 0.24),
-    freqC: 0.172 * (0.88 + rng() * 0.24),
+    freqA: base.a * (0.88 + rng() * 0.24),
+    freqB: base.b * (0.88 + rng() * 0.24),
+    freqC: base.c * (0.88 + rng() * 0.24),
   };
+}
+
+/** Per-loop amplification, ramped across the seam for the smooth revisions. */
+function cycleBoostFor(d: number, version: TerrainVersion): number {
+  const cycle = Math.floor(Math.max(d, 0) / BIOME_PERIOD);
+  if (cycle <= 0) return 0;
+  const loopCap = VERSION_TUNING[version].loopCap;
+  const rampProgress = smoothstep(
+    0,
+    TERRAIN_LOOP_BOOST_RAMP,
+    d - cycle * BIOME_PERIOD,
+  );
+  const currentBoost = Math.min(cycle * TERRAIN_LOOP_BOOST_STEP, loopCap);
+  if (version === LEGACY_TERRAIN_VERSION) {
+    // Preserve version-1 coordinates exactly, including its dropped boost.
+    return currentBoost * rampProgress;
+  }
+  const previousBoost = Math.min((cycle - 1) * TERRAIN_LOOP_BOOST_STEP, loopCap);
+  return previousBoost + (currentBoost - previousBoost) * rampProgress;
+}
+
+function difficultyFor(d: number, version: TerrainVersion): number {
+  const tuning = VERSION_TUNING[version];
+  return (
+    0.82 +
+    Math.min(Math.max(d, 0) / tuning.distRamp, 1) * tuning.distGain +
+    cycleBoostFor(d, version)
+  );
+}
+
+/** Current-revision amplitude multiplier at a distance, for docs and tests. */
+export function terrainDifficultyAt(distance: number): number {
+  return difficultyFor(distance, currentVersion);
 }
 
 function heightFor(x: number, ridge: RidgeParams, version: TerrainVersion): number {
@@ -95,34 +182,13 @@ function heightFor(x: number, ridge: RidgeParams, version: TerrainVersion): numb
   }
   if (d < 0) return 0;
 
-  const ramp = smoothstep(7, 43, d);
-  const cycle = Math.floor(Math.max(d, 0) / BIOME_PERIOD);
-  let cycleBoost = 0;
-  if (cycle > 0) {
-    const rampProgress = smoothstep(
-      0,
-      TERRAIN_LOOP_BOOST_RAMP,
-      d - cycle * BIOME_PERIOD,
-    );
-    const currentBoost = Math.min(cycle * TERRAIN_LOOP_BOOST_STEP, TERRAIN_LOOP_BOOST_CAP);
-    if (version === LEGACY_TERRAIN_VERSION) {
-      // Preserve version-1 coordinates exactly, including its dropped boost.
-      cycleBoost = currentBoost * rampProgress;
-    } else {
-      const previousBoost = Math.min(
-        (cycle - 1) * TERRAIN_LOOP_BOOST_STEP,
-        TERRAIN_LOOP_BOOST_CAP,
-      );
-      cycleBoost = previousBoost + (currentBoost - previousBoost) * rampProgress;
-    }
-  }
-  const difficulty =
-    0.82 + Math.min(Math.max(d, 0) / 2200, 1) * 0.38 + cycleBoost;
+  const ramp = smoothstep(TERRAIN_RAMP_START, 43, d);
+  const amp = VERSION_AMPLITUDES[version];
   const base =
-    5.6 * Math.sin(x * ridge.freqA + ridge.phaseA) +
-    2.7 * Math.sin(x * ridge.freqB + ridge.phaseB) +
-    1.05 * Math.sin(x * ridge.freqC + ridge.phaseC);
-  return base * ramp * difficulty;
+    amp.a * Math.sin(x * ridge.freqA + ridge.phaseA) +
+    amp.b * Math.sin(x * ridge.freqB + ridge.phaseB) +
+    amp.c * Math.sin(x * ridge.freqC + ridge.phaseC);
+  return base * ramp * difficultyFor(d, version);
 }
 
 function slopeFor(
@@ -146,7 +212,7 @@ export function createTerrainSampler(
 ): TerrainSampler {
   assertTerrainVersion(terrainVersion);
   const normalizedSeed = normalizeSeed(seed);
-  const ridge = deriveParams(normalizedSeed);
+  const ridge = deriveParams(normalizedSeed, terrainVersion);
   return {
     heightAt: (x) => heightFor(x, ridge, terrainVersion),
     slopeAt: (x) => slopeFor(x, ridge, terrainVersion),
@@ -161,10 +227,10 @@ export function setWorldSeed(
   assertTerrainVersion(terrainVersion);
   const nextSeed = normalizeSeed(seed);
   if (nextSeed === currentSeed && terrainVersion === currentVersion) return;
-  const seedChanged = nextSeed !== currentSeed;
   currentSeed = nextSeed;
   currentVersion = terrainVersion;
-  if (seedChanged) params = deriveParams(nextSeed);
+  // Frequencies are revision-specific, so a revision-only change must rebuild.
+  params = deriveParams(nextSeed, terrainVersion);
   // Terrain caches must also invalidate on a route-revision-only change.
   for (const listener of seedListeners) listener();
 }

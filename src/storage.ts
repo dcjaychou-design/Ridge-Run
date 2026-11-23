@@ -1,4 +1,5 @@
 import {
+  CURRENT_RULESET,
   DEFAULT_CAMERA_WIDTH,
   LEGACY_BACKUP_KEY,
   LEGACY_SAVE_KEY,
@@ -7,8 +8,10 @@ import {
   MAX_UPGRADE_LEVEL,
   MIN_CAMERA_WIDTH,
   MISSION_SLOTS,
+  RULESET_BACKUP_KEY,
   SAVE_BACKUP_KEY,
   SAVE_KEY,
+  VEHICLES,
   VEHICLE_ORDER,
 } from "./constants";
 import { dailySeedFor, isDateKey } from "./daily";
@@ -30,6 +33,7 @@ import { clamp, mulberry32 } from "./utils";
 export interface SaveReport {
   corruptRecovered: boolean;
   backupSaved: boolean;
+  recordsReset: boolean;
   repairedFields: string[];
   storageReadBlocked: boolean;
   preserveRawPrimary: boolean;
@@ -67,6 +71,7 @@ export function defaultSave(): GameSave {
     missions: defaultMissions(),
     completedMissions: 0,
     lastSeenNoticeId: "",
+    ruleset: CURRENT_RULESET,
   };
 }
 
@@ -218,9 +223,23 @@ function normalizeMissions(
   return out;
 }
 
-function normalize(raw: unknown, repaired: string[]): GameSave {
-  const source = isPlainObject(raw) ? raw : {};
+function readRuleset(source: Record<string, unknown>): number {
+  const value = source.ruleset;
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : 0;
+}
+
+function parseSaveObject(raw: string): Record<string, unknown> | null {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return isPlainObject(parsed) ? parsed : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function normalize(source: Record<string, unknown>, repaired: string[]): GameSave {
   const save = defaultSave();
+  save.ruleset = Math.max(CURRENT_RULESET, readRuleset(source));
 
   save.best = normalizeNonNegInt(source.best, "best", repaired);
   save.coins = normalizeNonNegInt(source.coins, "coins", repaired);
@@ -349,10 +368,25 @@ function normalize(raw: unknown, repaired: string[]): GameSave {
   return save;
 }
 
+/** Turn an earned free unlock into garage ownership before clearing the PB. */
+function resetOldRecords(save: GameSave, report: SaveReport): void {
+  report.recordsReset = save.best > 0 || save.dailyBest > 0 ||
+    save.bestGhost !== null || save.dailyGhost !== null;
+  save.unlockedVehicles = VEHICLE_ORDER.filter(
+    (id) => save.unlockedVehicles.includes(id) || save.best >= VEHICLES[id].unlockBest,
+  );
+  save.best = 0;
+  save.bestGhost = null;
+  save.dailyBest = 0;
+  save.dailyGhost = null;
+  // The first-completion reward is still once per UTC date.
+}
+
 function emptyReport(): SaveReport {
   return {
     corruptRecovered: false,
     backupSaved: false,
+    recordsReset: false,
     repairedFields: [],
     storageReadBlocked: false,
     preserveRawPrimary: false,
@@ -638,16 +672,24 @@ export function loadSave(): GameSave {
   }
 
   if (raw !== null) {
-    let parsed: unknown;
-    let validJsonObject = false;
-    try {
-      parsed = JSON.parse(raw);
-      validJsonObject = isPlainObject(parsed);
-    } catch (_) {
-      validJsonObject = false;
+    const parsed = parseSaveObject(raw);
+    if (parsed) {
+      const save = normalize(parsed, report.repairedFields);
+      const storedRuleset = readRuleset(parsed);
+      if (storedRuleset > CURRENT_RULESET) {
+        report.preserveRawPrimary = true;
+      } else if (storedRuleset < CURRENT_RULESET) {
+        resetOldRecords(save, report);
+        if (canWrite()) {
+          report.backupSaved = backupRawPayload(storage, SAVE_KEY, RULESET_BACKUP_KEY, raw);
+          if (report.backupSaved) persistSave(save, true);
+          else if (!report.writeConflict) markWriterBlocked(new Error("backup-write-failed"));
+        } else {
+          report.preserveRawPrimary = true;
+        }
+      }
+      return save;
     }
-
-    if (validJsonObject) return normalize(parsed, report.repairedFields);
 
     report.corruptRecovered = true;
     report.backupSaved = backupRawPayload(
@@ -673,28 +715,14 @@ export function loadSave(): GameSave {
   }
 
   if (legacyRaw !== null) {
-    let parsedLegacy: unknown;
-    let validLegacyObject = false;
-    try {
-      parsedLegacy = JSON.parse(legacyRaw);
-      validLegacyObject = isPlainObject(parsedLegacy);
-    } catch (_) {
-      validLegacyObject = false;
-    }
-
-    if (validLegacyObject) {
-      const legacyRepaired: string[] = [];
-      const save = normalize(parsedLegacy, legacyRepaired);
-      // v1 only knew best/coins/muted; the garage starts fully stock.
-      save.selectedVehicle = "rally";
-      save.unlockedVehicles = ["rally"];
-      save.upgrades = {
-        rally: defaultUpgradeLevels(),
-        moto: defaultUpgradeLevels(),
-        truck: defaultUpgradeLevels(),
-      };
-      report.repairedFields.push(...legacyRepaired);
-      if (canWrite() && !report.preserveRawPrimary) {
+    const parsedLegacy = parseSaveObject(legacyRaw);
+    if (parsedLegacy) {
+      // v1 did not have a garage. Start with stock upgrades and honor any
+      // mileage already earned before clearing the record. Keep the v1 bytes.
+      const { best, coins, muted } = parsedLegacy;
+      const save = normalize({ best, coins, muted }, report.repairedFields);
+      resetOldRecords(save, report);
+      if (canWrite()) {
         persistSave(save, true);
       } else if (!report.storageReadBlocked) {
         report.preserveRawPrimary = true;

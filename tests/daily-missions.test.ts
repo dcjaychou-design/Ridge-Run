@@ -5,6 +5,7 @@ import {
   DAILY_FIRST_BOUNTY,
   DAILY_RECORD_BOUNTY,
   LEGACY_TERRAIN_VERSION,
+  SMOOTH_TERRAIN_VERSION,
   VEHICLE_ORDER,
 } from "../src/constants.ts";
 import {
@@ -105,7 +106,10 @@ test("daily payout uses the launch board and refuses to credit a different date"
   const launchDate = "2026-11-22";
   const nextDate = "2026-11-23";
   assert.equal(dailyTerrainVersionFor(launchDate), LEGACY_TERRAIN_VERSION);
-  assert.equal(dailyTerrainVersionFor(nextDate), CURRENT_TERRAIN_VERSION);
+  assert.equal(dailyTerrainVersionFor(nextDate), SMOOTH_TERRAIN_VERSION);
+  // Each revision takes over the daily slot on its own UTC boundary, never
+  // mid-day, so players sharing a board always ride the same ridge.
+  assert.equal(dailyTerrainVersionFor("2026-11-24"), CURRENT_TERRAIN_VERSION);
   refreshDaily(save, launchDate);
   save.dailyBest = 200;
   save.dailyFirstClaimed = true;

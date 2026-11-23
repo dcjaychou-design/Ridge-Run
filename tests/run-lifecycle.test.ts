@@ -1,14 +1,20 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  CRASH_SETTLE_TIME,
+  CURRENT_RULESET,
   CURRENT_TERRAIN_VERSION,
   DAILY_RECORD_BOUNTY,
   GOAL_STEP,
   LEGACY_TERRAIN_VERSION,
+  MAX_LINEAR_SPEED,
+  RESCUE_FUEL_COST,
   SAVE_KEY,
+  SMOOTH_TERRAIN_VERSION,
   START_X,
+  deriveVehicleStats,
 } from "../src/constants.ts";
-import { decodeChallengeCode, GhostRecorder, encodeGhostCode } from "../src/ghost/GhostSystem.ts";
+import { decodeChallengeCode, GhostRecorder, encodeGhostCode, ghostTerrainVersion } from "../src/ghost/GhostSystem.ts";
 import { VehiclePhysics } from "../src/physics/VehiclePhysics.ts";
 import { getWorldTerrainVersion } from "../src/physics/terrain.ts";
 import { acquireSaveWriter, releaseSaveWriter } from "../src/storage.ts";
@@ -38,6 +44,7 @@ function browserFixture() {
   let reducedMotion = true;
   let instant = Date.parse("2026-11-22T23:59:58Z");
   const storage = new Map([[SAVE_KEY, JSON.stringify({
+    ruleset: CURRENT_RULESET,
     dailyDate: "2026-11-22", dailyBest: 200, dailyFirstClaimed: true,
     missions: [
       { id: "wheelie-3.5", kind: "wheelie", target: 3.5, reward: 50, progress: 0, done: false },
@@ -188,6 +195,9 @@ test("game entry coalesces end and restart frames, keeps UTC entry dates and rou
   const h = browserFixture();
   const originalSolve = VehiclePhysics.prototype.solve;
   let forceFinish = false;
+  let rolloverAt: number | undefined;
+  let draining = false;
+  let deadEngineSteps = 0;
   let balancing = false;
   let balancedSteps = 0;
   let steps = 0;
@@ -196,9 +206,24 @@ test("game entry coalesces end and restart frames, keeps UTC entry dates and rou
     assert.equal(dt, GOAL_STEP);
     steps++;
     if (input.throttle) gasSteps++;
+    let crashed = false;
     if (forceFinish) {
       this.car.crashed = true;
       this.car.crashTimer = 10;
+    } else if (rolloverAt !== undefined) {
+      this.car.x = START_X + rolloverAt;
+      this.car.vx = 0;
+      this.car.vy = 0;
+      crashed = this.forceCrash();
+      rolloverAt = undefined;
+    } else if (this.car.crashed) {
+      // The wreck stays in place while the real crash timer runs.
+    } else if (draining) {
+      this.car.vx = input.canDrive ? MAX_LINEAR_SPEED : 0;
+      if (!input.canDrive) {
+        assert.equal(input.throttle, false);
+        deadEngineSteps++;
+      }
     } else if (balancing) {
       balancedSteps++;
       this.car.angle = -0.5;
@@ -206,11 +231,13 @@ test("game entry coalesces end and restart frames, keeps UTC entry dates and rou
       this.car.contact[0] = true;
       this.car.contactCount = 1;
     } else {
-      this.car.x = Math.min(START_X + 240.2, this.car.x + 36 * dt);
+      if (this.car.x < START_X + 240.2) {
+        this.car.x = Math.min(START_X + 240.2, this.car.x + 36 * dt);
+      }
       this.car.y = -15;
     }
     return { wasGrounded: balancing, grounded: balancing, wasWheelGrounded: balancing, wheelGrounded: balancing,
-      bodyContact: false, crashed: false, impacts: [] };
+      bodyContact: false, crashed, impacts: [] };
   };
 
   try {
@@ -254,7 +281,10 @@ test("game entry coalesces end and restart frames, keeps UTC entry dates and rou
     assert.deepEqual(h.tick(), { paints: 1, pending: 1 });
     assert.equal(h.save().dailyDate, "2026-11-23");
     assert.equal(h.save().dailyBest, 0);
-    assert.equal(getWorldTerrainVersion(), CURRENT_TERRAIN_VERSION);
+    // The daily board keeps riding the route it was seeded with; the v3 ridge
+    // only takes over the daily slot from the next UTC boundary onward, so a
+    // board that already has entries is never re-cut mid-day.
+    assert.equal(getWorldTerrainVersion(), SMOOTH_TERRAIN_VERSION);
 
     const mute = h.node("muteBtn");
     mute.focus();
@@ -349,6 +379,51 @@ test("game entry coalesces end and restart frames, keeps UTC entry dates and rou
     const afterClaim = h.save().coins;
     h.tick(tickMs);
     assert.equal(h.save().coins, afterClaim);
+
+    const crashAndSettle = (at: number) => {
+      rolloverAt = at;
+      h.tick(tickMs);
+      for (let step = 0; step <= Math.ceil(CRASH_SETTLE_TIME / GOAL_STEP); step++) h.tick(tickMs);
+    };
+    const verifyRescue = (capacity: number) => {
+      // Let the solver stub drive up to the test stretch before forcing a
+      // rollover, keeping the sampled ghost trajectory within its limits.
+      for (let frame = 0; frame < 150; frame++) h.tick(50);
+      const before = Number.parseInt(h.node("fuelValue").textContent, 10);
+      const result = h.node("overOverlay");
+      crashAndSettle(271.8);
+      assert.equal(result.classList.contains("is-hidden"), true, "the first rollover keeps the run going");
+      assert.match(h.node("toastMain").textContent, /山脊救援/);
+      assert.equal(h.node("distanceValue").textContent, "271", "the moved car keeps the peak distance");
+      const after = Number.parseInt(h.node("fuelValue").textContent, 10);
+      assert.ok(Math.abs(before - after - RESCUE_FUEL_COST * 100 / capacity) <= 1);
+      crashAndSettle(278.5);
+      assert.equal(result.classList.contains("is-hidden"), false, "a second rollover settles the run");
+      assert.equal(h.node("resultRunStatus").textContent, "翻车 · 救援已用 1/1");
+      const shared = decodeChallengeCode(h.node("posterCodeOutput").value);
+      assert.equal(shared?.distance, 278);
+      assert.ok(shared);
+      assert.equal(ghostTerrainVersion(shared), getWorldTerrainVersion());
+    };
+
+    balancing = false;
+    verifyRescue(deriveVehicleStats({ engine: 1, suspension: 1, tires: 1, fuel: 1 }).fuelCapacity);
+    h.node("homeBtn").click();
+    h.advanceClock(24 * 60 * 60 * 1000);
+    h.node("dailyBtn").click();
+    assert.equal(getWorldTerrainVersion(), CURRENT_TERRAIN_VERSION);
+    verifyRescue(deriveVehicleStats({ engine: 5, suspension: 5, tires: 5, fuel: 5 }).fuelCapacity);
+    h.node("homeBtn").click();
+    h.node("startBtn").click();
+    verifyRescue(deriveVehicleStats({ engine: 1, suspension: 1, tires: 1, fuel: 1 }).fuelCapacity);
+
+    h.node("againBtn").click();
+    draining = true;
+    h.key("Space", h.body);
+    for (let i = 0; i < 900 && h.node("overOverlay").classList.contains("is-hidden"); i++) h.tick(50);
+    assert.ok(deadEngineSteps > 0, "the actual solver input cuts throttle on fuel exhaustion");
+    assert.equal(h.node("fuelValue").textContent, "0%");
+    assert.equal(h.node("resultRunStatus").textContent, "燃油耗尽 · 救援未用 0/1");
   } finally {
     VehiclePhysics.prototype.solve = originalSolve;
     releaseSaveWriter();

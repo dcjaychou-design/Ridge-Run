@@ -27,6 +27,7 @@ import {
   MAGNET_MAX_TIME,
   MAX_LINEAR_SPEED,
   MAX_NITRO_TIME,
+  MAX_VERTICAL_SPEED,
   NITRO_FLIP_TIME,
   NITRO_MAX_SPEED,
   NITRO_PERFECT_TIME,
@@ -34,6 +35,8 @@ import {
   PERFECT_ANGLE,
   PERFECT_MAX_COMBO,
   PERFECT_MIN_AIR,
+  REFUEL_NOTICE_RATIO,
+  RESCUE_FUEL_COST,
   RESPAWN_FUEL_COST,
   SAVE_KEY,
   STAGE_LENGTH,
@@ -79,13 +82,15 @@ import {
   stageInfoAt,
   surfaceAt,
 } from "./physics/biomes";
-import { VehiclePhysics } from "./physics/VehiclePhysics";
+import { fuelBurnRate } from "./physics/fuel";
+import { canRescue, recoveryPosition } from "./physics/recovery";
 import {
   createTerrainSampler,
   heightAt,
   slopeAt,
   setWorldSeed,
 } from "./physics/terrain";
+import { VehiclePhysics } from "./physics/VehiclePhysics";
 import { AtmosphereRenderer } from "./render/AtmosphereRenderer";
 import { HomeShowcase } from "./render/HomeShowcase";
 import { ItemRenderer } from "./render/ItemRenderer";
@@ -221,6 +226,8 @@ let distance = 0;
 let emptyTimer = 0;
 let emptyWarned = false;
 let lowFuelWarned = false;
+/** One rollover rescue per run; spending it keeps the run alive at a fuel cost. */
+let rescueUsed = false;
 let stuckTimer = 0;
 let tippedTimer = 0;
 let exhaustTimer = 0;
@@ -330,6 +337,11 @@ function clearPressed(): void {
   byId("brakeBtn").classList.remove("is-pressed");
 }
 
+function nitroDriving(): boolean {
+  return state === "playing" && fuel > 0 && !car.crashed &&
+    jump.nitroTime > 0 && readGas() && !readBrake();
+}
+
 /* ---------- camera ---------- */
 function targetCamera(): CameraState {
   return computeTargetCamera(
@@ -339,7 +351,7 @@ function targetCamera(): CameraState {
     camera.scale,
     baseScale,
     renderCar,
-    jump,
+    nitroDriving(),
   );
 }
 
@@ -557,7 +569,7 @@ function grantCoins(amount: number): void {
   hud.bumpCoins();
 }
 
-function finishJump(): void {
+function finishJump(throttle: boolean): void {
   const tier = jump.tier;
   const stage = tier ? JUMP_STAGES[(tier - 1) as number]! : null;
   const baseColor = stage ? stage.color : "#f0b15e";
@@ -639,9 +651,11 @@ function finishJump(): void {
           jump.nitroTime + NITRO_PERFECT_TIME,
         );
         const norm = 1 / Math.sqrt(1 + slope * slope);
-        const speedCap = jump.nitroTime > 0 ? NITRO_MAX_SPEED : MAX_LINEAR_SPEED;
-        car.vx = Math.min(speedCap, car.vx + norm * 1.2);
-        car.vy = clamp(car.vy + slope * norm * 1.2, -speedCap, speedCap);
+        if (fuel > 0) {
+          const speedCap = throttle ? NITRO_MAX_SPEED : Math.max(MAX_LINEAR_SPEED, car.vx);
+          car.vx = Math.min(speedCap, car.vx + norm * 1.2);
+          car.vy = clamp(car.vy + slope * norm * 1.2, -MAX_VERTICAL_SPEED, MAX_VERTICAL_SPEED);
+        }
         toastMain = toastMain
           ? `${toastMain} · 完美落地 ×${jump.perfectCombo}`
           : `完美落地 ×${jump.perfectCombo}`;
@@ -713,13 +727,18 @@ function collectItem(item: Item): void {
     return;
   }
   if (item.type === "fuel") {
+    const before = fuel;
     fuel = Math.min(stats.fuelCapacity, fuel + FUEL_PICKUP_AMOUNT);
     emptyTimer = 0;
     emptyWarned = false;
     lowFuelWarned = false;
     audio.fuelPickup();
     particles.spawnPickup(item.x, item.y, "#ffd08a");
-    hud.showToast(`燃油 +${FUEL_PICKUP_AMOUNT}`, "继续向山脊深处");
+    // Only banner a refuel that actually mattered; a full tank does not need a
+    // screen-wide toast every few hundred metres.
+    if (before / stats.fuelCapacity <= REFUEL_NOTICE_RATIO) {
+      hud.showToast(`燃油 +${Math.round(fuel - before)}`, "继续向山脊深处");
+    }
     return;
   }
   if (item.type === "nitro") {
@@ -731,7 +750,7 @@ function collectItem(item: Item): void {
     particles.spawnPickup(item.x, item.y, "#89d8c8");
     particles.spawnShockwave(item.x, item.y, "#89d8c8", 2.6);
     addShake(0.18);
-    hud.showToast("涡轮充能", `强力推进 · NITRO ${NITRO_PICKUP_TIME.toFixed(1)}s`);
+    hud.showToast("涡轮充能", `踩油门获得推力 · NITRO ${jump.nitroTime.toFixed(1)}s`);
     return;
   }
   jump.magnetTime = Math.min(
@@ -839,6 +858,7 @@ function resetRun(): void {
   emptyTimer = 0;
   emptyWarned = false;
   lowFuelWarned = false;
+  rescueUsed = false;
   stuckTimer = 0;
   tippedTimer = 0;
   exhaustTimer = 0;
@@ -897,7 +917,12 @@ function resetRun(): void {
     const playbackTerrain = projectToCurrentRoute
       ? createTerrainSampler(runConfig.seed, runConfig.terrainVersion)
       : undefined;
-    ghostPlayback = new GhostPlayback(record, playbackTerrain);
+    ghostPlayback = new GhostPlayback(
+      record,
+      playbackTerrain
+        ? { terrain: playbackTerrain, version: runConfig.terrainVersion }
+        : undefined,
+    );
   }
   ghostRecorder.reset({
     mode: runConfig.recordMode,
@@ -1155,6 +1180,7 @@ function endRun(reason: RunEndReason): void {
     highlightStunt: highestStunt,
     ghostOutcome,
     bounty: bountyTotal,
+    rescueUsed,
   };
   hud.hideToast();
   overlays.showResult(result);
@@ -1188,12 +1214,13 @@ function goHome(): void {
   requestSceneRefresh();
 }
 
-function respawn(auto: boolean): void {
-  const targetX = Math.max(START_X + 3, car.maxX - 7);
-  physics.teleportTo(targetX);
+function respawn(kind: "stall" | "rescue"): void {
+  const rescue = kind === "rescue";
+  const cost = rescue ? RESCUE_FUEL_COST : RESPAWN_FUEL_COST;
+  physics.teleportTo(recoveryPosition(car.x));
   stuckTimer = 0;
   tippedTimer = 0;
-  fuel = Math.max(5, fuel - RESPAWN_FUEL_COST);
+  fuel -= cost;
   jump.airborne = false;
   jump.duration = 0;
   jump.tier = 0;
@@ -1212,8 +1239,14 @@ function respawn(auto: boolean): void {
   setFrameFx("off", 0, "#f0b15e", 0);
   hasTouchedGround = false;
   snapVisualCar();
-  addShake(auto ? 0.45 : 0.28);
-  hud.showToast("脱困整备", `消耗 ${RESPAWN_FUEL_COST}% 燃油 · 退回安全坡面`, "high");
+  addShake(rescue ? 0.28 : 0.45);
+  const low = fuel / stats.fuelCapacity <= LOW_FUEL_RATIO;
+  if (low) lowFuelWarned = true;
+  hud.showToast(
+    rescue ? "山脊救援 · 已用 1/1" : "脱困整备",
+    `消耗 ${cost} 点燃油 · ${low ? "油量告急" : "已退回坡面"}`,
+    "high",
+  );
 }
 
 /** Front wheel up, rear wheel down, nose held above the local slope. */
@@ -1328,20 +1361,14 @@ function simulate(dt: number): void {
 
   const gasHeld = readGas();
   const brakeHeld = readBrake();
-  const canDrive = fuel > 0 && !car.crashed;
   const brake = !car.crashed && brakeHeld;
-  const throttle = canDrive && gasHeld && !brakeHeld;
-  const nitroActive = canDrive && jump.nitroTime > 0;
-
-  if (!car.crashed) {
-    const speed = Math.abs(car.vx);
-    const burn =
-      0.48 +
-      (throttle ? 2.05 : 0) +
-      (brake ? 0.12 : 0) +
-      Math.min(speed * 0.016, 0.34);
-    fuel = Math.max(0, fuel - dt * burn * stats.fuelBurnFactor);
+  if (!car.crashed && fuel > 0) {
+    const burn = fuelBurnRate(car.vx, gasHeld && !brakeHeld, stats.fuelEfficiency);
+    fuel = Math.max(0, fuel - dt * burn);
   }
+  const canDrive = fuel > 0 && !car.crashed;
+  const throttle = canDrive && gasHeld && !brakeHeld;
+  const nitroActive = throttle && jump.nitroTime > 0;
 
   previousCar.x = car.x;
   previousCar.y = car.y;
@@ -1360,13 +1387,16 @@ function simulate(dt: number): void {
     addShake(0.22);
   }
   ghostRecorder.tick(dt, car.x, car.y, car.angle);
+  // Record distance before any recovery can move the car back down the ridge.
+  car.maxX = Math.max(car.maxX, car.x);
+  distance = car.maxX - START_X;
 
   let respawned = false;
   if (events.grounded && !car.crashed) {
     stuckTimer =
       Math.abs(car.vx) < 0.35 && throttle ? stuckTimer + dt : 0;
     if (stuckTimer > STUCK_RECOVER_TIME && fuel > RESPAWN_FUEL_COST) {
-      respawn(true);
+      respawn("stall");
       respawned = true;
     } else {
       const roll = Math.abs(Math.atan2(Math.sin(car.angle), Math.cos(car.angle)));
@@ -1385,7 +1415,7 @@ function simulate(dt: number): void {
     tippedTimer = 0;
   }
 
-  if (!respawned) {
+  if (!respawned && !car.crashed) {
     const groundedNow = events.grounded;
     if (!jump.airborne && !groundedNow && events.wasGrounded && hasTouchedGround) {
       beginJump();
@@ -1406,7 +1436,7 @@ function simulate(dt: number): void {
         triggerJumpTier((jump.tier + 1) as JumpTier);
       }
     } else if (groundedNow && jump.airborne) {
-      finishJump();
+      finishJump(throttle);
     }
     if (groundedNow && !events.wasGrounded && car.vy > 2.7 && !jump.landing) {
       addShake(0.55);
@@ -1436,14 +1466,25 @@ function simulate(dt: number): void {
     particles.spawnShockwave(car.x, car.y, "#eb633a", 5.5);
     particles.spawnJumpBurst(car.x, car.y, 2, "#eb633a");
     audio.crash();
-    hud.showToast("翻车失控", "本程即将结算", "high");
+    const rescue = canRescue({ used: rescueUsed, fuel });
+    hud.showToast(
+      "翻车失控",
+      rescue ? `即将救援 · 消耗 ${RESCUE_FUEL_COST} 点燃油` : "本程即将结算",
+      "high",
+    );
   }
 
   if (car.crashed) {
     car.crashTimer += dt;
     if (car.crashTimer > CRASH_SETTLE_TIME) {
-      endRun("crash");
-      return;
+      if (canRescue({ used: rescueUsed, fuel })) {
+        rescueUsed = true;
+        respawn("rescue");
+        respawned = true;
+      } else {
+        endRun("crash");
+        return;
+      }
     }
   }
 
@@ -1471,7 +1512,7 @@ function simulate(dt: number): void {
     }
   }
 
-  if (nitroActive) {
+  if (nitroActive && !car.crashed && !respawned) {
     nitroExhaustTimer -= dt;
     if (nitroExhaustTimer <= 0) {
       particles.spawnNitroFlame(car, physics.vehicle, 1);
@@ -1488,9 +1529,6 @@ function simulate(dt: number): void {
       exhaustTimer = 0.055 + Math.random() * 0.05;
     }
   }
-
-  car.maxX = Math.max(car.maxX, car.x);
-  distance = Math.max(distance, car.maxX - START_X);
 
   const stage = stageInfoAt(distance);
   if (stage.globalStage > lastStageGlobal) {
@@ -1586,7 +1624,7 @@ function render(time: number): void {
   vehicleRenderer.draw(rc, displayedCar, physics.vehicle);
   particles.draw(rc, true);
   atmosphereRenderer.drawMotes(rc);
-  if (state === "playing") atmosphereRenderer.drawMotion(rc, renderCar.vx, jump.nitroTime > 0);
+  if (state === "playing") atmosphereRenderer.drawMotion(rc, renderCar.vx, nitroDriving());
   if (state === "playing" || state === "paused") {
     jumpFxRenderer.drawFlash(rc, renderCar, jump);
     jumpFxRenderer.drawCallout(rc, renderCar, jump);
@@ -1681,9 +1719,9 @@ function frame(now: number): void {
   const engineAlive = state === "playing" && !car.crashed && fuel > 0;
   audio.updateEngine(
     engineAlive,
-    engineAlive && readGas(),
+    engineAlive && readGas() && !readBrake(),
     Math.abs(car.vx),
-    engineAlive && jump.nitroTime > 0,
+    nitroDriving(),
   );
   if (garage.isOpen) garage.tick(now / 1000);
 
@@ -2040,6 +2078,8 @@ function boot(): void {
       "初始存档写入或迁移失败（存储空间不足或已禁用），当前仅保存在内存中",
       "high",
     );
+  } else if (startupReport.recordsReset) {
+    hud.showToast("新版纪录已启用", "旧纪录已保留在原始存档中，金币和车库进度不变", "high");
   } else if (startupReport.repairedFields.length > 0) {
     hud.showToast(
       "存档字段已修复",

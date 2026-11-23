@@ -14,13 +14,43 @@ import type { NoticeEntry } from "./types";
 
 export const NOTICES: NoticeEntry[] = [
   {
+    id: "update-v3.0.0",
+    category: "update",
+    version: "v3.0.0",
+    date: "2026-11-24",
+    title: "驾驶节奏与山脊救援",
+    summary: "松开油门就会掉速，氮气留给上坡和跃起前的加速。油桶相隔更远，翻车后可用燃油换一次救援。",
+    pinned: true,
+    items: [
+      {
+        tag: "TUNE",
+        tone: "tune",
+        text: "速度重构：常规极速约 94 km/h，氮气冲刺约 130 km/h。踩油门才会获得氮气推力。",
+      },
+      {
+        tag: "TUNE",
+        tone: "tune",
+        text: "燃油整备：油桶相隔更远，松油门可省油。车库改装的总花费约降 25%。",
+      },
+      {
+        tag: "NEW",
+        tone: "new",
+        text: "山脊救援：各模式每程一次。翻车时若油量超过 30 点，自动扣除 30 点并扶正车辆。",
+      },
+      {
+        tag: "TUNE",
+        tone: "tune",
+        text: "赛道更新：坡顶更宽缓。旧最佳与幽灵备份后清零一次，金币和车库进度继续有效。",
+      },
+    ],
+  },
+  {
     id: "update-v2.7.1",
     category: "update",
     version: "v2.7.1",
     date: "2026-11-22",
     title: "存档保护与赛道接缝修复",
     summary: "多开时会提示本页进度是否暂存。修复每日试炼跨日结算、长途赛道接缝和重开卡顿。",
-    pinned: true,
     items: [
       {
         tag: "FIX",
@@ -396,7 +426,7 @@ export const NOTICES: NoticeEntry[] = [
       {
         tag: "TUNE",
         tone: "tune",
-        text: "氮气与连击：空翻每满一圈奖励 +12 金币并补发 0.8s 氮气；滞空满 0.45s 且贴坡落地可触发完美落地连击（奖励 5×连击 金币与 1.6s 氮气）。",
+        text: "氮气与连击：落地后每圈空翻奖励 12 金币，一次空翻着陆充能 0.5 秒。贴坡完美落地充能 0.9 秒，踩油门才有氮气推力。",
       },
       {
         tag: "FIX",
