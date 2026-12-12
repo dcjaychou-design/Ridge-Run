@@ -229,11 +229,11 @@ export class MissionTracker {
   /**
    * Swap every completed contract for a new one and clear the per-run
    * progress of the survivors. Mutates the shared save array in place.
+   * Excludes both surviving and just-completed kinds so a finished contract
+   * never immediately re-rolls into the exact same task.
    */
   rotate(completedCount: number, random: () => number = Math.random): void {
-    const used: MissionKind[] = this.missions
-      .filter((mission) => !mission.done)
-      .map((mission) => mission.kind);
+    const used: MissionKind[] = this.missions.map((mission) => mission.kind);
     for (let i = 0; i < this.missions.length; i++) {
       const mission = this.missions[i]!;
       if (!mission.done) continue;

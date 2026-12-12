@@ -5,6 +5,7 @@ import {
   DAILY_FIRST_BOUNTY,
   DAILY_RECORD_BOUNTY,
   LEGACY_TERRAIN_VERSION,
+  PLANTED_TERRAIN_VERSION,
   SMOOTH_TERRAIN_VERSION,
   VEHICLE_ORDER,
 } from "../src/constants.ts";
@@ -109,7 +110,8 @@ test("daily payout uses the launch board and refuses to credit a different date"
   assert.equal(dailyTerrainVersionFor(nextDate), SMOOTH_TERRAIN_VERSION);
   // Each revision takes over the daily slot on its own UTC boundary, never
   // mid-day, so players sharing a board always ride the same ridge.
-  assert.equal(dailyTerrainVersionFor("2026-11-24"), CURRENT_TERRAIN_VERSION);
+  assert.equal(dailyTerrainVersionFor("2026-11-24"), PLANTED_TERRAIN_VERSION);
+  assert.equal(dailyTerrainVersionFor("2026-12-12"), CURRENT_TERRAIN_VERSION);
   refreshDaily(save, launchDate);
   save.dailyBest = 200;
   save.dailyFirstClaimed = true;
@@ -157,13 +159,19 @@ test("MissionTracker updates progress and settleCompletedMissions rotates comple
   assert.equal(newlyDone[0]!.done, true);
 
   const beforeIds = initial.map((m) => m.id);
-  const nextCount = settleCompletedMissions(tracker, 0, () => 0.4);
+  const doneKinds = new Set(initial.filter((m) => m.done).map((m) => m.kind));
+  const nextCount = settleCompletedMissions(tracker, 0, () => 0);
   assert.equal(nextCount, newlyDone.length);
   const afterKinds = new Set(tracker.missions.map((m) => m.kind));
   assert.equal(afterKinds.size, 3);
   for (const m of tracker.missions) {
     assert.equal(m.done, false);
     assert.equal(m.progress, 0);
+    assert.equal(
+      doneKinds.has(m.kind),
+      false,
+      `completed contract kind ${m.kind} must not immediately re-roll`,
+    );
   }
   assert.notDeepEqual(
     tracker.missions.map((m) => m.id),

@@ -8,6 +8,7 @@ import {
   GHOST_SAMPLE_INTERVAL,
   LEGACY_TERRAIN_VERSION,
   MAX_GHOST_DISTANCE,
+  PLANTED_TERRAIN_VERSION,
   SMOOTH_TERRAIN_VERSION,
   START_X,
   VEHICLE_ORDER,
@@ -273,7 +274,11 @@ test("v3 stays on its original route and v4 round-trips the selected route and f
   const dateKey = "2026-11-23";
   const seed = dailySeedFor(dateKey);
   const daily = { ...fixture, wireVersion: 4, mode: "daily", seed, vehicleId: dailyVehicleFor(seed), dateKey } as const;
-  for (const terrainVersion of [SMOOTH_TERRAIN_VERSION, CURRENT_TERRAIN_VERSION]) {
+  for (const terrainVersion of [
+    SMOOTH_TERRAIN_VERSION,
+    PLANTED_TERRAIN_VERSION,
+    CURRENT_TERRAIN_VERSION,
+  ]) {
     const v4 = buildWireFixture({ ...daily, terrainVersion });
     const record = decodeChallengeCode(v4);
     assert.ok(record);
@@ -401,4 +406,32 @@ test("poster PNG tEXt chunk embeds and extracts full challenge code losslessly",
   assert.equal(decodeChallengeCode(extractChallengeFromPng(embedded)!)?.terrainVersion, CURRENT_TERRAIN_VERSION);
   assert.equal(extractChallengeFromPng(minimalPng), null);
   assert.equal(extractChallengeFromPng(new Uint8Array([1, 2, 3, 4])), null);
+});
+
+test("thinning a long ghost preserves its peak-distance frame even after reversing or rescue", () => {
+  const recorder = new GhostRecorder();
+  recorder.reset({
+    mode: "standard",
+    seed: 0,
+    terrainVersion: CURRENT_TERRAIN_VERSION,
+    vehicleId: "rally",
+  });
+  let x = START_X;
+  // Build > 300 frames so encodeChallengeCode thins with thinStep >= 2, spike
+  // briefly to a peak that falls off the thinning grid, then reverse 100 m back.
+  for (let i = 0; i < 310; i++) {
+    if (i < 240) x += 1.5;
+    else if (i === 241) x += 12; // sharp peak at odd index
+    else if (i === 242) x -= 12;
+    else x -= 1.4;
+    recorder.tick(GHOST_SAMPLE_INTERVAL, x, -0.8, 0);
+  }
+  const peakDistance = Math.floor(START_X + 240 * 1.5 + 12 - START_X);
+  const record = recorder.finish(peakDistance, x, -0.8, 0);
+  assert.ok(record);
+  const code = encodeChallengeCode(record);
+  assert.ok(code.startsWith("RR2."));
+  const decoded = decodeChallengeCode(code);
+  assert.ok(decoded, "thinned ghost after late rollback must still decode cleanly");
+  assert.equal(decoded.distance, peakDistance);
 });

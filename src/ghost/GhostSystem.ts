@@ -443,6 +443,19 @@ function encodeBinary(record: GhostRecord, maxFrames: number): string {
     if (kept.length >= maxFrames) kept.pop();
     kept.push(trueLast);
   }
+  if (thinStep > 1 && kept.length > 2) {
+    let peakIdx = 0;
+    for (let i = 1; i < absolute.length; i++) {
+      if (absolute[i]!.x > absolute[peakIdx]!.x) peakIdx = i;
+    }
+    const peak = absolute[peakIdx]!;
+    let keptMaxX = Number.NEGATIVE_INFINITY;
+    for (const frame of kept) if (frame.x > keptMaxX) keptMaxX = frame.x;
+    if (peak.x > keptMaxX + 0.1) {
+      const slot = clamp(Math.round(peakIdx / thinStep), 1, kept.length - 2);
+      kept[slot] = peak;
+    }
+  }
 
   const bytes: number[] = [];
   const u8 = (value: number): void => {
