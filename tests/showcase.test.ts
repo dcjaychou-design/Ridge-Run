@@ -31,4 +31,18 @@ test("menu showcase seats all three vehicles on the real slope without moving th
     assert.deepEqual(live.car, original);
     assert.deepEqual(view, { x: START_X, y: 0, scale: 40 });
   }
+
+  // Mobile portrait lifts the vehicle into the upper open showcase window.
+  const portraitRc: RenderContext = {
+    ctx: {} as CanvasRenderingContext2D,
+    width: 390, height: 844, view, time: 0,
+    stage: stageInfoAt(0), palette: biomePaletteAt(0),
+  };
+  const desktopComposed = showcase.compose(rc, VEHICLES.rally);
+  const desktopY = desktopComposed.view.y;
+  const portraitComposed = showcase.compose(portraitRc, VEHICLES.rally);
+  assert.ok(
+    portraitComposed.view.y > desktopY,
+    "portrait framing should place the parked car higher on screen above mobile cards",
+  );
 });

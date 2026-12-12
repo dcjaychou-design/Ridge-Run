@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { STAGE_LENGTH } from "../src/constants.ts";
 import { biomePaletteAt, stageInfoAt } from "../src/physics/biomes.ts";
+import { AtmosphereRenderer } from "../src/render/AtmosphereRenderer.ts";
 import { MountainRenderer } from "../src/render/MountainRenderer.ts";
 import { SkyRenderer } from "../src/render/SkyRenderer.ts";
 import { VehicleRenderer } from "../src/render/VehicleRenderer.ts";
@@ -181,6 +182,40 @@ test("biome palette detailMix interpolates smoothly across every transition", ()
     assert.notDeepEqual(before, seam);
     assert.notDeepEqual(seam, after);
   }
+});
+
+test("AtmosphereRenderer cross-fades weather layers continuously across biome seams", () => {
+  const alphas: number[] = [];
+  const ctx = {
+    globalAlpha: 1,
+    globalCompositeOperation: "source-over",
+    fillStyle: "",
+    strokeStyle: "",
+    lineWidth: 1,
+    save() {},
+    restore() {},
+    beginPath() {},
+    moveTo() {},
+    lineTo() {},
+    arc() {},
+    ellipse() {},
+    fill() { alphas.push(this.globalAlpha); },
+    stroke() { alphas.push(this.globalAlpha); },
+  };
+  const atmo = new AtmosphereRenderer();
+  atmo.drawMotes({
+    ctx: ctx as unknown as CanvasRenderingContext2D,
+    width: 1280,
+    height: 720,
+    time: 1.2,
+    view: { x: 500, y: 0, scale: 36 },
+    palette: biomePaletteAt(500), // exact Alpine -> Glacier seam (detailMix.pine = 0.5, snow = 0.5)
+    stage: stageInfoAt(500),
+  });
+  assert.ok(
+    alphas.length >= 46 + 16 && alphas.every((a) => Math.abs(a - 0.5) < 0.05),
+    `seam weather should blend both adjacent layers at ~0.5 alpha, got count=${alphas.length}`,
+  );
 });
 
 test("VehicleRenderer refreshes baked body sprites after webfonts load and tracks offscreen ghost bounds", async () => {

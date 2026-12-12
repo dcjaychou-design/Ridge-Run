@@ -30,19 +30,11 @@ export class AtmosphereRenderer {
   }
 
   drawMotes(rc: RenderContext): void {
-    switch (rc.palette.atmosphere) {
-      case "snow":
-        this.drawSnow(rc);
-        break;
-      case "sand":
-        this.drawSand(rc);
-        break;
-      case "night":
-        this.drawNightMotes(rc);
-        break;
-      default:
-        this.drawSunMotes(rc);
-    }
+    const mix = rc.palette.detailMix;
+    if (mix.pine > 0.02) this.drawSunMotes(rc, mix.pine);
+    if (mix.snow > 0.02) this.drawSnow(rc, mix.snow);
+    if (mix.rock > 0.02) this.drawSand(rc, mix.rock);
+    if (mix.aurora > 0.02) this.drawNightMotes(rc, mix.aurora);
   }
 
   /** Peripheral streaks leave the car and the next landing area readable. */
@@ -67,9 +59,10 @@ export class AtmosphereRenderer {
     ctx.restore();
   }
 
-  private drawSunMotes(rc: RenderContext): void {
+  private drawSunMotes(rc: RenderContext, weight: number): void {
     const { ctx, width: W, height: H, time: t } = rc;
     ctx.save();
+    ctx.globalAlpha = weight;
     ctx.globalCompositeOperation = "lighter";
     for (let i = 0; i < 16; i++) {
       const x = ((hash(i * 8.3) * W + t * (3 + i * 0.22)) % (W + 60)) - 30;
@@ -84,9 +77,10 @@ export class AtmosphereRenderer {
   }
 
   /** Glacier: flakes drifting toward the car, with a little side-sway. */
-  private drawSnow(rc: RenderContext): void {
+  private drawSnow(rc: RenderContext, weight: number): void {
     const { ctx, width: W, height: H, time: t } = rc;
     ctx.save();
+    ctx.globalAlpha = weight;
     for (let i = 0; i < 46; i++) {
       const speed = 24 + (i % 7) * 7;
       const x =
@@ -106,9 +100,10 @@ export class AtmosphereRenderer {
   }
 
   /** Canyon: fast horizontal sand streaks. */
-  private drawSand(rc: RenderContext): void {
+  private drawSand(rc: RenderContext, weight: number): void {
     const { ctx, width: W, height: H, time: t } = rc;
     ctx.save();
+    ctx.globalAlpha = weight;
     ctx.globalCompositeOperation = "lighter";
     for (let i = 0; i < 34; i++) {
       const speed = 90 + (i % 6) * 26;
@@ -130,9 +125,10 @@ export class AtmosphereRenderer {
   }
 
   /** Night summit: faint cold motes drifting up from the ridge. */
-  private drawNightMotes(rc: RenderContext): void {
+  private drawNightMotes(rc: RenderContext, weight: number): void {
     const { ctx, width: W, height: H, time: t } = rc;
     ctx.save();
+    ctx.globalAlpha = weight;
     ctx.globalCompositeOperation = "lighter";
     for (let i = 0; i < 22; i++) {
       const x =

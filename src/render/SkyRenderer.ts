@@ -97,11 +97,13 @@ export class SkyRenderer {
       c.setTransform(1, 0, 0, 1, 0, 0);
       c.clearRect(0, 0, width, height);
       c.setTransform(width / W, 0, 0, height / (H * 0.5), 0, 0);
-      this.paintAurora(c, W, H, frame / 20, intensity);
+      this.paintAurora(c, W, H, frame / 20, 1);
       cache = { canvas, frame, width: W, height: H };
       this.auroraCache = cache;
     }
-    ctx.save(); ctx.globalCompositeOperation = "screen";
+    ctx.save();
+    ctx.globalCompositeOperation = "screen";
+    ctx.globalAlpha = intensity;
     ctx.drawImage(cache.canvas, 0, 0, W, H * 0.5);
     ctx.restore();
   }

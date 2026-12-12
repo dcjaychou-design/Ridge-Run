@@ -24,8 +24,12 @@ export class HomeShowcase {
       this.poseKey = key;
     }
     this.view.scale = rc.view.scale;
-    this.view.x = this.car.x - rc.width / this.view.scale * 0.18;
-    this.view.y = this.car.y - rc.height / this.view.scale * 0.15;
+    const portrait = rc.width <= 760 && rc.height > rc.width;
+    this.view.x =
+      this.car.x - (rc.width / this.view.scale) * (portrait ? 0.04 : 0.18);
+    this.view.y =
+      this.car.y +
+      (rc.height / this.view.scale) * (portrait ? 0.14 : -0.15);
     if (!this.context) this.context = { ...rc, view: this.view };
     else {
       Object.assign(this.context, rc);

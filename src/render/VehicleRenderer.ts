@@ -92,14 +92,20 @@ export class VehicleRenderer {
     const sn = Math.sin(car.angle);
     const wx = car.x + ahead * c - config.headlightPoint.y * sn;
     const gy = heightAt(wx) + 0.05;
+    const beamY = car.y + ahead * sn + config.headlightPoint.y * c;
+    const heightGap = Math.max(0, gy - beamY);
+    // Fade the ground pool away when the car is airborne or pointing skyward.
+    const aimAttenuation = clamp(1 - heightGap / 5.2, 0, 1) * clamp(c, 0, 1);
+    const strength = night * aimAttenuation;
+    if (strength <= 0.02) return;
     const x = this.toScreenX(rc, wx);
     const y = this.toScreenY(rc, gy);
     const radius = Math.max(30, 3.6 * s);
     ctx.save();
     ctx.globalCompositeOperation = "screen";
     const g = ctx.createRadialGradient(x, y, 0, x, y, radius);
-    g.addColorStop(0, `rgba(255,228,166,${0.2 * night})`);
-    g.addColorStop(0.45, `rgba(255,210,138,${0.08 * night})`);
+    g.addColorStop(0, `rgba(255,228,166,${0.2 * strength})`);
+    g.addColorStop(0.45, `rgba(255,210,138,${0.08 * strength})`);
     g.addColorStop(1, "rgba(255,200,120,0)");
     ctx.fillStyle = g;
     ctx.beginPath();
@@ -271,7 +277,13 @@ export class VehicleRenderer {
       return { sx, sy, offscreen: true };
     }
 
-    const groundY = this.toScreenY(rc, heightAt(pose.x) + 0.04);
+    const groundWorldY = heightAt(pose.x);
+    const ghostClearance = Math.max(
+      0,
+      groundWorldY - pose.y - config.wheelLocalY - config.wheelRadius,
+    );
+    const glowFade = 1 / (1 + ghostClearance * 0.45);
+    const groundY = this.toScreenY(rc, groundWorldY + 0.04);
     ctx.save();
     ctx.globalCompositeOperation = "lighter";
     const glow = ctx.createRadialGradient(
@@ -282,8 +294,8 @@ export class VehicleRenderer {
       groundY,
       s * config.displayLength * 0.72,
     );
-    glow.addColorStop(0, withAlpha(color, 0.18));
-    glow.addColorStop(0.55, withAlpha(color, 0.05));
+    glow.addColorStop(0, withAlpha(color, 0.18 * glowFade));
+    glow.addColorStop(0.55, withAlpha(color, 0.05 * glowFade));
     glow.addColorStop(1, withAlpha(color, 0));
     ctx.fillStyle = glow;
     ctx.beginPath();

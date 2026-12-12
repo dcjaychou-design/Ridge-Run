@@ -2,7 +2,7 @@ import { STAGE_LENGTH, START_X } from "../constants";
 import { stageInfoAt, visiblePatches, visibleVents } from "../physics/biomes";
 import { heightAt, slopeAt } from "../physics/terrain";
 import type { RenderContext, SurfacePatch, UpdraftVent } from "../types";
-import { hash, mixHex, TAU, withAlpha } from "../utils";
+import { clamp, hash, mixHex, TAU, withAlpha } from "../utils";
 import { pine, stone } from "./scenery";
 import { StrataCache } from "./StrataCache";
 
@@ -145,19 +145,24 @@ export class TerrainRenderer {
     const { ctx, width: W, view, palette: p } = rc;
     const left = Math.floor((view.x - W / view.scale / 2 - 8) / 6);
     const right = Math.ceil((view.x + W / view.scale / 2 + 8) / 6);
+    const treeFade = clamp(p.treeAlpha / 0.25, 0, 1);
+    ctx.save();
     for (let i = left; i <= right; i++) {
       const q = hash(i * 9.31), wx = i * 6 + q * 3;
       if (wx > START_X - 3 && wx < START_X + 13) continue;
       const x = this.toScreenX(rc, wx), y = this.toScreenY(rc, heightAt(wx)) + 4;
-      if (p.treeAlpha > 0.1 && q > 0.33) {
+      if (treeFade > 0.02 && q > 0.33) {
         const h = (1.6 + q * 2.9) * view.scale;
+        ctx.globalAlpha = treeFade;
         pine(ctx, x, y, h, mixHex(p.treeColor, p.nearTop, 0.3),
           mixHex(p.treeColor, p.rim, 0.28), i * 31, p.snowCap);
       } else if (q < 0.3) {
+        ctx.globalAlpha = 1;
         stone(ctx, x, y, (0.25 + q) * view.scale, p.rockColor,
           mixHex(p.rockColor, p.crestColor, 0.25), i * 17);
       }
     }
+    ctx.restore();
   }
 
   private drawGrass(rc: RenderContext): void {
@@ -195,7 +200,7 @@ export class TerrainRenderer {
   }
 
   drawMarkers(rc: RenderContext): void {
-    this.marker(rc, START_X + 11, "START", true);
+    this.marker(rc, START_X + 1.8, "START", true, "#eb633a");
 
     const { width: W, view } = rc;
     const leftWorld = view.x - W / view.scale / 2 - 20;
@@ -206,7 +211,7 @@ export class TerrainRenderer {
     );
     for (let m = first; m <= rightWorld - START_X; m += 100) {
       if (m % STAGE_LENGTH === 0) this.stageGate(rc, START_X + m, m);
-      else this.marker(rc, START_X + m, String(m), false);
+      else this.marker(rc, START_X + m, String(m), false, stageInfoAt(m).accent);
     }
   }
 
@@ -603,6 +608,7 @@ export class TerrainRenderer {
     x: number,
     label: string,
     start: boolean,
+    accent: string,
   ): void {
     const { ctx, width: W, view, time, palette: p } = rc;
     const gy = heightAt(x);
@@ -622,7 +628,7 @@ export class TerrainRenderer {
     const flagH = Math.max(9, 0.52 * s);
     const flagW = Math.max(18, (start ? 1.5 : 1) * s);
     const flutter = Math.sin(time * 2.4 + x) * 2.2;
-    ctx.fillStyle = start ? "#eb633a" : withAlpha(rc.stage.accent, 0.85);
+    ctx.fillStyle = start ? accent : withAlpha(accent, 0.85);
     ctx.beginPath();
     ctx.moveTo(bx, by - poleH);
     ctx.lineTo(bx + flagW, by - poleH + flagH * 0.2 + flutter);
