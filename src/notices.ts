@@ -14,13 +14,44 @@ import type { NoticeEntry } from "./types";
 
 export const NOTICES: NoticeEntry[] = [
   {
+    id: "update-v3.1.0",
+    category: "update",
+    version: "v3.1.0",
+    date: "2026-12-12",
+    title: "驾驶手感重塑、负载油耗与赛道升级",
+    summary:
+      "恢复自然溜坡与畅快飞跃，三款载具拉出速度与声浪个性；改用发动机负载油耗，稳定拾油即可跑穿多周目。",
+    pinned: true,
+    items: [
+      {
+        tag: "TUNE",
+        tone: "tune",
+        text: "物理与三车手感：取消生硬限速与空中减速，空挡可顺坡滑行、三车皆可倒车爬坡；轻骑、拉力车与重卡拉出巡航极速与独立引擎声浪。",
+      },
+      {
+        tag: "TUNE",
+        tone: "tune",
+        text: "负载油耗与氮气：油耗改按发动机负载计算，松油门与腾空大幅省油，油桶补给提升至 38 点；氮气仅在着地踩油门时喷发并消耗。",
+      },
+      {
+        tag: "NEW",
+        tone: "new",
+        text: "均衡起伏赛道：新山脊兼顾贴地稳定与大坡飞跃，小颠簸不再频繁误报起跳；赛段天气、松木与夜色车灯随起伏自然过渡。",
+      },
+      {
+        tag: "FIX",
+        tone: "fix",
+        text: "体验与界面修缮：悬赏完成后不再立刻重复抽中同类型，长途战书稳定保留最远位置；车库实时显示改装数值，补全手机展示与窄屏金币显示。",
+      },
+    ],
+  },
+  {
     id: "update-v3.0.0",
     category: "update",
     version: "v3.0.0",
     date: "2026-11-24",
     title: "驾驶节奏与山脊救援",
     summary: "松开油门就会掉速，氮气留给上坡和跃起前的加速。油桶相隔更远，翻车后可用燃油换一次救援。",
-    pinned: true,
     items: [
       {
         tag: "TUNE",
@@ -426,7 +457,7 @@ export const NOTICES: NoticeEntry[] = [
       {
         tag: "TUNE",
         tone: "tune",
-        text: "氮气与连击：落地后每圈空翻奖励 12 金币，一次空翻着陆充能 0.5 秒。贴坡完美落地充能 0.9 秒，踩油门才有氮气推力。",
+        text: "氮气与连击：落地后每圈空翻奖励 12 金币并充能 0.7 秒，贴坡完美落地充能 1.0 秒；氮气仅在着地踩油门时喷发并消耗。",
       },
       {
         tag: "FIX",
