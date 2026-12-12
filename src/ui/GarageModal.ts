@@ -3,6 +3,7 @@ import {
   UPGRADES,
   VEHICLES,
   VEHICLE_ORDER,
+  deriveVehicleStats,
   upgradeCost,
 } from "../constants";
 import { VehicleRenderer } from "../render/VehicleRenderer";
@@ -224,14 +225,14 @@ export class GarageModal {
       this.state.dataset.tone = "locked";
     }
 
+    const stats = deriveVehicleStats(this.save.upgrades[config.id]);
+    const wheelLabel =
+      config.id === "truck" ? "6 轮" : config.id === "rally" ? "4 轮" : "2 轮";
     this.specs.innerHTML = [
-      ["质量", String(config.mass)],
-      ["推力", String(config.engineBase)],
-      [
-        "轮组",
-        `${config.wheelPositions.length * (config.id === "truck" ? 2 : 1)} 轮`,
-      ],
-      ["空翻扭矩", config.rotTorque.toFixed(2)],
+      ["推力", `${Math.round(config.engineBase * stats.engineFactor)} N`],
+      ["巡航", `${Math.round(config.topSpeed * stats.topSpeedFactor * 3.6)} km/h`],
+      ["油箱", String(stats.fuelCapacity)],
+      ["轮组", wheelLabel],
     ]
       .map(
         ([label, value]) =>

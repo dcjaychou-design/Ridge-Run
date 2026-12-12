@@ -58,7 +58,7 @@ export class NoticeModal {
     );
     const latestVersioned = NOTICES.find((entry) => entry.version);
     if (latestVersioned?.version) {
-      this.noticeVersion.textContent = latestVersioned.version.replace(/\.0$/, "");
+      this.noticeVersion.textContent = latestVersioned.version;
     }
   }
 

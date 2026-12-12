@@ -3,7 +3,7 @@ import {
   DEFAULT_CAMERA_WIDTH,
   JUMP_STAGES,
   LOW_FUEL_RATIO,
-  MAGNET_DURATION,
+  MAGNET_MAX_TIME,
   MAX_CAMERA_WIDTH,
   MAX_NITRO_TIME,
   MIN_CAMERA_WIDTH,
@@ -175,7 +175,7 @@ export class HudController {
     this.setHidden(this.buffBar, nitro <= 0 && magnet <= 0 && combo <= 0);
 
     const nitroFill = Math.round(clamp(nitro / MAX_NITRO_TIME, 0, 1) * 1000) / 1000;
-    const magnetFill = Math.round(clamp(magnet / MAGNET_DURATION, 0, 1) * 1000) / 1000;
+    const magnetFill = Math.round(clamp(magnet / MAGNET_MAX_TIME, 0, 1) * 1000) / 1000;
     if (force || nitroFill !== this.last.nitroFill) {
       this.nitroFill.style.transform = `scaleX(${nitroFill})`;
       this.last.nitroFill = nitroFill;

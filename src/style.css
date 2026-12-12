@@ -506,7 +506,7 @@ kbd{
 .upgrade-buy .coin-mark{width:10px;height:10px}
 .upgrade-buy.is-affordable:hover{background:rgba(240,177,94,.2);border-color:var(--amber);transform:translateY(-1px)}
 .upgrade-buy.is-affordable:active{transform:translateY(0)}
-.upgrade-buy:disabled{opacity:.32;cursor:not-allowed;border-color:var(--line-soft);background:transparent;color:var(--paper-dim)}
+.upgrade-buy:disabled{opacity:.52;cursor:not-allowed;border-color:rgba(244,232,210,.22);background:rgba(5,15,12,.38);color:rgba(244,232,210,.72)}
 .upgrade-buy .upgrade-max{display:none}
 .upgrade-buy.is-max{opacity:1;cursor:default;border-color:var(--line-soft);color:var(--sage);background:rgba(140,164,148,.08)}
 .upgrade-buy.is-max .upgrade-cost,.upgrade-buy.is-max .coin-mark{display:none}

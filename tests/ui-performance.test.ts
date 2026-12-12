@@ -53,11 +53,16 @@ test("unchanged HUD snapshots do not invalidate DOM styles every frame", () => {
     dom.reset();
     for (let frame = 0; frame < 120; frame++) hud.update(snapshot);
     assert.equal(dom.writes, 0, "a stable HUD should leave the DOM untouched");
-    hud.update({ ...snapshot, nitro: 1.8, magnet: 2.4, combo: 2, fuel: 10, speed: 20 });
+    hud.update({ ...snapshot, nitro: 1.8, magnet: 11, combo: 2, fuel: 10, speed: 20 });
     assert.ok(dom.writes > 0, "power-up, fuel and speed changes must still be displayed");
     assert.equal(dom.nodes.get("nitroBuff")!.hidden, false);
     assert.equal(dom.nodes.get("magnetBuff")!.hidden, false);
     assert.equal(dom.nodes.get("fuelValue")!.textContent, "10%");
+    assert.notEqual(
+      dom.nodes.get("magnetFill")!.style.transform,
+      "scaleX(1)",
+      "stacked magnet under MAGNET_MAX_TIME (12s) should not pin prematurely at 100%",
+    );
   } finally { dom.restore(); }
 });
 
