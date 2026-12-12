@@ -274,7 +274,7 @@ export const VEHICLES: Record<VehicleId, VehicleConfig> = {
     englishName: "POLAR HAULER",
     tagline: "重载 · 六轮三轴",
     blurb:
-      "方头工业重卡，三轴六轮全时悬挂驱动。车身沉稳，大倾角坡面与泥泞洼地依然紧贴山脊前行。",
+      "方头工业重卡，三轴六轮全时驱动。车身沉稳，大倾角坡面与泥泞洼地都能贴地前行。",
     accent: "#9ec7b4",
     mass: 245,
     inertia: 270,
