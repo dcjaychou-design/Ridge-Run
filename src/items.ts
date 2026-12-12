@@ -54,8 +54,8 @@ export function generateChunkItems(chunk: number, items: Item[]): void {
   }
 
   // Fuel spawns on evenly spaced even chunks (2, 8, 14...) so it never lands inside
-  // odd-chunk coin arcs. The interval is deliberately sparse: supply must stay
-  // below throttle demand or a tank can never run dry and the run has no stakes.
+  // odd-chunk coin arcs. Clean, fast driving sustains multi-loop runs while missing
+  // a barrel, stalling in mud, or spending a rescue creates real fuel pressure.
   if (chunk >= 2 && chunk % FUEL_CHUNK_INTERVAL === 2) {
     const x = baseX + 13 + rng() * 17;
     fuelX = x;

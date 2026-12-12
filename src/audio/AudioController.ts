@@ -1,3 +1,11 @@
+import type { VehicleId } from "../types";
+
+const ENGINE_TONE: Record<VehicleId, { pitch: number; filter: number }> = {
+  rally: { pitch: 1, filter: 1 },
+  moto: { pitch: 1.38, filter: 1.28 },
+  truck: { pitch: 0.68, filter: 0.72 },
+};
+
 /**
  * All game audio is synthesised at runtime. Every scheduled sound is anchored
  * to AudioContext.currentTime — no bare timers — so muting / pausing cannot
@@ -106,19 +114,24 @@ export class AudioController {
     gasHeld: boolean,
     speed: number,
     nitro = false,
+    vehicleId: VehicleId = "rally",
   ): void {
     if (!this.ac || !this.oscA || !this.oscB || !this.filter || !this.engineGain) {
       return;
     }
     const t = this.ac.currentTime;
     if (active) {
+      const tone = ENGINE_TONE[vehicleId];
       const boost = nitro ? 1.22 : 1;
       const base =
-        (39 + Math.min(speed * 4.1, 108) + (gasHeld ? 18 : 0)) * boost;
+        (39 + Math.min(speed * 4.1, 118) + (gasHeld ? 18 : 0)) *
+        tone.pitch *
+        boost;
       this.oscA.frequency.setTargetAtTime(base, t, 0.08);
       this.oscB.frequency.setTargetAtTime(base * 0.5, t, 0.08);
       this.filter.frequency.setTargetAtTime(
-        210 + speed * 32 + (gasHeld ? 170 : 0) + (nitro ? 260 : 0),
+        (210 + speed * 32 + (gasHeld ? 170 : 0) + (nitro ? 260 : 0)) *
+          tone.filter,
         t,
         0.08,
       );

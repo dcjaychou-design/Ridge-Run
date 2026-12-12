@@ -8,6 +8,7 @@ import {
   GOAL_STEP,
   LEGACY_TERRAIN_VERSION,
   MAX_LINEAR_SPEED,
+  PLANTED_TERRAIN_VERSION,
   RESCUE_FUEL_COST,
   SAVE_KEY,
   SMOOTH_TERRAIN_VERSION,
@@ -411,8 +412,12 @@ test("game entry coalesces end and restart frames, keeps UTC entry dates and rou
     h.node("homeBtn").click();
     h.advanceClock(24 * 60 * 60 * 1000);
     h.node("dailyBtn").click();
-    assert.equal(getWorldTerrainVersion(), CURRENT_TERRAIN_VERSION);
+    assert.equal(getWorldTerrainVersion(), PLANTED_TERRAIN_VERSION);
     verifyRescue(deriveVehicleStats({ engine: 5, suspension: 5, tires: 5, fuel: 5 }).fuelCapacity);
+    h.node("homeBtn").click();
+    h.advanceClock(18 * 24 * 60 * 60 * 1000);
+    h.node("dailyBtn").click();
+    assert.equal(getWorldTerrainVersion(), CURRENT_TERRAIN_VERSION);
     h.node("homeBtn").click();
     h.node("startBtn").click();
     verifyRescue(deriveVehicleStats({ engine: 1, suspension: 1, tires: 1, fuel: 1 }).fuelCapacity);

@@ -1,12 +1,14 @@
 import {
   BIOME_PERIOD,
   CURRENT_TERRAIN_VERSION,
+  DYNAMIC_TERRAIN_VERSION,
   LEGACY_TERRAIN_VERSION,
   PLANTED_TERRAIN_VERSION,
   SMOOTH_TERRAIN_VERSION,
   START_X,
   TERRAIN_LOOP_BOOST_CAP,
   TERRAIN_LOOP_BOOST_CAP_V2,
+  TERRAIN_LOOP_BOOST_CAP_V4,
   TERRAIN_LOOP_BOOST_RAMP,
   TERRAIN_LOOP_BOOST_STEP,
   TERRAIN_RAMP_START,
@@ -29,7 +31,8 @@ import { mulberry32, smoothstep } from "../utils";
  *   each 2000 m seam.
  * - **v2** ramps continuously from the previous capped boost to the current
  *   capped boost instead.
- * - **v3** widens the tighter crests and extends the difficulty ramp.
+ * - **v3** widens and flattens the crests (`v3.0.0`).
+ * - **v4** balances alpine jump crests and smooth multi-loop progression (`v3.1.0`).
  *
  * When a daily / challenge seed is active, the same three sine terms get a
  * deterministic phase offset and a ±12% frequency modulation. Seed 0 is the
@@ -70,18 +73,21 @@ const VERSION_AMPLITUDES: Record<TerrainVersion, RidgeAmplitudes> = {
   1: { a: 5.6, b: 2.7, c: 1.05 },
   2: { a: 5.6, b: 2.7, c: 1.05 },
   3: { a: 6.4, b: 2.9, c: 0.62 },
+  4: { a: 6.1, b: 2.85, c: 0.9 },
 };
 
 const VERSION_BASE_FREQUENCIES: Record<TerrainVersion, RidgeAmplitudes> = {
   1: { a: 0.029, b: 0.073, c: 0.172 },
   2: { a: 0.029, b: 0.073, c: 0.172 },
   3: { a: 0.026, b: 0.062, c: 0.128 },
+  4: { a: 0.0275, b: 0.068, c: 0.152 },
 };
 
 const VERSION_TUNING: Record<TerrainVersion, RidgeTuning> = {
   1: { distRamp: 2200, distGain: 0.38, loopCap: TERRAIN_LOOP_BOOST_CAP_V2 },
   2: { distRamp: 2200, distGain: 0.38, loopCap: TERRAIN_LOOP_BOOST_CAP_V2 },
   3: { distRamp: 6000, distGain: 0.55, loopCap: TERRAIN_LOOP_BOOST_CAP },
+  4: { distRamp: 4500, distGain: 0.46, loopCap: TERRAIN_LOOP_BOOST_CAP_V4 },
 };
 
 let currentSeed = 0;
@@ -109,7 +115,8 @@ export function isTerrainVersion(version: unknown): version is TerrainVersion {
   return (
     version === LEGACY_TERRAIN_VERSION ||
     version === SMOOTH_TERRAIN_VERSION ||
-    version === PLANTED_TERRAIN_VERSION
+    version === PLANTED_TERRAIN_VERSION ||
+    version === DYNAMIC_TERRAIN_VERSION
   );
 }
 

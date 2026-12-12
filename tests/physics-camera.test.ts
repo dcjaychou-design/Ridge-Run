@@ -233,12 +233,15 @@ test("coasting drag is a shared deceleration rather than a per-wheel force", () 
     assert.equal(res.wheelGrounded, true);
     return 10 - physics.car.vx;
   };
-  // Engine braking is expressed as m/s^2, so axle count and mass must not change
-  // it: the six-wheel hauler has to bleed speed exactly like the two-wheel rigs.
+  // Rolling resistance + coasting drag is expressed as m/s^2, so axle count and
+  // mass must not change it: the six-wheel hauler matches the two-wheel rigs.
   const rallyDrop = coast(VEHICLES.rally);
   const motoDrop = coast(VEHICLES.moto);
   const truckDrop = coast(VEHICLES.truck);
-  assert.ok(rallyDrop > 2, `coasting must actually slow the car, dropped ${rallyDrop.toFixed(2)} m/s`);
+  assert.ok(
+    rallyDrop > 0.7 && rallyDrop < 1.6,
+    `coasting should slow naturally without slamming brakes, dropped ${rallyDrop.toFixed(2)} m/s`,
+  );
   assert.ok(
     Math.abs(truckDrop - rallyDrop) < 0.03,
     `3-axle truck coasting should match the 2-wheel rally car, got ${truckDrop.toFixed(3)} vs ${rallyDrop.toFixed(3)}`,

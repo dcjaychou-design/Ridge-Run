@@ -5,14 +5,13 @@ import {
   DUAL_PEDAL_DAMPING,
   GRAVITY,
   GROUND_DAMPING,
-  MAX_LINEAR_SPEED,
+  MAX_SOLVER_SPEED,
   MAX_VERTICAL_SPEED,
-  NITRO_MAX_SPEED,
-  NITRO_OVERSPEED_DECEL,
+  NITRO_SPEED_MULT,
   NITRO_THRUST,
   REVERSE_DRAG,
   REVERSE_ENGAGE_SPEED,
-  REVERSE_FORCE,
+  REVERSE_THRUST,
   SPRING,
   START_X,
 } from "../constants";
@@ -33,14 +32,13 @@ import { heightAt, slopeAt } from "./terrain";
 const SPRING_FORCE_CAP = 62000;
 const BODY_FORCE_CAP = 46000;
 /**
- * Off-throttle engine braking, applied as a whole-car deceleration in m/s^2 so
- * a heavy hauler does not coast twice as far as a light bike. Shared across
- * contact wheels by `wheelShares`.
+ * Off-road tire rolling resistance in m/s^2 (~4.8° equivalent dirt grade),
+ * smoothly tapered near standstill so vehicles settle cleanly on gentle spots
+ * yet roll freely under gravity on real hills and stop cleanly when dry.
  */
-const COAST_DRAG_DECEL = 3.4;
-/** Extra coasting drag per m/s of speed, capped so top speed stays reachable. */
-const COAST_SPEED_DRAG = 0.1;
-const COAST_SPEED_DRAG_CAP = 2.4;
+const ROLLING_RESIST_DECEL = 0.85;
+/** Gentle velocity-proportional off-throttle drivetrain drag (1/s). */
+const COAST_DRAG_RATE = 0.065;
 const MAX_ANGULAR_SPEED = 13;
 const MIN_X = START_X - 4.5;
 
@@ -82,6 +80,10 @@ export class VehiclePhysics {
 
   get vehicle(): VehicleConfig {
     return this.config;
+  }
+
+  get isReversing(): boolean {
+    return this.reverseMode;
   }
 
   setVehicle(config: VehicleConfig): void {
@@ -300,13 +302,25 @@ export class VehiclePhysics {
 
         let ft = 0;
         if (throttle) {
+          // Smooth engine torque curve: 100% pull at low/mid speed for steep
+          // climbs, tapering smoothly past the rig's rated cruise speed so
+          // downhill gravity & nitro momentum never slam into a hard speed wall.
+          const driveLimit =
+            config.topSpeed *
+            stats.topSpeedFactor *
+            (boosting ? NITRO_SPEED_MULT : 1);
+          const driveGain = clamp(
+            (driveLimit * 1.08 - vt) / (driveLimit * 0.43),
+            0,
+            1,
+          );
           const boost = boosting ? NITRO_THRUST : 1;
-          ft += config.engineBase * stats.engineFactor * share * boost;
+          ft += config.engineBase * stats.engineFactor * share * boost * driveGain;
         }
         if (input.brake) {
           // Reverse gear is engine-driven: a dry tank leaves only the brakes.
           if (this.reverseMode && input.canDrive) {
-            ft -= REVERSE_FORCE * share;
+            ft -= config.engineBase * REVERSE_THRUST * share;
           } else if (vt > 0.8) {
             ft -= BRAKE * share;
           } else if (vt < -0.8) {
@@ -315,24 +329,20 @@ export class VehiclePhysics {
             ft -= Math.sign(vt) * BRAKE * 0.35 * share;
           }
         }
-        if (vt < 0) {
-          // The low reverse gear has extra drivetrain drag, so reverse speed
-          // settles naturally instead of being clamped at a fixed value.
+        if (this.reverseMode && vt < 0) {
+          // Low reverse-gear ratio adds drivetrain drag only while in reverse
+          // gear, never impeding natural gravity rollback in neutral.
           ft += Math.min(-vt * REVERSE_DRAG, 900) * share;
         }
         if (surface.rollingResistance > 0 && Math.abs(vt) > 0.05) {
           ft -= Math.sign(vt) * surface.rollingResistance * share;
         }
-        // Coasting only bites when the drivetrain is idle: braking and reverse
-        // already apply their own resistance, and engine braking on top of them
-        // would stall the reverse gear entirely.
+        // Natural rolling resistance + gentle speed-proportional coasting drag
+        // when the drivetrain is idle, shared across axles by `wheelShares`.
         if (!throttle && !input.brake) {
-          // Engine braking plus rolling drag, expressed as a target deceleration
-          // so every rig bleeds speed at the same rate instead of the hauler
-          // coasting twice as far as the bike.
           const speed = Math.abs(vt);
-          const decel = (COAST_DRAG_DECEL + Math.min(speed * COAST_SPEED_DRAG, COAST_SPEED_DRAG_CAP)) *
-            surface.dragMultiplier;
+          const rolling = ROLLING_RESIST_DECEL * Math.min(1, speed / 0.18);
+          const decel = (rolling + speed * COAST_DRAG_RATE) * surface.dragMultiplier;
           const stopDecel = dt > 0 ? speed / dt : decel;
           ft -= Math.sign(vt) * config.mass * Math.min(decel, stopDecel) * share;
         }
@@ -342,15 +352,26 @@ export class VehiclePhysics {
         ay += (ty * ft) / config.mass;
         alpha += ((rx * ty - ry * tx) * ft * 0.38) / config.inertia;
 
-        car.wheelSpin[i]! += (vt / wheelRadius) * dt + (throttle ? 7.5 * dt : 0);
+        const brakingHard = input.brake && !this.reverseMode && Math.abs(vt) > 0.8;
+        car.wheelSpin[i]! +=
+          ((vt * (brakingHard ? 0.35 : 1)) / wheelRadius) * dt +
+          (throttle ? 7.5 * dt : 0);
       } else {
-        car.wheelSpin[i]! += (car.vx / wheelRadius) * dt * 0.45;
+        const airSpin =
+          input.canDrive && input.gasHeld && !input.brakeHeld
+            ? 14
+            : input.brakeHeld && !input.gasHeld
+              ? -10
+              : (car.vx / wheelRadius) * 0.45;
+        car.wheelSpin[i]! += airSpin * dt;
       }
     }
 
     // Soft chassis probes: rear bumper, belly and front bumper are a second
     // line of defence so sharp crests cannot clip straight through the body.
     let bodyContact = false;
+    let pushX = 0;
+    let pushY = 0;
     for (const point of config.chassisPoints) {
       const wx = car.x + point.x * cosA - point.y * sinA;
       const wy = car.y + point.x * sinA + point.y * cosA;
@@ -364,8 +385,8 @@ export class VehiclePhysics {
       const tx = norm;
       const ty = slope * norm;
       const penetration = (wy - gy) * norm;
-      car.x += nx * penetration * 0.45;
-      car.y += ny * penetration * 0.45;
+      pushX += nx * penetration * 0.45;
+      pushY += ny * penetration * 0.45;
       const rx = wx - car.x;
       const ry = wy - car.y;
       const pvx = car.vx - car.omega * ry;
@@ -385,6 +406,10 @@ export class VehiclePhysics {
         ay -= ty * Math.sign(vt) * scrape;
         if (vn < -2.2) impacts.push({ x: wx, y: gy, strength: -vn });
       }
+    }
+    if (bodyContact) {
+      car.x += pushX;
+      car.y += pushY;
     }
 
     const wheelGrounded = car.contactCount > 0;
@@ -411,17 +436,13 @@ export class VehiclePhysics {
       if (lift > 0) ay -= 3.8 * lift;
     }
 
-    ax -= car.vx * Math.abs(car.vx) * 0.0024;
+    // Real aerodynamic drag slows overspeed naturally on ground and in mid-air
+    // without snapping or applying artificial air-brakes when nitro ends.
+    ax -= car.vx * Math.abs(car.vx) * 0.0022;
     ay -= car.vy * Math.abs(car.vy) * 0.0017;
-    ax -= car.vx * 0.035;
+    ax -= car.vx * 0.025;
 
-    // Fade out leftover overspeed after a burst so releasing the gas never
-    // abruptly snaps the car back to its normal speed ceiling.
-    const speedLimit = boosting ? NITRO_MAX_SPEED : Math.max(
-      MAX_LINEAR_SPEED,
-      Math.min(Math.abs(car.vx), NITRO_MAX_SPEED) - NITRO_OVERSPEED_DECEL * dt,
-    );
-    car.vx = clamp(car.vx + ax * dt, -speedLimit, speedLimit);
+    car.vx = clamp(car.vx + ax * dt, -MAX_SOLVER_SPEED, MAX_SOLVER_SPEED);
     car.vy = clamp(car.vy + ay * dt, -MAX_VERTICAL_SPEED, MAX_VERTICAL_SPEED);
     car.omega = clamp(
       car.omega + alpha * dt,

@@ -20,21 +20,23 @@ export const CAMERA_WIDTH_STEP = 2;
 export const CAMERA_WIDTH_PRESETS = [32, 36, 41, 46] as const;
 
 export const GRAVITY = 10.2;
-/** Design top speed, 26 m/s = 94 km/h. The ridge is tuned to stay planted here. */
-export const MAX_LINEAR_SPEED = 26;
+/** Reference cruise speed (28 m/s ≈ 101 km/h) used by camera zoom scaling. */
+export const MAX_LINEAR_SPEED = 28;
+/** High numerical horizontal safety ceiling so gravity/boost never hit an artificial wall. */
+export const MAX_SOLVER_SPEED = 52;
 /** Vertical solver safety limit, independent of engine boost. */
-export const MAX_VERTICAL_SPEED = 45;
+export const MAX_VERTICAL_SPEED = 48;
 export const SPRING = 29000;
 export const DAMPER = 1650;
 export const BRAKE = 2550;
 /**
- * Reverse gear thrust in newtons. Deliberately an absolute force rather than a
- * fraction of `engineBase`, so engine upgrades (and per-vehicle tuning) never
- * change how a rig backs out of a stuck spot.
+ * Reverse gear thrust as a fraction of stock `engineBase`, so every vehicle
+ * (including the heavy hauler) can reliably reverse up slopes while engine
+ * upgrades never make reverse twitchy.
  */
-export const REVERSE_FORCE = 760;
-/** Extra drivetrain drag while rolling backward (N per m/s); no hard speed cap. */
-export const REVERSE_DRAG = 70;
+export const REVERSE_THRUST = 0.64;
+/** Extra drivetrain drag while actively driving in reverse gear (N per m/s). */
+export const REVERSE_DRAG = 65;
 /** Below this |vx|, a fresh brake press engages reverse instead of braking. */
 export const REVERSE_ENGAGE_SPEED = 0.3;
 export const AIR_DAMPING = 0.26;
@@ -42,22 +44,23 @@ export const DUAL_PEDAL_DAMPING = 2.8;
 export const GROUND_DAMPING = 0.7;
 
 export const FUEL_BASE_CAPACITY = 100;
-export const FUEL_PICKUP_AMOUNT = 24;
+export const FUEL_PICKUP_AMOUNT = 38;
 export const LOW_FUEL_RATIO = 0.2;
-export const REFUEL_NOTICE_RATIO = 0.7;
+export const REFUEL_NOTICE_RATIO = 0.72;
 export const RESPAWN_FUEL_COST = 15;
 export const RESCUE_FUEL_COST = 30;
 /** Barrels spawn on evenly spaced even chunks, clear of the coin arcs. */
 export const FUEL_CHUNK_INTERVAL = 6;
 export const CRASH_SETTLE_TIME = 1.35;
-/** Travel consumes fuel even while coasting. Upgrades reduce the engine overhead. */
-export const FUEL_BURN_PER_METRE = 0.126;
-export const FUEL_BURN_IDLE = 0.35;
-export const FUEL_BURN_THROTTLE_PER_METRE = 0.025;
-/** Engine load in fuel units/s when trying to pull away or stalled. */
-export const FUEL_BURN_MIN_THROTTLE = 0.6;
+/** Engine fuel consumption in units/s: low at idle/coasting, higher under throttle load. */
+export const FUEL_BURN_IDLE = 1.1;
+export const FUEL_BURN_THROTTLE = 2.5;
+export const FUEL_BURN_NITRO = 0.65;
+export const FUEL_BURN_REVERSE = 1.35;
 export const FUEL_CAPACITY_PER_LEVEL = 9;
 export const FUEL_EFFICIENCY_PER_LEVEL = 0.025;
+/** Minimum airborne time (s) before triggering takeoff VFX, SFX, and jump toast. */
+export const AIR_TAKEOFF_THRESHOLD = 0.14;
 /** Grounded + throttle held + no progress for this long triggers auto-recovery. */
 export const STUCK_RECOVER_TIME = 4;
 /**
@@ -92,15 +95,15 @@ export const JUMP_STAGES = [
 ] as const;
 
 /* ---------- stunts / nitro / power-ups ---------- */
-export const MAX_NITRO_TIME = 2.4;
-export const NITRO_PICKUP_TIME = 1.5;
-export const NITRO_PERFECT_TIME = 0.9;
-export const NITRO_FLIP_TIME = 0.5;
-export const NITRO_THRUST = 1.4;
-/** Nitro burst ceiling, 36 m/s = 130 km/h. */
-export const NITRO_MAX_SPEED = 36;
-/** Rate at which the temporary speed allowance fades after releasing boost. */
-export const NITRO_OVERSPEED_DECEL = 6;
+export const MAX_NITRO_TIME = 3.0;
+export const NITRO_PICKUP_TIME = 1.8;
+export const NITRO_PERFECT_TIME = 1.0;
+export const NITRO_FLIP_TIME = 0.7;
+export const NITRO_THRUST = 1.45;
+/** Engine drive-speed multiplier while nitro is injecting on the ground. */
+export const NITRO_SPEED_MULT = 1.32;
+/** Speedometer full-scale reference speed (40 m/s = 144 km/h). */
+export const NITRO_MAX_SPEED = 40;
 /** Chance that a chunk carries a turbo cylinder. */
 export const NITRO_SPAWN_CHANCE = 0.22;
 export const FLIP_TOLERANCE = 0.42;
@@ -150,8 +153,11 @@ export const BIOME_TRANSITION = 45;
 export const LEGACY_TERRAIN_VERSION = 1;
 /** Second revision: smooth loop seams, original crest wavelengths. */
 export const SMOOTH_TERRAIN_VERSION = 2;
+/** Third revision: wider, shallower crests from v3.0.0. */
 export const PLANTED_TERRAIN_VERSION = 3;
-export const CURRENT_TERRAIN_VERSION = PLANTED_TERRAIN_VERSION;
+/** Fourth revision: balanced alpine crests with lively jumps and smooth progression. */
+export const DYNAMIC_TERRAIN_VERSION = 4;
+export const CURRENT_TERRAIN_VERSION = DYNAMIC_TERRAIN_VERSION;
 /** Distance into the ridge where the profile first leaves the launch apron. */
 export const TERRAIN_RAMP_START = 7;
 /**
@@ -160,8 +166,8 @@ export const TERRAIN_RAMP_START = 7;
  */
 export const FIRST_TERRAIN_CHANGE_DISTANCE = BIOME_PERIOD * 2;
 /**
- * v1 and v2 differ after the second loop boundary. v3 changes the waves
- * immediately after the launch apron, so old ghosts need an earlier projection.
+ * v1 and v2 differ after the second loop boundary. v3 and v4 change the waves
+ * immediately after the launch apron, so cross-revision ghosts project from 7 m.
  */
 export function firstTerrainChangeDistance(
   from: TerrainVersion,
@@ -173,8 +179,10 @@ export function firstTerrainChangeDistance(
   return legacyPair ? FIRST_TERRAIN_CHANGE_DISTANCE : TERRAIN_RAMP_START;
 }
 export const TERRAIN_LOOP_BOOST_STEP = 0.12;
-/** The new cap is first reached after the seam at 14,000 m. */
+/** Frozen v3 amplification ceiling (first reached after 14,000 m). */
 export const TERRAIN_LOOP_BOOST_CAP = 0.75;
+/** v4 amplification ceiling (first reached after 12,000 m). */
+export const TERRAIN_LOOP_BOOST_CAP_V4 = 0.66;
 /** Frozen v1/v2 amplification ceiling, kept verbatim for ghost replay fidelity. */
 export const TERRAIN_LOOP_BOOST_CAP_V2 = 0.42;
 export const TERRAIN_LOOP_BOOST_RAMP = 140;
@@ -189,18 +197,19 @@ export const VEHICLES: Record<VehicleId, VehicleConfig> = {
     number: "07",
     name: "阿尔卑斯拉力车",
     englishName: "ALPINE RALLY",
-    tagline: "均衡 · 双轮驱动",
+    tagline: "均衡 · 四轮驱动",
     blurb:
       "为山脊试炼打磨的经典双门拉力车。重心居中，抓地与姿态都足够宽容，是熟悉赛道的可靠伙伴。",
     accent: "#f0b15e",
     mass: 150,
     inertia: 152,
     wheelRadius: 0.46,
-    engineBase: 980,
+    engineBase: 1040,
+    topSpeed: 27.5,
     wheelPositions: [-1.08, 1.08],
     wheelLocalY: 0.34,
     wheelShares: [0.54, 0.46],
-    rotTorque: 4.15,
+    rotTorque: 4.3,
     unlockCoins: 0,
     unlockBest: 0,
     chassisPoints: [
@@ -233,7 +242,8 @@ export const VEHICLES: Record<VehicleId, VehicleConfig> = {
     mass: 105,
     inertia: 82,
     wheelRadius: 0.44,
-    engineBase: 900,
+    engineBase: 920,
+    topSpeed: 29.5,
     wheelPositions: [-0.94, 0.94],
     wheelLocalY: 0.34,
     wheelShares: [0.5, 0.5],
@@ -264,22 +274,23 @@ export const VEHICLES: Record<VehicleId, VehicleConfig> = {
     englishName: "POLAR HAULER",
     tagline: "重载 · 六轮三轴",
     blurb:
-      "方头工业重卡，三轴六轮全部参与悬挂与驱动。车身沉、转向稳，翻车倾角阈值下几乎贴着山脊爬行。",
+      "方头工业重卡，三轴六轮全时悬挂驱动。车身沉稳，大倾角坡面与泥泞洼地依然紧贴山脊前行。",
     accent: "#9ec7b4",
     mass: 245,
     inertia: 270,
     wheelRadius: 0.52,
-    engineBase: 1500,
+    engineBase: 1680,
+    topSpeed: 24.5,
     wheelPositions: [-1.35, -0.2, 1.35],
     wheelLocalY: 0.34,
     wheelShares: [0.3, 0.36, 0.34],
-    rotTorque: 2.7,
+    rotTorque: 2.8,
     unlockCoins: 900,
     unlockBest: 1200,
     chassisPoints: [
       { x: -2.18, y: 0.3 },
       { x: -0.1, y: 0.36 },
-      { x: 2.12, y: 0.24 },
+      { x: 1.92, y: 0.24 },
     ],
     // Container rear/front top, cab roof and windscreen header
     // (VehicleRenderer.drawTruck); the old front probe floated 0.29 m above the
@@ -306,7 +317,7 @@ export const UPGRADES: UpgradeDefinition[] = [
     key: "engine",
     label: "引擎",
     english: "ENGINE",
-    blurb: "推力 +8% / 级",
+    blurb: "推力 +8% · 巡航极速 +1.6% / 级",
     accent: "#f0b15e",
   },
   {
@@ -327,7 +338,7 @@ export const UPGRADES: UpgradeDefinition[] = [
     key: "fuel",
     label: "油箱",
     english: "FUEL TANK",
-    blurb: `容量 +${FUEL_CAPACITY_PER_LEVEL} · 发动机额外油耗 −${FUEL_EFFICIENCY_PER_LEVEL * 100}% / 级`,
+    blurb: `容量 +${FUEL_CAPACITY_PER_LEVEL} · 全程省油 ${FUEL_EFFICIENCY_PER_LEVEL * 100}% / 级`,
     accent: "#eb633a",
   },
 ];
@@ -345,6 +356,7 @@ export function deriveVehicleStats(
   const fuel = upgrades.fuel - 1;
   return {
     engineFactor: 1 + engine * 0.08,
+    topSpeedFactor: 1 + engine * 0.016,
     springFactor: 1 + suspension * 0.045,
     damperFactor: 1 + suspension * 0.065,
     gripFactor: 1 + tires * 0.07,

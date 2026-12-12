@@ -10,6 +10,7 @@ import {
   stepCameraState,
 } from "./camera";
 import {
+  AIR_TAKEOFF_THRESHOLD,
   CAMERA_WIDTH_STEP,
   CHALLENGE_WIN_BOUNTY,
   CRASH_SETTLE_TIME,
@@ -224,10 +225,12 @@ let fuel = stats.fuelCapacity;
 let runCoins = 0;
 let distance = 0;
 let emptyTimer = 0;
+let emptySlowTimer = 0;
 let emptyWarned = false;
 let lowFuelWarned = false;
 /** One rollover rescue per run; spending it keeps the run alive at a fuel cost. */
 let rescueUsed = false;
+let takeoffAnnounced = false;
 let stuckTimer = 0;
 let tippedTimer = 0;
 let exhaustTimer = 0;
@@ -338,8 +341,15 @@ function clearPressed(): void {
 }
 
 function nitroDriving(): boolean {
-  return state === "playing" && fuel > 0 && !car.crashed &&
-    jump.nitroTime > 0 && readGas() && !readBrake();
+  return (
+    state === "playing" &&
+    fuel > 0 &&
+    !car.crashed &&
+    jump.nitroTime > 0 &&
+    readGas() &&
+    !readBrake() &&
+    car.contactCount > 0
+  );
 }
 
 /* ---------- camera ---------- */
@@ -502,15 +512,20 @@ function beginJump(): void {
   jump.flipsCompleted = 0;
   jump.wheelieTime = 0;
   jump.wheelieTick = 0;
+  jump.landing = 0;
+  takeoffAnnounced = false;
+}
+
+function announceTakeoff(): void {
+  takeoffAnnounced = true;
   jump.calloutTime = 0;
   jump.stuntTitle = "";
   jump.stuntSubtitle = "";
-  jump.flash = 0.46;
+  jump.flash = 0.42;
   jump.flashColor = "#f0b15e";
-  jump.landing = 0;
   setFrameFx("air", 0, "#f0b15e", 0.48);
-  addShake(0.38);
-  particles.spawnShockwave(car.x, car.y + 0.45, "#f0b15e", 3.4);
+  addShake(0.32);
+  particles.spawnShockwave(car.x, car.y + 0.45, "#f0b15e", 3.2);
   particles.spawnJumpBurst(car.x, car.y, 1, "#f0b15e");
   particles.spawnDust(car.x - 0.8, heightAt(car.x - 0.8), -1, car.vx);
   particles.spawnDust(car.x + 0.8, heightAt(car.x + 0.8), 1, car.vx);
@@ -578,6 +593,21 @@ function finishJump(throttle: boolean): void {
   // Re-evaluate flips from the final net rotation at touchdown so unwinding a
   // spin back upright mid-air does not still pay out an unlanded flip.
   const flips = Math.floor((Math.abs(airRotation) + FLIP_TOLERANCE) / TAU);
+  const announced = takeoffAnnounced;
+  takeoffAnnounced = false;
+
+  // Brief micro-hops under the takeoff threshold settle silently instead of
+  // spamming shockwaves, screen flashes and audio on every small bump.
+  if (!announced && !tier && flips === 0 && duration < PERFECT_MIN_AIR) {
+    jump.airborne = false;
+    jump.duration = 0;
+    jump.tier = 0;
+    jump.airRotation = 0;
+    jump.flipsCompleted = 0;
+    jump.wheelieTime = 0;
+    jump.wheelieTick = 0;
+    return;
+  }
 
   jump.airborne = false;
   jump.landing = tier ? 0.86 : 0.34;
@@ -623,6 +653,8 @@ function finishJump(throttle: boolean): void {
       toastMain = `${direction} ×${flips} · +${flipReward} 金币`;
       jump.stuntTitle = `${direction} ×${flips}`;
       jump.stuntSubtitle = `+${flipReward} 金币 · 氮气 +${NITRO_FLIP_TIME.toFixed(1)}s`;
+      jump.calloutTime = 1.25;
+      jump.calloutTier = Math.max(1, tier) as JumpTier;
       details.push(`落地补发氮气 +${NITRO_FLIP_TIME.toFixed(1)}s`);
       particles.spawnShockwave(car.x, car.y, "#ffe9a8", 4.8 + flips * 1.4);
     }
@@ -652,7 +684,9 @@ function finishJump(throttle: boolean): void {
         );
         const norm = 1 / Math.sqrt(1 + slope * slope);
         if (fuel > 0) {
-          const speedCap = throttle ? NITRO_MAX_SPEED : Math.max(MAX_LINEAR_SPEED, car.vx);
+          const speedCap = throttle
+            ? Math.max(NITRO_MAX_SPEED, car.vx)
+            : Math.max(MAX_LINEAR_SPEED, car.vx);
           car.vx = Math.min(speedCap, car.vx + norm * 1.2);
           car.vy = clamp(car.vy + slope * norm * 1.2, -MAX_VERTICAL_SPEED, MAX_VERTICAL_SPEED);
         }
@@ -665,6 +699,8 @@ function finishJump(throttle: boolean): void {
           jump.stuntTitle = `完美落地 ×${jump.perfectCombo}`;
           jump.stuntSubtitle = `+${perfectReward} 金币 · 氮气充能`;
         }
+        jump.calloutTime = 1.25;
+        jump.calloutTier = Math.max(1, tier) as JumpTier;
         details.push(`+${perfectReward} 金币 · 氮气充能`);
         flashColor = "#89d8c8";
         particles.spawnShockwave(
@@ -730,6 +766,7 @@ function collectItem(item: Item): void {
     const before = fuel;
     fuel = Math.min(stats.fuelCapacity, fuel + FUEL_PICKUP_AMOUNT);
     emptyTimer = 0;
+    emptySlowTimer = 0;
     emptyWarned = false;
     lowFuelWarned = false;
     audio.fuelPickup();
@@ -750,7 +787,7 @@ function collectItem(item: Item): void {
     particles.spawnPickup(item.x, item.y, "#89d8c8");
     particles.spawnShockwave(item.x, item.y, "#89d8c8", 2.6);
     addShake(0.18);
-    hud.showToast("涡轮充能", `踩油门获得推力 · NITRO ${jump.nitroTime.toFixed(1)}s`);
+    hud.showToast("涡轮充能", `接地踩油门释放 · NITRO ${jump.nitroTime.toFixed(1)}s`);
     return;
   }
   jump.magnetTime = Math.min(
@@ -856,9 +893,11 @@ function resetRun(): void {
   runCoins = 0;
   distance = 0;
   emptyTimer = 0;
+  emptySlowTimer = 0;
   emptyWarned = false;
   lowFuelWarned = false;
   rescueUsed = false;
+  takeoffAnnounced = false;
   stuckTimer = 0;
   tippedTimer = 0;
   exhaustTimer = 0;
@@ -1220,6 +1259,8 @@ function respawn(kind: "stall" | "rescue"): void {
   physics.teleportTo(recoveryPosition(car.x));
   stuckTimer = 0;
   tippedTimer = 0;
+  emptySlowTimer = 0;
+  takeoffAnnounced = false;
   fuel -= cost;
   jump.airborne = false;
   jump.duration = 0;
@@ -1259,7 +1300,7 @@ function updateWheelie(dt: number): void {
     !car.crashed &&
     !jump.airborne &&
     car.contactCount > 0 &&
-    Math.abs(car.vx) > WHEELIE_MIN_SPEED &&
+    car.vx > WHEELIE_MIN_SPEED &&
     !frontContact &&
     rearContact &&
     pitch > WHEELIE_ANGLE;
@@ -1352,7 +1393,6 @@ function simulate(dt: number): void {
   jump.flash = Math.max(0, jump.flash - dt);
   jump.landing = Math.max(0, jump.landing - dt);
   jump.calloutTime = Math.max(0, jump.calloutTime - dt);
-  jump.nitroTime = Math.max(0, jump.nitroTime - dt);
   jump.magnetTime = Math.max(0, jump.magnetTime - dt);
   if (!frameFx.airborne && frameFx.pulse > 0) {
     frameFx.pulse = Math.max(0, frameFx.pulse - dt);
@@ -1362,13 +1402,9 @@ function simulate(dt: number): void {
   const gasHeld = readGas();
   const brakeHeld = readBrake();
   const brake = !car.crashed && brakeHeld;
-  if (!car.crashed && fuel > 0) {
-    const burn = fuelBurnRate(car.vx, gasHeld && !brakeHeld, stats.fuelEfficiency);
-    fuel = Math.max(0, fuel - dt * burn);
-  }
   const canDrive = fuel > 0 && !car.crashed;
   const throttle = canDrive && gasHeld && !brakeHeld;
-  const nitroActive = throttle && jump.nitroTime > 0;
+  const nitroRequested = throttle && jump.nitroTime > 0;
 
   previousCar.x = car.x;
   previousCar.y = car.y;
@@ -1379,8 +1415,28 @@ function simulate(dt: number): void {
     dt,
     { throttle, brake, gasHeld, brakeHeld, canDrive },
     stats,
-    { nitro: nitroActive },
+    { nitro: nitroRequested },
   );
+
+  // Nitro only injects & burns while tires are actually biting the ridge under
+  // throttle, so coasting, braking, or pitching in mid-air never wastes charge.
+  const nitroActive = nitroRequested && events.wheelGrounded;
+  if (nitroActive) {
+    jump.nitroTime = Math.max(0, jump.nitroTime - dt);
+  }
+  if (!car.crashed && fuel > 0) {
+    const reverseActive =
+      canDrive && brake && physics.isReversing && events.wheelGrounded;
+    const burn = fuelBurnRate(
+      {
+        throttle: gasHeld && !brakeHeld,
+        nitro: nitroActive,
+        reverse: reverseActive,
+      },
+      stats.fuelEfficiency,
+    );
+    fuel = Math.max(0, fuel - dt * burn);
+  }
 
   for (const impact of events.impacts) {
     particles.spawnPickup(impact.x, impact.y, "#f0b15e");
@@ -1423,6 +1479,9 @@ function simulate(dt: number): void {
     if (!groundedNow && jump.airborne) {
       jump.duration += dt;
       jump.airRotation += car.omega * dt;
+      if (!takeoffAnnounced && jump.duration >= AIR_TAKEOFF_THRESHOLD) {
+        announceTakeoff();
+      }
       const totalFlips = Math.floor(
         (Math.abs(jump.airRotation) + FLIP_TOLERANCE) / TAU,
       );
@@ -1449,6 +1508,7 @@ function simulate(dt: number): void {
 
   if (events.crashed) {
     addShake(1.05);
+    takeoffAnnounced = false;
     jump.airborne = false;
     jump.duration = 0;
     jump.tier = 0;
@@ -1502,13 +1562,15 @@ function simulate(dt: number): void {
   }
 
   if (car.contactCount > 0 && !car.crashed && Math.abs(car.vx) > 2) {
-    const surface = surfaceAt(car.x, stats.gripFactor);
-    if (surface.kind === "mud" && Math.random() < dt * 28) {
-      const rear = car.wheelWorld[0]!;
-      particles.spawnMud(rear.x, rear.y + 0.28, -1, car.vx);
-    } else if (surface.kind === "ice" && Math.random() < dt * 12) {
-      const rear = car.wheelWorld[0]!;
-      particles.spawnSnowSpray(rear.x, rear.y + 0.24, -1, car.vx);
+    for (let i = 0; i < car.contact.length; i++) {
+      if (!car.contact[i]) continue;
+      const wheel = car.wheelWorld[i]!;
+      const surface = surfaceAt(wheel.x, stats.gripFactor);
+      if (surface.kind === "mud" && Math.random() < dt * 20) {
+        particles.spawnMud(wheel.x, wheel.y + 0.28, -1, car.vx);
+      } else if (surface.kind === "ice" && Math.random() < dt * 10) {
+        particles.spawnSnowSpray(wheel.x, wheel.y + 0.24, -1, car.vx);
+      }
     }
   }
 
@@ -1559,10 +1621,13 @@ function simulate(dt: number): void {
       hud.showToast("燃油耗尽", "靠惯性寻找下坡", "high");
     }
     const speed = Math.hypot(car.vx, car.vy);
-    if ((speed < 0.9 && emptyTimer > 1.4) || emptyTimer > 15) {
+    emptySlowTimer = speed < 0.9 ? emptySlowTimer + dt : 0;
+    if (emptySlowTimer >= 1.4 || emptyTimer > 15) {
       endRun("fuel");
       return;
     }
+  } else {
+    emptySlowTimer = 0;
   }
 }
 
@@ -1717,11 +1782,15 @@ function frame(now: number): void {
   }
 
   const engineAlive = state === "playing" && !car.crashed && fuel > 0;
+  const revving =
+    engineAlive &&
+    ((readGas() && !readBrake()) || (readBrake() && physics.isReversing));
   audio.updateEngine(
     engineAlive,
-    engineAlive && readGas() && !readBrake(),
+    revving,
     Math.abs(car.vx),
     nitroDriving(),
+    runConfig.vehicleId,
   );
   if (garage.isOpen) garage.tick(now / 1000);
 

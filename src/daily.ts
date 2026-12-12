@@ -4,6 +4,7 @@ import {
   DAILY_FIRST_MIN_DISTANCE,
   DAILY_RECORD_BOUNTY,
   DAILY_RECORD_MIN_DISTANCE,
+  DYNAMIC_TERRAIN_VERSION,
   LEGACY_TERRAIN_VERSION,
   PLANTED_TERRAIN_VERSION,
   SMOOTH_TERRAIN_VERSION,
@@ -16,11 +17,13 @@ const DATE_KEY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 // save, so two players on the same board always ride the same ridge.
 const SMOOTH_DAILY_FROM = "2026-11-23";
 const PLANTED_DAILY_FROM = "2026-11-24";
+const DYNAMIC_DAILY_FROM = "2026-12-12";
 
 export function dailyTerrainVersionFor(dateKey: string): TerrainVersion {
   if (dateKey < SMOOTH_DAILY_FROM) return LEGACY_TERRAIN_VERSION;
   if (dateKey < PLANTED_DAILY_FROM) return SMOOTH_TERRAIN_VERSION;
-  return PLANTED_TERRAIN_VERSION;
+  if (dateKey < DYNAMIC_DAILY_FROM) return PLANTED_TERRAIN_VERSION;
+  return DYNAMIC_TERRAIN_VERSION;
 }
 
 /** UTC calendar day used by the daily trial, e.g. `"2026-11-06"`. */

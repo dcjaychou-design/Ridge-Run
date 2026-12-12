@@ -514,8 +514,8 @@ export function surfaceAt(x: number, gripFactor: number): SurfaceState {
     return {
       kind: patch.kind,
       grip: base + (1 - base) * offset,
-      rollingResistance: patch.kind === "ice" ? 30 : 480,
-      dragMultiplier: patch.kind === "ice" ? 0.9 : 1.65,
+      rollingResistance: patch.kind === "ice" ? 0 : 460,
+      dragMultiplier: patch.kind === "ice" ? 0.38 : 1.85,
     };
   }
   return GROUND_SURFACE;

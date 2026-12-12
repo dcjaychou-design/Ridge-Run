@@ -7,6 +7,7 @@ import {
   FIRST_TERRAIN_CHANGE_DISTANCE,
   FUEL_CHUNK_INTERVAL,
   LEGACY_TERRAIN_VERSION,
+  PLANTED_TERRAIN_VERSION,
   SMOOTH_TERRAIN_VERSION,
   STAGE_LENGTH,
   START_X,
@@ -77,15 +78,16 @@ test("stageInfoAt formats multi-loop global stage numbers continuously", () => {
 });
 
 
-test("v2 and v3 join successive loops without height or slope jumps", () => {
+test("v2, v3, and v4 join successive loops without height or slope jumps", () => {
   const epsilon = 0.0001;
   for (const seed of [0, 1234, 987654321]) {
     const legacy = createTerrainSampler(seed, LEGACY_TERRAIN_VERSION);
     const smooth = createTerrainSampler(seed, SMOOTH_TERRAIN_VERSION);
-    const planted = createTerrainSampler(seed, CURRENT_TERRAIN_VERSION);
+    const planted = createTerrainSampler(seed, PLANTED_TERRAIN_VERSION);
+    const dynamic = createTerrainSampler(seed, CURRENT_TERRAIN_VERSION);
     for (let loop = 1; loop <= 10; loop++) {
       const seam = START_X + loop * BIOME_PERIOD;
-      for (const route of [smooth, planted]) {
+      for (const route of [smooth, planted, dynamic]) {
         assert.ok(Math.abs(route.heightAt(seam + epsilon) - route.heightAt(seam - epsilon)) < 0.001);
         assert.ok(Math.abs(route.slopeAt(seam + epsilon) - route.slopeAt(seam - epsilon)) < 0.001);
       }
