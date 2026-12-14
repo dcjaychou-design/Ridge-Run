@@ -53,14 +53,13 @@ Agents that natively discover `.agents/skills/` should activate the matching ski
 
 ## 5. Verification, Reporting & Git Discipline
 
-1. **Mandatory Verification Gate**: Always run after final edits:
+1. **Mandatory Verification Gate**: Before every local commit (and after final edits), run the full verification suite:
    ```sh
    npm test && npm run build
    ```
    Add or update deterministic tests in `tests/*.test.ts` for behavioral changes, bugfixes, balance adjustments, serialization changes, and doc/notice synchronization.
-2. **Default Stop-and-Report Workflow**:
-   - **NEVER run `git commit`, `git push`, `gh repo edit`, or create tags autonomously** unless the user **explicitly asks in the current turn** to commit/push or update remote repository metadata.
-   - Leave completed, verified changes cleanly in the working tree, then report:
-     1. Modified/created files with clickable paths and concise explanations;
-     2. Exact test and build verification results (`npm test`, `npm run build`);
-     3. Proposed English commit message and confirmation prompt before touching Git history or remotes.
+2. **Incremental Local Commits During Execution; Push Only After Final Confirmation**:
+   - **Commit each subtask locally without stopping**: When executing a task (especially multi-step work), complete one self-contained subtask at a time. After running `npm test && npm run build` with zero failures, review the diff and immediately make a local Git commit with a concise English message. Stage only files or hunks belonging to that subtask; leave unrelated work untouched and never create empty commits.
+   - **Do not pause between subtasks**: Immediately proceed to the next subtask after each local commit—do not stop mid-task to ask for commit or push confirmation (pause only if blocked, verification/commit fails, or a Section 2 engineering/product ambiguity requires user input).
+   - **Report and request push confirmation only at the end**: Once all subtasks for the request are completed and verified, report all local commit hashes created, a brief summary of changes, and verification results, then ask the user to confirm pushing to GitHub. If verification or a commit fails, stop and explain the blocker instead of marking the task complete.
+   - **Do not push to GitHub until the user explicitly confirms the push.** A confirmation covers only the commits approved at that point, not future commits. Never create tags or edit remote repository metadata without separate explicit authorization.
