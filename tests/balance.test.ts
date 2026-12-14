@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   CHUNK,
   CURRENT_TERRAIN_VERSION,
+  DAILY_FAIR_LEVEL,
   FIRST_TERRAIN_CHANGE_DISTANCE,
   FLIP_TOLERANCE,
   FUEL_CHUNK_INTERVAL,
@@ -30,6 +31,7 @@ import { fuelBurnRate } from "../src/physics/fuel.ts";
 import { canRescue } from "../src/physics/recovery.ts";
 import {
   createTerrainSampler,
+  heightAt,
   setWorldSeed,
   slopeAt,
   terrainDifficultyAt,
@@ -84,6 +86,88 @@ function steepestSlopeIn(start: number, end: number, sign: 1 | -1): { x: number;
   }
   return { x: bestX, slope: bestSlope };
 }
+
+/** Fixed-step comparison, stopping at the first crash. Pickups, rescue and
+ * stunt boosts are excluded so both drivers use the same engine and tires. */
+function driveRidge(vehicle: VehicleId, level: number, technique: "hold" | "trim") {
+  const rig = new VehiclePhysics(VEHICLES[vehicle]);
+  rig.reset();
+  const car = rig.car;
+  const stats = deriveVehicleStats(upgrades(level));
+  let gas = true;
+  let brake = false;
+  let air = 0;
+  let clearance = 0;
+  let fuel = 0;
+  let perfect = 0;
+  let time80 = Infinity;
+  let firstJump: { at: number; air: number; clearance: number; error: number } | undefined;
+  for (let i = 0; i < 30 / STEP && !car.crashed; i++) {
+    // Sample controls at 12 Hz. Release on takeoff and use short taps to
+    // match the slope about a quarter-second ahead, allowing for spin.
+    if (technique === "trim" && i % 10 === 0) {
+      const target = Math.atan(slopeAt(car.x + car.vx * 0.24));
+      const error = target - car.angle - car.omega * 0.24;
+      gas = air === 0 || error < -0.07;
+      brake = air > 0 && error > 0.07;
+    }
+    const result = rig.solve(
+      STEP,
+      { throttle: gas, gasHeld: gas, brake, brakeHeld: brake, canDrive: true },
+      stats,
+      { nitro: false },
+    );
+    fuel += STEP * fuelBurnRate({ throttle: gas }, stats.fuelEfficiency);
+    const at = car.x - START_X;
+    if (at >= 80) time80 = Math.min(time80, (i + 1) * STEP);
+    if (!result.grounded) {
+      air += STEP;
+      const gap = heightAt(car.x) - car.y - rig.vehicle.wheelRadius - rig.vehicle.wheelLocalY;
+      clearance = Math.max(clearance, gap);
+    } else {
+      if (air >= JUMP_STAGES[0].time && !result.crashed && result.wheelGrounded) {
+        const angle = car.angle - Math.atan(slopeAt(car.x));
+        const error = Math.abs(Math.atan2(Math.sin(angle), Math.cos(angle)));
+        firstJump ??= { at, air, clearance, error };
+        if (air >= PERFECT_MIN_AIR && error < PERFECT_ANGLE) perfect++;
+      }
+      air = 0;
+      clearance = 0;
+    }
+  }
+  const distance = car.x - START_X;
+  return { distance, time80, firstJump, perfect, fuelPer100: 100 * fuel / distance };
+}
+
+test("holding gas from rest produces a scored jump and landing inside the first 80 m", () => {
+  setWorldSeed(0);
+  for (const config of Object.values(VEHICLES)) {
+    const run = driveRidge(config.id, 1, "hold");
+    assert.ok(run.time80 < 5.4, `${config.id} reached 80 m in ${run.time80}s`);
+    assert.ok(run.firstJump && run.firstJump.at < 80, `${config.id} must land before 80 m`);
+    assert.ok(run.firstJump.air >= PERFECT_MIN_AIR && run.firstJump.clearance > 0.25);
+    assert.ok(run.distance > 120, `${config.id} must drive away from its first landing`);
+  }
+  assert.ok(launchTime("rally", 1) < 1.05);
+});
+
+test("timed pedal inputs improve landings, distance and fuel economy on fixed ridges", () => {
+  for (const seed of [0, 1, 13, 42]) {
+    setWorldSeed(seed);
+    const level = seed === 0 ? 1 : DAILY_FAIR_LEVEL;
+    const hold = driveRidge("rally", level, "hold");
+    const trim = driveRidge("rally", level, "trim");
+    assert.ok(trim.distance > 600 && trim.distance > hold.distance + 150, `seed ${seed}`);
+    assert.ok(trim.perfect >= 5 && trim.perfect > hold.perfect + 3);
+    assert.ok(trim.fuelPer100 < hold.fuelPer100 * 0.9);
+    if (seed === 0) {
+      assert.ok(hold.firstJump && hold.firstJump.error > PERFECT_ANGLE);
+      assert.ok(trim.firstJump && trim.firstJump.error < PERFECT_ANGLE);
+      assert.deepEqual(driveRidge("rally", level, "trim"), trim);
+    }
+  }
+  setWorldSeed(0);
+});
 
 test("vehicles roll naturally downhill and roll back on steep uphills in neutral", () => {
   setWorldSeed(0);

@@ -18,23 +18,25 @@ export class HomeShowcase {
     const key = `${config.id}:${getWorldSeed()}:${getWorldTerrainVersion()}`;
     if (key !== this.poseKey) {
       this.machine.setVehicle(config);
-      this.machine.teleportTo(START_X + 45);
+      this.machine.teleportTo(START_X + 81.5);
       this.machine.car.y += 0.32;
       for (const wheel of this.machine.car.wheelWorld) wheel.y += 0.32;
       this.poseKey = key;
     }
-    this.view.scale = rc.view.scale;
-    const portrait = rc.width <= 760 && rc.height > rc.width;
-    this.view.x =
-      this.car.x + (rc.width / this.view.scale) * (portrait ? 0.14 : -0.18);
-    this.view.y =
-      this.car.y +
-      (rc.height / this.view.scale) * (portrait ? 0.28 : -0.15);
+    // An art-directed close-up has its own lens. Changing the racing camera
+    // must never crop a bumper on the title screen, even on a narrow phone.
+    const { width: w, height: h } = rc;
+    const portrait = w < h * 0.94;
+    const size = (config.id === "truck" ? 0.82 : config.id === "moto" ? 1.1 : 1);
+    this.view.scale = Math.min(w * (portrait ? 0.164 : 0.092), h * 0.17) * size;
+    this.view.x = this.car.x - (portrait ? 0.058 : 0.209) * w / this.view.scale;
+    this.view.y = this.car.y - (portrait ? -0.008 : 0.113) * h / this.view.scale;
     if (!this.context) this.context = { ...rc, view: this.view };
     else {
       Object.assign(this.context, rc);
       this.context.view = this.view;
     }
+    this.context.showcase = true;
     return this.context;
   }
 }

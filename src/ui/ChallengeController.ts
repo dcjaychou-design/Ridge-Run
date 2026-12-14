@@ -107,6 +107,10 @@ export class ChallengeController {
 
   constructor(deps: ChallengeControllerDeps) {
     this.deps = deps;
+    if (location.protocol === "file:") {
+      byId("copyChallengeBtn").textContent = "复制战书码";
+      byId("posterCopyBtn").textContent = "复制战书码";
+    }
 
     this.challengeInput.addEventListener("keydown", (event) => {
       if (event.key === "Enter" && !event.shiftKey) {
@@ -290,10 +294,13 @@ export class ChallengeController {
       return;
     }
     const target = this.summary?.distance ?? this.loaded?.distance ?? 0;
+    // A file URL would be unusable on the other player's device and would
+    // reveal a local path. Send only the portable challenge payload instead.
+    const offline = location.protocol === "file:";
     await this.copyText(
-      challengeLink(code),
-      "战书链接已复制",
-      `目标 ${target}m · 打开链接即可同屏竞速`,
+      offline ? code : challengeLink(code),
+      offline ? "战书码已复制" : "战书链接已复制",
+      `目标 ${target}m · ${offline ? "在战书挑战中粘贴即可应战" : "打开链接即可同屏竞速"}`,
     );
   }
 

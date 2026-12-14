@@ -1,12 +1,16 @@
 import {
+  CAMERA_NITRO_PULLBACK,
+  CAMERA_PORTRAIT_MAGNIFICATION,
+  CAMERA_SPEED_PULLBACK,
   CAMERA_WIDTH_PRESETS,
   DEFAULT_CAMERA_WIDTH,
   MAX_CAMERA_WIDTH,
   MAX_LINEAR_SPEED,
   MIN_CAMERA_WIDTH,
 } from "./constants";
+import { heightAt } from "./physics/terrain";
 import type { CameraState, CarState, GameState, ViewState } from "./types";
-import { clamp, lerp } from "./utils";
+import { clamp, lerp, smoothstep } from "./utils";
 
 export function clampCameraWidth(cameraWidth: number): number {
   if (!Number.isFinite(cameraWidth)) return DEFAULT_CAMERA_WIDTH;
@@ -31,11 +35,9 @@ export function computeZoomMultiplier(
   vx: number,
   nitroActive: boolean,
 ): number {
-  // The speed term saturates exactly at the design top speed so the 94 km/h
-  // cruise reads as "wide open" and a nitro burst adds its own extra pull-back.
-  const speedZoom = 1 - clamp(Math.abs(vx) / MAX_LINEAR_SPEED, 0, 1) * 0.1;
-  const nitroZoom = nitroActive ? 0.94 : 1;
-  return speedZoom * nitroZoom;
+  // Ease into the wider lens so low-speed maneuvers don't pump the zoom.
+  const speed = smoothstep(0, MAX_LINEAR_SPEED, Math.abs(vx));
+  return (1 - speed * CAMERA_SPEED_PULLBACK) * (nitroActive ? 1 - CAMERA_NITRO_PULLBACK : 1);
 }
 
 export function effectiveCameraWidth(
@@ -61,7 +63,7 @@ export function computeTargetCamera(
   viewportHeight: number,
   currentScale: number,
   baseScale: number,
-  renderCar: Pick<CarState, "x" | "y" | "vx">,
+  renderCar: Pick<CarState, "x" | "y" | "vx"> & Partial<Pick<CarState, "vy">>,
   boosting: boolean,
 ): CameraState {
   const safeScale = currentScale > 0 ? currentScale : baseScale;
@@ -74,12 +76,19 @@ export function computeTargetCamera(
       scale: baseScale,
     };
   }
-  const look = clamp(renderCar.vx * 0.55, -visW * 0.17, visW * 0.28);
+  const portrait = 1 - smoothstep(0.53, 0.88, viewportWidth / viewportHeight);
   const zoom = computeZoomMultiplier(renderCar.vx, boosting);
+  const scale = baseScale * lerp(1, CAMERA_PORTRAIT_MAGNIFICATION, portrait) * zoom;
+  // Limit the lead against both lenses during a resize or a zoom change.
+  // Anticipate the slope beyond a lip before the car starts descending.
+  const width = Math.min(visW, viewportWidth / scale);
+  const look = clamp(renderCar.vx * 0.62, -width * 0.18, width * lerp(0.3, 0.26, portrait));
+  const grade = heightAt(renderCar.x + look) - heightAt(renderCar.x);
+  const rise = grade * 0.32 + (renderCar.vy ?? 0) * 0.085;
   return {
     x: renderCar.x + look,
-    y: renderCar.y - visH * 0.13,
-    scale: baseScale * zoom,
+    y: renderCar.y - visH * 0.12 + clamp(rise, -visH * 0.09, visH * 0.14),
+    scale,
   };
 }
 
@@ -89,11 +98,16 @@ export function stepCameraState(
   state: GameState,
   dt: number,
 ): void {
-  const posK = 1 - Math.exp(-dt * (state === "intro" ? 1.25 : 4.4));
-  const scaleK = 1 - Math.exp(-dt * 2.3);
-  camera.x = lerp(camera.x, target.x, posK);
-  camera.y = lerp(camera.y, target.y, posK);
-  camera.scale = lerp(camera.scale, target.scale, scaleK);
+  if (!(dt > 0) || state === "paused") return;
+  const intro = state === "intro";
+  // Keep pace horizontally. Filter vertical suspension chatter separately,
+  // and release the wide lens slowly when a nitro burst or landing ends.
+  const followX = 1 - Math.exp(-dt * (intro ? 1.25 : 11));
+  const followY = 1 - Math.exp(-dt * (intro ? 1.25 : 5.4));
+  const zoomRate = intro ? 2.3 : target.scale < camera.scale ? 4.2 : 2.2;
+  camera.x = lerp(camera.x, target.x, followX);
+  camera.y = lerp(camera.y, target.y, followY);
+  camera.scale = lerp(camera.scale, target.scale, 1 - Math.exp(-dt * zoomRate));
 }
 
 export function applyCameraView(
@@ -102,7 +116,10 @@ export function applyCameraView(
   shake: number,
   time: number,
 ): void {
-  view.x = camera.x + (Math.sin(time * 137) * shake * 6.5) / camera.scale;
-  view.y = camera.y + (Math.cos(time * 107) * shake * 4.5) / camera.scale;
+  // The simulation decays the impulse. Apply it only to the view and in
+  // pixels, so high DPI, boost and stacked effects never amplify a landing.
+  const amplitude = clamp(shake, 0, 1.25) / camera.scale;
+  view.x = camera.x + Math.sin(time * 67) * amplitude * 1.6;
+  view.y = camera.y + Math.cos(time * 51) * amplitude * 4;
   view.scale = camera.scale;
 }

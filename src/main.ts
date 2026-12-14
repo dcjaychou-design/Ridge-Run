@@ -83,7 +83,8 @@ import {
   stageInfoAt,
   surfaceAt,
 } from "./physics/biomes";
-import { fuelBurnRate } from "./physics/fuel";
+import { fuelAfterLanding, fuelBurnRate } from "./physics/fuel";
+import { pitchError } from "./physics/landing";
 import { canRescue, recoveryPosition } from "./physics/recovery";
 import {
   createTerrainSampler,
@@ -140,6 +141,7 @@ import { GarageModal } from "./ui/GarageModal";
 import { HudController } from "./ui/HudController";
 import { MissionBoard } from "./ui/MissionBoard";
 import { NoticeModal } from "./ui/NoticeModal";
+import { TitleScreen } from "./ui/TitleScreen";
 import { Overlays, onOverlayStackChange } from "./ui/Overlays";
 import { byId } from "./ui/dom";
 import { clamp, lerp, TAU } from "./utils";
@@ -158,6 +160,7 @@ let accumulator = 0;
 let lastFrame = 0;
 let elapsed = 0;
 let sceneTime = 0;
+let freshRoute = true;
 let overSettleTimer = 0;
 let sceneDirty = true;
 let rafId = 0;
@@ -184,6 +187,8 @@ const audio = new AudioController(save.muted, (muted) => {
   hud.setMuted(muted);
 });
 
+const titleScreen = new TitleScreen(audio, requestSceneRefresh, () => missionBoard.sync(save.missions, true));
+
 const challengeController = new ChallengeController({
   save,
   audio,
@@ -198,6 +203,7 @@ const noticeModal = new NoticeModal({
   canOpen: () =>
     state === "intro" &&
     !garage.isOpen &&
+    !titleScreen.isOpen &&
     overlays.challenge.classList.contains("is-hidden"),
 });
 
@@ -386,9 +392,7 @@ function setCameraWidth(
   const changed = clamped !== save.cameraWidth;
   save.cameraWidth = clamped;
   baseScale = computeBaseScale(W, clamped);
-  if (state !== "playing") {
-    camera.scale = targetCamera().scale;
-  }
+  if (state !== "playing") snapCamera();
   hud.setCameraWidth(clamped, effectiveCameraWidth(W, camera.scale, clamped));
   persistSave(save);
   requestSceneRefresh();
@@ -432,14 +436,16 @@ function updateCamera(dt: number): void {
 }
 
 function snapCamera(): void {
+  camera.scale = targetCamera().scale;
+  // Recompute position at the new lens; a portrait restart would otherwise
+  // use the old width's vertical offset for a fraction of a second.
   const target = targetCamera();
   camera.x = target.x;
   camera.y = target.y;
-  camera.scale = target.scale;
 }
 
 function makeView(time: number): void {
-  applyCameraView(view, camera, shake, time);
+  applyCameraView(view, camera, reducedMotionQuery?.matches ? 0 : shake, time);
 }
 
 function addShake(value: number): void {
@@ -463,6 +469,7 @@ function snapVisualCar(): void {
   renderCar.contactCount = car.contactCount;
   renderCar.maxX = car.maxX;
   renderCar.wheelSpin = car.wheelSpin;
+  renderCar.wheelCompression = car.wheelCompression;
   renderCar.contact = car.contact;
   renderCar.wheelWorld = car.wheelWorld;
 }
@@ -485,6 +492,7 @@ function syncRenderCar(): void {
   renderCar.contactCount = car.contactCount;
   renderCar.maxX = car.maxX;
   renderCar.wheelSpin = car.wheelSpin;
+  renderCar.wheelCompression = car.wheelCompression;
   renderCar.contact = car.contact;
   renderCar.wheelWorld = car.wheelWorld;
 }
@@ -521,16 +529,13 @@ function announceTakeoff(): void {
   jump.calloutTime = 0;
   jump.stuntTitle = "";
   jump.stuntSubtitle = "";
-  jump.flash = 0.42;
+  jump.flash = 0.12;
   jump.flashColor = "#f0b15e";
   setFrameFx("air", 0, "#f0b15e", 0.48);
-  addShake(0.32);
-  particles.spawnShockwave(car.x, car.y + 0.45, "#f0b15e", 3.2);
-  particles.spawnJumpBurst(car.x, car.y, 1, "#f0b15e");
+  // Let the sudden loss of wheel noise sell the takeoff. Save the impact for touchdown.
   particles.spawnDust(car.x - 0.8, heightAt(car.x - 0.8), -1, car.vx);
   particles.spawnDust(car.x + 0.8, heightAt(car.x + 0.8), 1, car.vx);
   audio.takeoff();
-  hud.showToast("腾空", "稳住车身，跨越飞跃门槛", "low");
 }
 
 function triggerJumpTier(tier: JumpTier): void {
@@ -545,15 +550,11 @@ function triggerJumpTier(tier: JumpTier): void {
   jump.stuntTitle = "";
   jump.stuntSubtitle = "";
   setFrameFx("air", tier, stage.color, 0.58);
-  addShake(0.36 * scale);
-  particles.spawnShockwave(car.x, car.y, stage.color, 3.6 + tier * 1.8);
-  particles.spawnJumpBurst(car.x, car.y, tier, stage.color);
+  if (tier > 1) {
+    addShake(0.12 * scale);
+    particles.spawnJumpBurst(car.x, car.y, tier - 1, stage.color);
+  }
   audio.jump(tier);
-  hud.showToast(
-    stage.title,
-    `落地结算 +${stage.reward} 金币`,
-    tier === 1 ? "low" : "normal",
-  );
 }
 
 function triggerFlip(totalFlips: number): void {
@@ -584,7 +585,7 @@ function grantCoins(amount: number): void {
   hud.bumpCoins();
 }
 
-function finishJump(throttle: boolean): void {
+function finishJump(throttle: boolean, impactSpeed: number): void {
   const tier = jump.tier;
   const stage = tier ? JUMP_STAGES[(tier - 1) as number]! : null;
   const baseColor = stage ? stage.color : "#f0b15e";
@@ -621,12 +622,10 @@ function finishJump(throttle: boolean): void {
   let reward = 0;
   let flashColor = baseColor;
   let perfectLanded = false;
-  const details: string[] = [];
-  let toastMain = "";
+  let recovered = 0;
 
   if (stage) {
     reward += stage.reward;
-    toastMain = `${stage.title} +${stage.reward}`;
   }
 
   if (!car.crashed) {
@@ -650,23 +649,16 @@ function finishJump(throttle: boolean): void {
         highestStuntScore = stuntScore;
         highestStunt = `${direction} ×${flips}`;
       }
-      toastMain = `${direction} ×${flips} · +${flipReward} 金币`;
       jump.stuntTitle = `${direction} ×${flips}`;
-      jump.stuntSubtitle = `+${flipReward} 金币 · 氮气 +${NITRO_FLIP_TIME.toFixed(1)}s`;
       jump.calloutTime = 1.25;
       jump.calloutTier = Math.max(1, tier) as JumpTier;
-      details.push(`落地补发氮气 +${NITRO_FLIP_TIME.toFixed(1)}s`);
+      audio.nitro();
       particles.spawnShockwave(car.x, car.y, "#ffe9a8", 4.8 + flips * 1.4);
     }
 
     const slope = slopeAt(car.x);
     const slopeAngle = Math.atan(slope);
-    const angleDiff = Math.abs(
-      Math.atan2(
-        Math.sin(car.angle - slopeAngle),
-        Math.cos(car.angle - slopeAngle),
-      ),
-    );
+    const angleDiff = Math.abs(pitchError(car.angle, slopeAngle));
     if (duration >= PERFECT_MIN_AIR) {
       if (angleDiff < PERFECT_ANGLE) {
         perfectLanded = true;
@@ -690,18 +682,14 @@ function finishJump(throttle: boolean): void {
           car.vx = Math.min(speedCap, car.vx + norm * 1.2);
           car.vy = clamp(car.vy + slope * norm * 1.2, -MAX_VERTICAL_SPEED, MAX_VERTICAL_SPEED);
         }
-        toastMain = toastMain
-          ? `${toastMain} · 完美落地 ×${jump.perfectCombo}`
-          : `完美落地 ×${jump.perfectCombo}`;
-        if (jump.stuntTitle) {
-          jump.stuntSubtitle = `${jump.stuntSubtitle} · 完美落地 ×${jump.perfectCombo}`;
-        } else {
-          jump.stuntTitle = `完美落地 ×${jump.perfectCombo}`;
-          jump.stuntSubtitle = `+${perfectReward} 金币 · 氮气充能`;
-        }
+        const nextFuel = fuelAfterLanding(fuel, stats.fuelCapacity, jump.perfectCombo);
+        recovered = nextFuel - fuel;
+        fuel = nextFuel;
+        if (fuel / stats.fuelCapacity > LOW_FUEL_RATIO) lowFuelWarned = false;
+        jump.stuntTitle = (jump.stuntTitle ? `${jump.stuntTitle} · ` : "") +
+          `完美落地 ×${jump.perfectCombo}`;
         jump.calloutTime = 1.25;
         jump.calloutTier = Math.max(1, tier) as JumpTier;
-        details.push(`+${perfectReward} 金币 · 氮气充能`);
         flashColor = "#89d8c8";
         particles.spawnShockwave(
           car.x,
@@ -710,7 +698,6 @@ function finishJump(throttle: boolean): void {
           4.4 + jump.perfectCombo * 0.9,
         );
         audio.nitro();
-        addShake(0.3);
       } else {
         jump.perfectCombo = 0;
       }
@@ -734,14 +721,18 @@ function finishJump(throttle: boolean): void {
     );
   }
   particles.spawnLandingBurst(car.x, heightAt(car.x), tier, flashColor);
-  addShake(tier === 3 ? 1.12 : tier === 2 ? 0.78 : tier === 1 ? 0.48 : 0.22);
-  audio.landing(tier);
+  addShake(clamp(impactSpeed * 0.09, 0.12, 0.95) * (perfectLanded ? 0.64 : 1));
+  audio.landing(tier, impactSpeed);
 
   if (reward > 0) {
     grantCoins(reward);
     particles.spawnCoinReward(car.x, car.y - 0.7, Math.min(20, reward));
     audio.coinPickup(runCoins);
-    hud.showToast(toastMain, details.join(" · ") || "金币已入账");
+    // One readable receipt per landing, never a second toast over the in-world callout.
+    const bonus = [`+${reward} 金币`];
+    if (perfectLanded || flips) bonus.push("氮气充能");
+    if (recovered >= 0.05) bonus.push(`燃油 +${Number(recovered.toFixed(1))}`);
+    jump.stuntSubtitle = bonus.join("  ·  ");
   }
 
   jump.duration = 0;
@@ -886,6 +877,7 @@ function resetRun(): void {
   const config = VEHICLES[runConfig.vehicleId];
   stats = deriveVehicleStats(runConfig.upgrades);
   setWorldSeed(runConfig.seed, runConfig.terrainVersion);
+  freshRoute = true;
   physics.setVehicle(config);
   physics.reset();
 
@@ -1017,6 +1009,7 @@ function startRun(mode: RunMode = runMode): void {
     hud.showToast("尚无战书", "先在首页载入好友的挑战码");
     return;
   }
+  const fromMenu = state === "intro";
   const previousDailyDate = save.dailyDate;
   runMode = mode;
   runConfig = resolveRunConfig(mode, loadedChallenge);
@@ -1033,15 +1026,25 @@ function startRun(mode: RunMode = runMode): void {
   restartArmedAt = null;
   overSettleTimer = 0;
   state = "playing";
+  snapCamera();
+  if (fromMenu && !reducedMotionQuery?.matches) {
+    // Pull out from a short lens on the actual starting apron, never the menu rig.
+    camera.scale *= 1.44;
+    const launch = targetCamera();
+    camera.x = launch.x;
+    camera.y = launch.y;
+  }
   clearPressed();
   accumulator = 0;
   requestSceneRefresh();
+  hud.hideToast();
   hud.setMode("playing");
   hud.setModeChip(runConfig.modeLabel, mode);
   hud.update(snapshot(), true);
   missionBoard.sync(save.missions, true);
 
   const config = VEHICLES[runConfig.vehicleId];
+  if (mode !== "daily") audio.select();
   if (mode === "daily") {
     audio.dailyStart();
     hud.showToast(
@@ -1062,7 +1065,7 @@ function startRun(mode: RunMode = runMode): void {
       `PB 幽灵 · ${runConfig.ghost.distance}m 同屏陪跑`,
     );
   } else {
-    hud.showToast("发车", "按住油门，向山脊进发");
+    hud.showToast("按住油门出发", "腾空后松油门，车身对齐绿色落点线", "low");
   }
   if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
 }
@@ -1257,6 +1260,7 @@ function respawn(kind: "stall" | "rescue"): void {
   const rescue = kind === "rescue";
   const cost = rescue ? RESCUE_FUEL_COST : RESPAWN_FUEL_COST;
   physics.teleportTo(recoveryPosition(car.x));
+  trackRenderer.clearWake();
   stuckTimer = 0;
   tippedTimer = 0;
   emptySlowTimer = 0;
@@ -1275,6 +1279,7 @@ function respawn(kind: "stall" | "rescue"): void {
   jump.flipsCompleted = 0;
   jump.wheelieTime = 0;
   jump.wheelieTick = 0;
+  jump.perfectCombo = 0;
   jump.stuntTitle = "";
   jump.stuntSubtitle = "";
   setFrameFx("off", 0, "#f0b15e", 0);
@@ -1440,7 +1445,7 @@ function simulate(dt: number): void {
 
   for (const impact of events.impacts) {
     particles.spawnPickup(impact.x, impact.y, "#f0b15e");
-    addShake(0.22);
+    addShake(clamp(impact.strength * 0.06, 0.08, 0.44));
   }
   ghostRecorder.tick(dt, car.x, car.y, car.angle);
   // Record distance before any recovery can move the car back down the ridge.
@@ -1495,10 +1500,12 @@ function simulate(dt: number): void {
         triggerJumpTier((jump.tier + 1) as JumpTier);
       }
     } else if (groundedNow && jump.airborne) {
-      finishJump(throttle);
+      finishJump(throttle, events.landingSpeed ?? 0);
     }
-    if (groundedNow && !events.wasGrounded && car.vy > 2.7 && !jump.landing) {
-      addShake(0.55);
+    const hit = events.landingSpeed ?? 0;
+    if (groundedNow && !events.wasGrounded && hit > 2.7 && !jump.landing) {
+      addShake(Math.min(0.6, hit * 0.064));
+      audio.landing(0, hit);
       particles.spawnDust(car.x - 0.75, car.y + 0.45, -1, car.vx);
       particles.spawnDust(car.x + 0.75, car.y + 0.45, 1, car.vx);
     }
@@ -1607,7 +1614,7 @@ function simulate(dt: number): void {
   updateItems(dt);
   chunkCursor = ensureChunksAhead(car.x, chunkCursor, items);
   particles.update(dt);
-  trackRenderer.update(car, dt);
+  trackRenderer.update(car, dt, physics.vehicle, nitroActive, brake && !physics.isReversing);
 
   const fuelRatio = fuel / stats.fuelCapacity;
   if (fuelRatio <= LOW_FUEL_RATIO && !lowFuelWarned && !car.crashed) {
@@ -1635,13 +1642,16 @@ function simulate(dt: number): void {
 function render(time: number): void {
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = "high";
+  // Bilinear sampling keeps scrolling layers smooth. Cubic filtering four
+  // viewport-size bitmaps can saturate Retina fills even on a short frame.
+  ctx.imageSmoothingQuality = "low";
   // The opaque sky covers every pixel; a separate full-resolution clear is
   // redundant, especially on high-DPI screens.
 
   makeView(time);
-  const stage = stageInfoAt(distance);
-  const palette = biomePaletteAt(distance);
+  const sceneryDistance = state === "intro" ? titleScreen.previewDistance : distance;
+  const stage = stageInfoAt(sceneryDistance);
+  const palette = biomePaletteAt(sceneryDistance);
   const baseContext: RenderContext = {
     ctx,
     width: W,
@@ -1650,11 +1660,13 @@ function render(time: number): void {
     time,
     stage,
     palette,
+    still: freshRoute,
   };
+  freshRoute = false;
   const rc = state === "intro" ? homeShowcase.compose(baseContext, physics.vehicle) : baseContext;
   const displayedCar = state === "intro" ? homeShowcase.car : renderCar;
   skyRenderer.draw(rc);
-  mountainRenderer.draw(rc, rc.view.x);
+  mountainRenderer.draw(rc, rc.view.x, () => atmosphereRenderer.drawPass(rc));
   terrainRenderer.draw(rc);
   trackRenderer.draw(rc);
   terrainRenderer.drawVents(rc);
@@ -1681,17 +1693,21 @@ function render(time: number): void {
     );
   }
 
+  if (state === "intro" && !reducedMotionQuery?.matches) {
+    particles.drawIdle(rc, displayedCar, physics.vehicle);
+  }
   particles.draw(rc, false);
   if (state === "playing" || state === "paused") {
-    jumpFxRenderer.drawAura(rc, renderCar, jump);
+    if (!reducedMotionQuery?.matches) trackRenderer.drawWake(rc);
+    jumpFxRenderer.drawLandingLine(rc, renderCar, jump, physics.vehicle);
     jumpFxRenderer.drawMagnetAura(rc, renderCar, jump);
   }
   vehicleRenderer.draw(rc, displayedCar, physics.vehicle);
   particles.draw(rc, true);
   atmosphereRenderer.drawMotes(rc);
-  if (state === "playing") atmosphereRenderer.drawMotion(rc, renderCar.vx, nitroDriving());
+  if (state === "playing" && !reducedMotionQuery?.matches) atmosphereRenderer.drawMotion(rc, renderCar.vx, nitroDriving());
   if (state === "playing" || state === "paused") {
-    jumpFxRenderer.drawFlash(rc, renderCar, jump);
+    if (!reducedMotionQuery?.matches) jumpFxRenderer.drawFlash(rc, renderCar, jump);
     jumpFxRenderer.drawCallout(rc, renderCar, jump);
   }
   if (
@@ -1716,6 +1732,7 @@ function render(time: number): void {
 function hasCoveringOverlay(): boolean {
   return (
     garage.isOpen ||
+    titleScreen.isOpen ||
     overlays.isNoticeOpen() ||
     !overlays.challenge.classList.contains("is-hidden") ||
     !overlays.poster.classList.contains("is-hidden")
@@ -1791,6 +1808,12 @@ function frame(now: number): void {
     Math.abs(car.vx),
     nitroDriving(),
     runConfig.vehicleId,
+    engineAlive ? {
+      grounded: car.contactCount > 0,
+      braking: readBrake() && !physics.isReversing,
+      surface: surfaceAt(car.x, stats.gripFactor).kind,
+      biome: stageInfoAt(distance).id,
+    } : undefined,
   );
   if (garage.isOpen) garage.tick(now / 1000);
 
@@ -1877,6 +1900,14 @@ function handleKeyDown(event: KeyboardEvent): void {
 
   if (code === "Tab") return;
 
+  if (titleScreen.isOpen) {
+    if (code === "Escape") {
+      event.preventDefault();
+      titleScreen.close();
+    }
+    return;
+  }
+
   if (overlays.isNoticeOpen()) {
     const focusOnTab =
       document.activeElement instanceof HTMLElement &&
@@ -1905,6 +1936,8 @@ function handleKeyDown(event: KeyboardEvent): void {
     return;
   }
 
+  if (targetTag === "SUMMARY" && activatesButton) return;
+
   if (isFormControl(event.target)) {
     if (code === "Escape") {
       if (state === "paused") {
@@ -1923,10 +1956,14 @@ function handleKeyDown(event: KeyboardEvent): void {
     return;
   }
 
-  if (state === "intro" && (code === "Enter" || code === "Space")) {
-    if (targetTag === "BUTTON") return;
+  if (state === "intro" && ["Enter", "Space", "KeyD", "ArrowRight"].includes(code)) {
+    if ((targetTag === "BUTTON" && activatesButton) || event.metaKey || event.ctrlKey || event.altKey) return;
     event.preventDefault();
-    startRun();
+    startRun("standard");
+    if (code !== "Enter") {
+      keys[code] = true;
+      syncPedalKeys(code);
+    }
     return;
   }
   if (code === "Enter" && state === "over" && targetTag !== "BUTTON") {
@@ -2013,10 +2050,18 @@ function handleKeyDown(event: KeyboardEvent): void {
     event.preventDefault();
   }
   keys[code] = true;
+  syncPedalKeys(code);
+}
+
+function syncPedalKeys(code: string): void {
+  if (state !== "playing") return;
+  if (["ArrowRight", "KeyD", "Space"].includes(code)) byId("gasBtn").classList.toggle("is-pressed", readGas());
+  if (["ArrowLeft", "KeyA"].includes(code)) byId("brakeBtn").classList.toggle("is-pressed", readBrake());
 }
 
 function handleKeyUp(event: KeyboardEvent): void {
   keys[event.code] = false;
+  syncPedalKeys(event.code);
 }
 
 function bindPedal(button: HTMLElement, name: "gas" | "brake"): void {
@@ -2046,7 +2091,7 @@ function bindPedal(button: HTMLElement, name: "gas" | "brake"): void {
     }
     if (active.size === 0) {
       touch[name] = false;
-      button.classList.remove("is-pressed");
+      button.classList.toggle("is-pressed", name === "gas" ? readGas() : readBrake());
     }
   };
   button.addEventListener("pointerdown", press);
@@ -2159,6 +2204,11 @@ function boot(): void {
     challengeController.notifyInvalidBootHash();
   }
 
+  // Prime the same item sprites the race uses, after the title's first paint.
+  // The small guide illustration is retained for subsequent visits.
+  const drawKey = () => itemRenderer.drawKey(byId<HTMLCanvasElement>("pickupKey"));
+  if (typeof window.requestIdleCallback === "function") window.requestIdleCallback(drawKey, { timeout: 700 });
+  else window.setTimeout(drawKey, 0);
   onOverlayStackChange(requestSceneRefresh);
   reducedMotionQuery?.addEventListener?.("change", requestSceneRefresh);
   if (typeof document !== "undefined" && document.fonts) {
@@ -2297,7 +2347,7 @@ bindPedal(byId("brakeBtn"), "brake");
 
 function handleResize(): void {
   resize();
-  if (state !== "playing") snapCamera();
+  snapCamera();
   requestSceneRefresh();
 }
 window.addEventListener("resize", handleResize);

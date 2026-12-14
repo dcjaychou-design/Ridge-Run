@@ -12,9 +12,9 @@ import { byId } from "./dom";
 
 const POSTER_WIDTH = 1200;
 const POSTER_HEIGHT = 630;
-const PAPER = "#f4e8d2";
+const PAPER = "#fff6dc";
 const AMBER = "#f0b15e";
-const SIGNAL = "#eb633a";
+const SIGNAL = "#ff5528";
 const ICE = "#89d8c8";
 const PNG_SIGNATURE = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
 export const POSTER_TEXT_KEYWORD = "ridge-run-challenge";
@@ -281,7 +281,7 @@ export class PosterGenerator {
     ctx.save();
     ctx.clearRect(0, 0, POSTER_WIDTH, POSTER_HEIGHT);
     const rc = { ctx, width: POSTER_WIDTH, height: POSTER_HEIGHT,
-      view: { x: finalX, y: 0, scale: 30 }, time: 18, stage, palette };
+      view: { x: finalX, y: 0, scale: 30 }, time: 18, stage, palette, still: true };
     this.sky.draw(rc);
     this.mountains.draw(rc, finalX);
     this.drawForeground(ctx, palette, terrain, finalX, groundY);
@@ -374,12 +374,12 @@ export class PosterGenerator {
   /** Dark tactical scrim so the data rail stays legible over the ridge. */
   private drawDataScrim(ctx: CanvasRenderingContext2D): void {
     const scrim = ctx.createLinearGradient(0, 0, 790, 0);
-    scrim.addColorStop(0, "rgba(3,10,8,.8)");
-    scrim.addColorStop(0.55, "rgba(3,10,8,.5)");
-    scrim.addColorStop(0.82, "rgba(3,10,8,.13)");
-    scrim.addColorStop(1, "rgba(3,10,8,0)");
+    scrim.addColorStop(0, "rgba(6,17,37,.8)");
+    scrim.addColorStop(0.55, "rgba(6,17,37,.5)");
+    scrim.addColorStop(0.82, "rgba(6,17,37,.13)");
+    scrim.addColorStop(1, "rgba(6,17,37,0)");
     ctx.fillStyle = scrim;
-    ctx.fillRect(0, 88, 790, 448);
+    ctx.fillRect(0, 0, 790, POSTER_HEIGHT);
 
     ctx.strokeStyle = withAlpha(PAPER, 0.12);
     ctx.lineWidth = 1;
@@ -405,7 +405,7 @@ export class PosterGenerator {
     const scale = 380 / config.displayLength;
     const x = 790;
     const y = groundY - scale * (config.wheelRadius + config.wheelLocalY) + 3;
-    const angle = Math.atan(terrain.slopeAt(finalX)) * 0.45 - 0.025;
+    const angle = Math.atan(terrain.slopeAt(finalX) * POSTER_TERRAIN_RELIEF / 30);
     const accent = config.accent;
 
     ctx.save();
@@ -455,7 +455,7 @@ export class PosterGenerator {
   private drawHeader(ctx: CanvasRenderingContext2D, data: PosterData): void {
     ctx.fillStyle = SIGNAL;
     ctx.fillRect(44, 36, 5, 34);
-    this.text(ctx, "RIDGE RUN", 62, 58, `700 30px ${DISPLAY}`, PAPER);
+    this.text(ctx, "RIDGE RUN", 62, 58, `italic 800 30px ${DISPLAY}`, PAPER);
     this.text(
       ctx,
       "山脊冲刺 · TACTICAL RUN REPORT",
@@ -505,9 +505,9 @@ export class PosterGenerator {
           : value.length === 4
             ? 164
             : 178;
-    ctx.font = `700 ${size}px ${DISPLAY}`;
+    ctx.font = `italic 800 ${size}px ${DISPLAY}`;
     const width = ctx.measureText(value).width;
-    this.text(ctx, value, 58, 286, `700 ${size}px ${DISPLAY}`, PAPER);
+    this.text(ctx, value, 58, 286, `italic 800 ${size}px ${DISPLAY}`, PAPER);
     this.text(
       ctx,
       "m",
@@ -631,7 +631,7 @@ export class PosterGenerator {
   }
 
   private drawFooter(ctx: CanvasRenderingContext2D, data: PosterData): void {
-    ctx.fillStyle = "rgba(3,11,8,.9)";
+    ctx.fillStyle = "rgba(8,19,37,.96)";
     ctx.fillRect(0, 552, POSTER_WIDTH, 78);
     ctx.strokeStyle = withAlpha(PAPER, 0.18);
     ctx.lineWidth = 1;
@@ -643,7 +643,7 @@ export class PosterGenerator {
     this.text(ctx, "RIDGE RUN", 62, 584, `700 24px ${DISPLAY}`, PAPER);
     this.text(
       ctx,
-      "山脊冲刺 · ALPINE DUSK",
+      "山脊冲刺 · BREAK OF DAWN",
       62,
       602,
       `500 9px ${MONO}, ${SANS}`,
@@ -661,11 +661,11 @@ export class PosterGenerator {
     );
     this.text(
       ctx,
-      "纯前端 · 无后端 · JUST GRAVITY",
+      "在山脊冲刺中导入这张战报，挑战我的幽灵",
       600,
       602,
-      `500 8px ${MONO}, ${SANS}`,
-      withAlpha(PAPER, 0.32),
+      `500 11px ${MONO}, ${SANS}`,
+      withAlpha(PAPER, 0.72),
       "center",
     );
 

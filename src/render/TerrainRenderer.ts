@@ -6,6 +6,11 @@ import { clamp, hash, mixHex, TAU, withAlpha } from "../utils";
 import { pine, stone } from "./scenery";
 import { StrataCache } from "./StrataCache";
 
+// Beyond the hard return limit the procedural backstop used to fill the sky.
+// Show its reachable face, then cap the unreachable scenery as a launch deck.
+const BACKSTOP = START_X - 5.15;
+function roadY(x: number): number { return heightAt(Math.max(BACKSTOP, x)); }
+
 const ICE_LAYERS = ["rgba(177,235,233,.28)", "rgba(177,235,233,.16)",
   "rgba(177,235,233,.1)", "rgba(177,235,233,.05)", "rgba(177,235,233,.015)"];
 const MUD_LAYERS = ["rgba(84,51,39,.7)", "rgba(84,51,39,.5)",
@@ -33,6 +38,7 @@ export class TerrainRenderer {
     const pts = this.surfacePoints(rc, 5);
     if (!pts.length) return;
     this.drawWayside(rc);
+    this.drawCourseFurniture(rc);
     const land = new Path2D();
     land.moveTo(pts[0]!.x, H + 40);
     for (const point of pts) land.lineTo(point.x, point.y);
@@ -53,8 +59,8 @@ export class TerrainRenderer {
     ctx.save();
     ctx.translate(W * 0.5 - view.x * view.scale, H * 0.5 - view.y * view.scale);
     ctx.scale(view.scale, view.scale);
-    const strataLight = withAlpha(p.strataColor, 0.2);
-    const strataDark = withAlpha(p.groundBottom, 0.3);
+    const strataLight = withAlpha(p.strataColor, 0.085);
+    const strataDark = withAlpha(p.groundBottom, 0.17);
     for (let layer = 0; layer < 9; layer++) {
       ctx.strokeStyle = layer % 3 === 0 ? strataLight : strataDark;
       ctx.lineWidth = layer % 3 === 0 ? 0.07 : 0.12;
@@ -74,7 +80,7 @@ export class TerrainRenderer {
         if (q < 0.35) continue;
         const wx = i + q;
         const x = this.toScreenX(rc, wx);
-        const y = this.toScreenY(rc, heightAt(wx)) + (0.5 + j * 1.6 + q) * view.scale;
+        const y = this.toScreenY(rc, roadY(wx)) + (0.5 + j * 1.6 + q) * view.scale;
         if (y > H + 30) continue;
         const r = view.scale * (0.055 + q * 0.16);
         stone(ctx, x, y, r, rockDark, rockLight, i + j * 91);
@@ -119,7 +125,25 @@ export class TerrainRenderer {
         withAlpha(mixHex(p.rim, p.sunCore, 0.25), band === 1 ? 0.12 : 0.4);
       ctx.lineWidth = view.scale * 0.13; ctx.stroke();
     }
-    trace(0); ctx.strokeStyle = withAlpha(p.rimSoft, 0.42); ctx.lineWidth = 1.1; ctx.stroke();
+    trace(0); ctx.strokeStyle = withAlpha(p.rimSoft, 0.57); ctx.lineWidth = 1.35; ctx.stroke();
+    // Broken gravel and splintered edges give the driving surface a sense of speed.
+    const gravel = mixHex(p.groundUpper, p.groundTop, 0.35);
+    for (let i = first * 6; i < end * 6; i++) {
+      const q = hash(i + 4.9), wx = (i + q) / 6;
+      const px = this.toScreenX(rc, wx), py = this.toScreenY(rc, roadY(wx));
+      const span = view.scale * (0.06 + q * 0.18);
+      const depth = py + view.scale * (0.11 + 0.28 * hash(i * 4.3));
+      const dy = (roadY(wx + 0.12) - roadY(wx)) * view.scale;
+      ctx.fillStyle = i % 4 === 1 ? p.rim : gravel;
+      ctx.globalAlpha = 0.34 + 0.36 * q;
+      ctx.beginPath(); ctx.moveTo(px, depth); ctx.lineTo(px + span, depth + dy);
+      ctx.lineTo(px + span * 0.54, depth + span * 0.18 + dy / 2); ctx.fill();
+      if (q < 0.63) continue;
+      ctx.fillStyle = gravel; ctx.globalAlpha = 0.5;
+      ctx.beginPath(); ctx.moveTo(px - span * 1.7, py + view.scale * 0.33);
+      ctx.lineTo(px + span, py + view.scale * 0.34 + dy);
+      ctx.lineTo(px - span * 0.13, py + view.scale * (0.37 + hash(i * 1.4) * 0.16)); ctx.fill();
+    }
     ctx.restore();
     this.drawHazards(rc);
     this.drawGrass(rc);
@@ -143,19 +167,23 @@ export class TerrainRenderer {
 
   private drawWayside(rc: RenderContext): void {
     const { ctx, width: W, view, palette: p } = rc;
+    if (rc.showcase) {
+      this.drawClosePines(rc);
+      return;
+    }
     const left = Math.floor((view.x - W / view.scale / 2 - 8) / 6);
     const right = Math.ceil((view.x + W / view.scale / 2 + 8) / 6);
     const treeFade = clamp(p.treeAlpha / 0.25, 0, 1);
     ctx.save();
     for (let i = left; i <= right; i++) {
       const q = hash(i * 9.31), wx = i * 6 + q * 3;
-      if (wx > START_X - 3 && wx < START_X + 13) continue;
-      const x = this.toScreenX(rc, wx), y = this.toScreenY(rc, heightAt(wx)) + 4;
+      if (wx > START_X - 6 && wx < START_X + 13) continue;
+      const x = this.toScreenX(rc, wx), y = this.toScreenY(rc, roadY(wx)) + 4;
       if (treeFade > 0.02 && q > 0.33) {
         const h = (1.6 + q * 2.9) * view.scale;
         ctx.globalAlpha = treeFade;
         pine(ctx, x, y, h, mixHex(p.treeColor, p.nearTop, 0.3),
-          mixHex(p.treeColor, p.rim, 0.28), i * 31, p.snowCap);
+          mixHex(p.treeColor, p.rim, 0.1), i * 31, p.snowCap);
       } else if (q < 0.3) {
         ctx.globalAlpha = 1;
         stone(ctx, x, y, (0.25 + q) * view.scale, p.rockColor,
@@ -165,24 +193,101 @@ export class TerrainRenderer {
     ctx.restore();
   }
 
+  private drawClosePines(rc: RenderContext): void {
+    const { ctx, width: w, height: h, view, palette: p } = rc;
+    const strength = clamp(p.treeAlpha / 0.24, 0, 1);
+    if (strength < 0.01) return;
+    ctx.save(); ctx.globalAlpha = strength;
+    for (const [u, size] of [[0.03,0.55],[0.095,0.38],[0.13,0.24],[0.431,0.146],[0.466,0.234],[0.5,0.135],[0.96,0.171],[0.986,0.29],[1.024,0.41]] as const) {
+      if (w < h * 0.94 && u > 0.15 && u < 0.9) continue;
+      const x = u * w;
+      const wx = view.x + (x - w / 2) / view.scale;
+      const y = this.toScreenY(rc, roadY(wx)) + h * 0.028;
+      pine(ctx, x, y, Math.min(w * 0.58, h * size), p.treeColor,
+        mixHex(p.treeColor, p.crestColor, 0.083), u * 199, p.snowCap);
+    }
+    ctx.restore();
+  }
+
+  private drawCourseFurniture(rc: RenderContext): void {
+    const { ctx, width: w, view, palette: p, time } = rc;
+    const s = view.scale;
+    const left = view.x - w / 2 / s, right = view.x + w / 2 / s;
+    const line = (color: string, width: number, x: number, y: number, dx: number, dy: number) => {
+      ctx.strokeStyle = color; ctx.lineWidth = width;
+      ctx.beginPath(); ctx.moveTo(x,y); ctx.lineTo(x+dx,y+dy); ctx.stroke();
+    };
+    ctx.save();
+    if (!rc.showcase && left < START_X + 4) {
+      const y = this.toScreenY(rc, roadY(BACKSTOP));
+      const end = this.toScreenX(rc, BACKSTOP);
+      // Stanchions, a double rail and steel hazard chevrons above the apron.
+      for (let i = 0; i < 13; i++) {
+        const x = end - i * s * 2.5;
+        if (x < -s) break;
+        ctx.fillStyle = "#13283a"; ctx.fillRect(x-s*0.08, y-s*1.15, s*0.16, s*1.2);
+        ctx.fillStyle = p.rim; ctx.fillRect(x-s*0.08, y-s*1.15, s*0.16, s*0.24);
+      }
+      for (const offset of [0.35, 0.89]) {
+        line("#192737",s*0.14,0,y-offset*s,end,0);
+        line(p.rimSoft,s*0.036,0,y-(offset+0.06)*s,end,0);
+      }
+      const x = this.toScreenX(rc, START_X - 4.23);
+      ctx.fillStyle = "#0d1c2d";ctx.fillRect(x,y-s*1.52,s*0.12,s*3.93);
+      ctx.fillRect(x-s*1.2,y-s*1.48,s*2.5,s*1.24);
+      for (let j=0;j<3;j++) {
+        const bx=x+s*(-0.96+j*0.7), by=y-s*1.32;
+        line("#ffb450",s*0.2,bx,by,s*0.44,s*0.46);
+        line("#ffb450",s*0.2,bx+s*0.44,by+s*0.46,-s*0.44,s*0.46);
+      }
+    }
+    // Roadside rally tape and reflective posts are fixed to the ridge, not
+    // to the camera. Each strip sags between surveyed anchor positions.
+    const period = 34;
+    for (let i = Math.floor((left - 21) / period); i <= Math.floor(right / period); i++) {
+      const start = i * period + 11;
+      if (rc.showcase || start < START_X || start > right + 2 || start + 10 < left) continue;
+      for (let j = 0; j <= 4; j++) {
+        const wx = start + j * 2.22;
+        const x = this.toScreenX(rc, wx), y = this.toScreenY(rc, roadY(wx));
+        const top = y-s*0.97;
+        line("#142639", s*0.09, x,y+1,0,-s*1.06);
+        line(p.rimSoft,s*0.074,x,top-s*0.08,0,s*0.19);
+        if (j === 4) break;
+        const nextY = this.toScreenY(rc, roadY(wx+2.22)) - s*0.97;
+        const sag = (0.12 + 0.027 * Math.sin(time * 5.2 + j)) * s;
+        ctx.lineWidth = s*0.09;
+        for (let k = 0; k < 2; k++) {
+          if (k) ctx.setLineDash([s*0.35,s*0.35]);
+          ctx.strokeStyle = k ? "#e8461e" : "#fff3d1";
+          ctx.beginPath();ctx.moveTo(x,top);
+          ctx.quadraticCurveTo(x+s*1.1,(top+nextY)/2+sag,x+s*2.22,nextY);ctx.stroke();
+        }
+        ctx.setLineDash([]);
+      }
+    }
+    ctx.restore();
+  }
+
   private drawGrass(rc: RenderContext): void {
     const { ctx, width: W, view, palette: p, time } = rc;
-    const first = Math.floor((view.x - W / view.scale / 2 - 1) / 0.28);
-    const end = Math.ceil((view.x + W / view.scale / 2 + 1) / 0.28);
+    const spacing = rc.showcase ? 0.063 : 0.28;
+    const first = Math.floor((view.x - W / view.scale / 2 - 1) / spacing);
+    const end = Math.ceil((view.x + W / view.scale / 2 + 1) / spacing);
     const pebbleWeight = p.detailMix.snow + p.detailMix.rock;
     const grassWeight = p.detailMix.pine + p.detailMix.aurora;
     const blossomWeight = p.detailMix.pine;
     ctx.save();
     for (let i = first; i <= end; i++) {
-      const q = hash(i * 4.7), wx = i * 0.28;
-      const x = this.toScreenX(rc, wx), y = this.toScreenY(rc, heightAt(wx));
+      const q = hash(i * 4.7), wx = i * spacing;
+      const x = this.toScreenX(rc, wx), y = this.toScreenY(rc, roadY(wx));
       if (pebbleWeight > 0.02 && q > 0.8) {
         ctx.globalAlpha = pebbleWeight;
         stone(ctx, x, y + 2, view.scale * (0.04 + q * 0.07),
           p.rockColor, p.rimSoft, i);
       }
       if (grassWeight <= 0.02) continue;
-      const h = view.scale * (0.04 + q * 0.15);
+      const h = view.scale * (0.025 + q * q * 0.19) * (rc.showcase ? 0.78 + 0.5 * Math.sin(i * 0.25) : 1);
       const sway = Math.sin(time * 1.7 + wx * 2) * h * 0.18;
       ctx.globalAlpha = grassWeight;
       ctx.strokeStyle = mixHex(p.groundTop, p.rim, q * 0.75);
@@ -200,7 +305,7 @@ export class TerrainRenderer {
   }
 
   drawMarkers(rc: RenderContext): void {
-    this.marker(rc, START_X + 1.8, "START", true, "#eb633a");
+    this.marker(rc, START_X + 3.25, "START", true, "#ff5828");
 
     const { width: W, view } = rc;
     const leftWorld = view.x - W / view.scale / 2 - 20;
@@ -293,7 +398,7 @@ export class TerrainRenderer {
     let count = 0;
     for (let x = -20; x <= W + 20; x += stepPx) {
       const wx = view.x + (x - W * 0.5) / view.scale;
-      const wy = heightAt(wx);
+      const wy = roadY(wx);
       const point = pts[count] ?? { x: 0, y: 0, wx: 0, wy: 0 };
       point.x = x; point.y = this.toScreenY(rc, wy); point.wx = wx; point.wy = wy;
       pts[count++] = point;
@@ -359,7 +464,7 @@ export class TerrainRenderer {
     const end = Math.floor(patch.end / 0.9);
     for (let i = first; i <= end; i++) {
       const wx = i * 0.9, q = hash(i * 7.31);
-      const x = this.toScreenX(rc, wx), y = this.toScreenY(rc, heightAt(wx));
+      const x = this.toScreenX(rc, wx), y = this.toScreenY(rc, roadY(wx));
       if (x < -s || x > rc.width + s) continue;
       const d = depth * (0.28 + q * 0.52);
       ctx.save(); ctx.translate(x, y); ctx.rotate(Math.atan(slopeAt(wx)));
@@ -426,7 +531,7 @@ export class TerrainRenderer {
     const first = Math.ceil(patch.start / 0.7), end = Math.floor(patch.end / 0.7);
     for (let i = first; i <= end; i++) {
       const q = hash(i * 6.1), wx = i * 0.7;
-      const x = this.toScreenX(rc, wx), y = this.toScreenY(rc, heightAt(wx));
+      const x = this.toScreenX(rc, wx), y = this.toScreenY(rc, roadY(wx));
       if (x < -s || x > rc.width + s) continue;
       ctx.save(); ctx.translate(x, y); ctx.rotate(Math.atan(slopeAt(wx)));
       // Small reflective wet patches sit in the ruts, under the road edge.
@@ -461,7 +566,7 @@ export class TerrainRenderer {
       const r = hash(i * 7.17);
       const wx = i * 2.6 + r * 1.9;
       const x = this.toScreenX(rc, wx);
-      const y = this.toScreenY(rc, heightAt(wx));
+      const y = this.toScreenY(rc, roadY(wx));
       if (x < -20 || x > W + 20) continue;
 
       if (w.snow > 0.02) {
@@ -628,26 +733,40 @@ export class TerrainRenderer {
     const flagH = Math.max(9, 0.52 * s);
     const flagW = Math.max(18, (start ? 1.5 : 1) * s);
     const flutter = Math.sin(time * 2.4 + x) * 2.2;
-    ctx.fillStyle = start ? accent : withAlpha(accent, 0.85);
-    ctx.beginPath();
-    ctx.moveTo(bx, by - poleH);
-    ctx.lineTo(bx + flagW, by - poleH + flagH * 0.2 + flutter);
-    ctx.lineTo(bx, by - poleH + flagH);
-    ctx.closePath();
-    ctx.fill();
-
+    if (start) {
+      const unit = flagH / 3;
+      for (let i = 0; i < 7; i++) {
+        const x = bx + i * unit;
+        const dy = Math.sin(i * 0.78 - time * 4) * s * 0.045;
+        const next = Math.sin((i + 1) * 0.78 - time * 4) * s * 0.045;
+        for (let j = 0; j < 4; j++) {
+          const y = by - poleH + j * unit;
+          ctx.fillStyle = (i + j) % 2 ? "#fff4d8" : "#101e31";
+          ctx.beginPath();ctx.moveTo(x,y+dy);ctx.lineTo(x+unit+0.5,y+next);
+          ctx.lineTo(x+unit+0.5,y+next+unit+0.5);ctx.lineTo(x,y+dy+unit+0.5);ctx.fill();
+        }
+      }
+    } else {
+      ctx.fillStyle = withAlpha(accent, 0.85);
+      ctx.beginPath();
+      ctx.moveTo(bx, by - poleH);
+      ctx.lineTo(bx + flagW, by - poleH + flagH * 0.2 + flutter);
+      ctx.lineTo(bx, by - poleH + flagH);
+      ctx.closePath();
+      ctx.fill();
+    }
     if (start || label !== "") {
       const pw = Math.max(28, (label.length > 3 ? 2.4 : 1.45) * s);
       const ph = Math.max(14, 0.48 * s);
       const px = bx - pw * 0.5;
       const py = by - poleH * 0.58;
-      ctx.fillStyle = "rgba(6,17,13,.8)";
+      ctx.fillStyle = start ? accent : "#101c2b";
       ctx.strokeStyle = withAlpha(p.rimSoft, 0.32);
       ctx.lineWidth = 1;
       ctx.fillRect(px, py, pw, ph);
       ctx.strokeRect(px + 0.5, py + 0.5, pw - 1, ph - 1);
       ctx.fillStyle = "#f4e8d2";
-      ctx.font = `500 ${Math.max(8, Math.round(ph * 0.48))}px "IBM Plex Mono",monospace`;
+      ctx.font = `italic 800 ${Math.max(9, Math.round(ph * 0.77))}px "Barlow Condensed",sans-serif`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillText(label, bx, py + ph * 0.52);

@@ -1,5 +1,7 @@
 import {
   FUEL_BURN_IDLE,
+  PERFECT_FUEL_COMBO,
+  PERFECT_FUEL_REBATE,
   FUEL_BURN_NITRO,
   FUEL_BURN_REVERSE,
   FUEL_BURN_THROTTLE,
@@ -25,4 +27,11 @@ export function fuelBurnRate(load: FuelLoad, efficiency: number): number {
     burn += FUEL_BURN_REVERSE;
   }
   return burn * Math.max(0.25, efficiency);
+}
+
+/** A streak rewards precision, but a dry engine still needs a real fuel can. */
+export function fuelAfterLanding(fuel: number, capacity: number, combo: number): number {
+  return fuel > 0 && combo >= PERFECT_FUEL_COMBO
+    ? Math.min(capacity, fuel + PERFECT_FUEL_REBATE)
+    : fuel;
 }

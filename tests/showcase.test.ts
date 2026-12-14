@@ -22,7 +22,14 @@ test("menu showcase seats all three vehicles on the real slope without moving th
   for (const config of Object.values(VEHICLES)) {
     const composed = showcase.compose(rc, config);
     assert.notEqual(composed.view, view);
-    assert.equal(composed.width / composed.view.scale, 36);
+    assert.equal(composed.showcase, true);
+    const ratio = config.displayLength * composed.view.scale / rc.width;
+    assert.ok(ratio > 0.27 && ratio < 0.4, `${config.id} must be featured without cropping`);
+    const centre = (showcase.car.x - composed.view.x) * composed.view.scale / rc.width + 0.5;
+    assert.ok(centre - ratio / 2 > 0.47 && centre + ratio / 2 < 0.98);
+    const lens = composed.view.scale;
+    showcase.compose({ ...rc, view: { ...view, scale: 21 } }, config);
+    assert.equal(composed.view.scale, lens, "live FOV settings cannot crop the menu car");
     assert.ok(showcase.car.x > START_X + 20);
     for (const wheel of showcase.car.wheelWorld) {
       const clearance = (heightAt(wheel.x) - wheel.y) * Math.cos(showcase.car.angle) - config.wheelRadius;
@@ -32,22 +39,17 @@ test("menu showcase seats all three vehicles on the real slope without moving th
     assert.deepEqual(view, { x: START_X, y: 0, scale: 40 });
   }
 
-  // Mobile portrait lifts the vehicle into the upper open showcase window above the wordmark.
-  const portraitRc: RenderContext = {
-    ctx: {} as CanvasRenderingContext2D,
-    width: 390, height: 844, view, time: 0,
-    stage: stageInfoAt(0), palette: biomePaletteAt(0),
-  };
-  const desktopComposed = showcase.compose(rc, VEHICLES.rally);
-  const desktopY = desktopComposed.view.y;
-  const portraitComposed = showcase.compose(portraitRc, VEHICLES.rally);
-  const portraitCarScreenY =
-    portraitRc.height * 0.5 +
-    (showcase.car.y - portraitComposed.view.y) * portraitComposed.view.scale;
-  assert.ok(
-    portraitComposed.view.y > desktopY &&
-      portraitCarScreenY > portraitRc.height * 0.16 &&
-      portraitCarScreenY < portraitRc.height * 0.26,
-    `portrait framing should place the parked car cleanly above the mobile wordmark (screenY=${portraitCarScreenY.toFixed(1)})`,
-  );
+  // The car sits between the upper wordmark and lower controls in portrait.
+  for (const config of Object.values(VEHICLES)) {
+    for (const [width, height] of [[320,568], [390,844], [768,1024]] as const) {
+      const frame = showcase.compose({ ...rc, width, height }, config);
+      const { x, y, scale } = frame.view;
+      const cx = width / 2 + (showcase.car.x - x) * scale;
+      const cy = height / 2 + (showcase.car.y - y) * scale;
+      assert.ok(cx > width * 0.45 && cx < width * 0.65);
+      assert.ok(cy > height * 0.42 && cy < height * 0.55);
+      assert.ok(cx + config.displayLength * scale * 0.5 < width, "front bumper visible");
+      assert.ok(cy + config.displayHeight * scale * 0.5 < height * 0.7, "wheels clear of controls");
+    }
+  }
 });

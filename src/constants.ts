@@ -18,6 +18,9 @@ export const MIN_CAMERA_WIDTH = 28;
 export const MAX_CAMERA_WIDTH = 52;
 export const CAMERA_WIDTH_STEP = 2;
 export const CAMERA_WIDTH_PRESETS = [32, 36, 41, 46] as const;
+export const CAMERA_SPEED_PULLBACK = 0.16;
+export const CAMERA_NITRO_PULLBACK = 0.06;
+export const CAMERA_PORTRAIT_MAGNIFICATION = 1.75;
 
 export const GRAVITY = 10.2;
 /** Reference cruise speed (28 m/s ≈ 101 km/h) used by camera zoom scaling. */
@@ -26,8 +29,18 @@ export const MAX_LINEAR_SPEED = 28;
 export const MAX_SOLVER_SPEED = 52;
 /** Vertical solver safety limit, independent of engine boost. */
 export const MAX_VERTICAL_SPEED = 48;
-export const SPRING = 29000;
-export const DAMPER = 1650;
+/** Strut travel in metres. A progressive bump stop takes over on hard landings. */
+export const SUSPENSION_TRAVEL = 0.26;
+export const SPRING = 13600;
+export const BUMP_STOP = 64000;
+export const DAMPER = 1150;
+export const REBOUND_DAMPING = 1.4;
+/** Powered struts store sustained load, then assist extension over a crest. */
+export const CREST_REBOUND_ACCEL = 40;
+/** Fraction of the drive torque apportioned by travel instead of axle share. */
+export const LOAD_BIAS = 0.4;
+/** First gear multiplies wheel torque only at low road speeds. */
+export const LOW_GEAR_GAIN = 0.22;
 export const BRAKE = 2550;
 /**
  * Reverse gear thrust as a fraction of stock `engineBase`, so every vehicle
@@ -40,7 +53,10 @@ export const REVERSE_DRAG = 65;
 /** Below this |vx|, a fresh brake press engages reverse instead of braking. */
 export const REVERSE_ENGAGE_SPEED = 0.3;
 export const AIR_DAMPING = 0.26;
-export const DUAL_PEDAL_DAMPING = 2.8;
+export const DUAL_PEDAL_DAMPING = 8;
+/** Carried throttle builds with clearance. A fresh input reacts immediately. */
+export const AIR_CONTROL_GAIN = 1.4;
+export const AIR_CONTROL_FULL_HEIGHT = 1.5;
 export const GROUND_DAMPING = 0.7;
 
 export const FUEL_BASE_CAPACITY = 100;
@@ -59,7 +75,7 @@ export const FUEL_BURN_NITRO = 0.65;
 export const FUEL_BURN_REVERSE = 1.35;
 export const FUEL_CAPACITY_PER_LEVEL = 9;
 export const FUEL_EFFICIENCY_PER_LEVEL = 0.025;
-/** Minimum airborne time (s) before triggering takeoff VFX, SFX, and jump toast. */
+/** Minimum airborne time (s) before triggering takeoff VFX, SFX and landing cues. */
 export const AIR_TAKEOFF_THRESHOLD = 0.14;
 /** Grounded + throttle held + no progress for this long triggers auto-recovery. */
 export const STUCK_RECOVER_TIME = 4;
@@ -111,6 +127,9 @@ export const FLIP_REWARD = 12;
 export const PERFECT_MIN_AIR = 0.45;
 export const PERFECT_ANGLE = 0.16;
 export const PERFECT_MAX_COMBO = 5;
+/** Consecutive perfect landings from this combo onward also return fuel. */
+export const PERFECT_FUEL_COMBO = 2;
+export const PERFECT_FUEL_REBATE = 2;
 export const WHEELIE_MIN_SPEED = 2.5;
 export const WHEELIE_ANGLE = 0.18;
 export const WHEELIE_START = 1.5;
@@ -220,9 +239,10 @@ export const VEHICLES: Record<VehicleId, VehicleConfig> = {
     // Roof probes sit on the drawn body outline (VehicleRenderer.drawRally):
     // rear-window/roof corner, roof-rack lamps and the windscreen header.
     roofPoints: [
-      { x: -0.32, y: -0.64 },
-      { x: 0.15, y: -0.8 },
-      { x: 0.58, y: -0.62 },
+      { x: -0.96, y: -0.61 },
+      { x: -0.32, y: -0.69 },
+      { x: 0.15, y: -0.86 },
+      { x: 0.55, y: -0.64 },
     ],
     displayLength: 3.7,
     displayHeight: 2.05,

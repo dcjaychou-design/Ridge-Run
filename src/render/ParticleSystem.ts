@@ -38,7 +38,7 @@ export class ParticleSystem {
   }
 
   private add(p: Particle): void {
-    if (this.particles.length <= MAX_PARTICLES) {
+    if (this.particles.length < MAX_PARTICLES) {
       this.particles.push(p);
       return;
     }
@@ -52,10 +52,10 @@ export class ParticleSystem {
       x,
       y,
       vx: dir * (0.4 + Math.random() * 2.1) - carVx * 0.06,
-      vy: -0.1 - Math.random() * 0.6,
+      vy: -0.22 - Math.random() * (0.6 + Math.abs(carVx) * 0.049),
       life: 0.4 + Math.random() * 0.55,
       maxLife: 0.95,
-      size: 0.11 + Math.random() * 0.25,
+      size: 0.1 + Math.random() * 0.32,
     });
   }
 
@@ -74,6 +74,26 @@ export class ParticleSystem {
     out.dx = config.exhaustDir.x * c - config.exhaustDir.y * s;
     out.dy = config.exhaustDir.x * s + config.exhaustDir.y * c;
     return out;
+  }
+
+  /** A separate, time-sampled idle wisp. No menu particles leak into a run. */
+  drawIdle(rc: RenderContext, car: CarState, config: VehicleConfig): void {
+    const { ctx, width, height, view, time } = rc;
+    const nozzle = this.nozzle(car, config);
+    const scale = view.scale;
+    const x = width / 2 + (nozzle.x - view.x) * scale;
+    const y = height / 2 + (nozzle.y - view.y) * scale;
+    const smoke = this.plume("#d6e0d5");
+    ctx.save();
+    for (let i = 0; i < 9; i++) {
+      const life = (i / 9 + time * 0.52) % 1;
+      const size = scale * (0.20 + life * 0.67);
+      const cx = x + scale * life * (nozzle.dx * 1.52 - 0.36);
+      const cy = y + scale * life * (nozzle.dy * 1.1 - life * 0.45 + 0.08 * Math.sin(i * 3 + time * 3));
+      ctx.globalAlpha = (1 - life) ** 2 * 0.19;
+      ctx.drawImage(smoke, cx-size/2, cy-size/2, size, size);
+    }
+    ctx.restore();
   }
 
   spawnExhaust(car: CarState, config: VehicleConfig): void {
@@ -357,11 +377,12 @@ export class ParticleSystem {
         const k = clamp(p.life / p.maxLife, 0, 1);
         if (p.type === "shockwave") {
           const progress = 1 - k;
-          ctx.globalAlpha = k * 0.68;
+          ctx.globalAlpha = k * k * 0.52;
           ctx.strokeStyle = p.color ?? "#f0b15e";
           ctx.lineWidth = 1.2 + k * 2.4;
           ctx.beginPath();
-          ctx.arc(x, y, Math.max(1, (p.radius ?? 4) * progress * scale), 0, TAU);
+          const radius = Math.max(1, (p.radius ?? 4) * progress * scale);
+          ctx.ellipse(x, y, radius, radius * 0.48, 0, 0, TAU);
           ctx.stroke();
         } else {
           const r = Math.max(1, p.size * scale * (1.2 - k * 0.45));
@@ -438,7 +459,7 @@ export class ParticleSystem {
         ctx.textBaseline = "middle";
         ctx.fillText("+", 0, 0.5);
         ctx.restore();
-        isLighter = false;
+        // restore() also restores the previous blend mode tracked by isLighter.
       } else {
         setLighter(true);
         ctx.fillStyle = p.color ?? "#f4c76d";

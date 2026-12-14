@@ -62,7 +62,7 @@ export class VehicleRenderer {
 
     if (sx < -160 || sx > W + 160 || sy < -160 || sy > H + 160) return;
 
-    const night = rc.palette.nightFactor;
+    const night = Math.max(rc.palette.nightFactor, rc.showcase ? 0.58 : 0);
     if (night > 0.05 && !car.crashed) {
       this.drawHeadlightPool(rc, car, config, night);
     }
@@ -74,7 +74,8 @@ export class VehicleRenderer {
     if (night > 0.05 && !car.crashed) {
       this.drawHeadlightCone(ctx, config, night, time);
     }
-    this.drawMachine(ctx, config, car.wheelSpin, time);
+    this.drawMachine(ctx, config, car.wheelSpin, time, car.wheelCompression);
+    if (!car.crashed && config.id === "rally") this.runningLights(ctx, time, night);
     ctx.restore();
   }
 
@@ -529,14 +530,15 @@ export class VehicleRenderer {
     config: VehicleConfig,
     wheelSpin: number[],
     time: number,
+    compression?: number[],
   ): void {
-    this.drawRunningGear(ctx, config, wheelSpin);
+    this.drawRunningGear(ctx, config, wheelSpin, compression);
     this.drawBodySprite(ctx, config);
     if (config.id === "moto") this.drawMotoAntenna(ctx, time);
     // Near-side wheels occlude bodywork and expose the brake and alloy faces.
     for (let i = 0; i < config.wheelPositions.length; i++) {
       this.drawTire(ctx, config, config.wheelPositions[i]! + (config.id === "truck" ? 0.06 : 0),
-        config.wheelLocalY, config.wheelRadius, wheelSpin[i] ?? 0, false);
+        config.wheelLocalY - (compression?.[i] ?? 0), config.wheelRadius, wheelSpin[i] ?? 0, false);
     }
   }
 
@@ -545,7 +547,7 @@ export class VehicleRenderer {
   private drawBodySprite(ctx: CanvasRenderingContext2D, config: VehicleConfig): void {
     let sprite = this.bodySprites.get(config.id);
     if (!sprite) {
-      const scale = 160;
+      const scale = 240;
       const x = -config.displayLength * 0.62;
       const y = -config.displayHeight * 0.8;
       const canvas = document.createElement("canvas");
@@ -556,11 +558,11 @@ export class VehicleRenderer {
       if (config.id === "rally") this.drawRally(c);
       else if (config.id === "moto") this.drawMoto(c);
       else this.drawTruck(c);
-      this.drawMetalDetails(c, config);
       sprite = { canvas, x, y, scale };
       this.bodySprites.set(config.id, sprite);
       this.queueFontRefresh();
     }
+    ctx.imageSmoothingQuality = "medium";
     ctx.drawImage(sprite.canvas, sprite.x, sprite.y,
       sprite.canvas.width / sprite.scale, sprite.canvas.height / sprite.scale);
   }
@@ -571,52 +573,8 @@ export class VehicleRenderer {
     const fonts = typeof document === "undefined" ? undefined : document.fonts;
     if (!fonts) return;
     this.fontRefreshQueued = true;
+    if (fonts.status === "loaded") return;
     fonts.ready.then(() => { this.bodySprites.clear(); }).catch(() => {});
-  }
-
-  private drawMetalDetails(ctx: CanvasRenderingContext2D, config: VehicleConfig): void {
-    if (config.id === "rally") return;
-    ctx.save(); ctx.lineWidth = 0.014;
-    ctx.strokeStyle = "rgba(244,249,230,.7)";
-    ctx.beginPath();
-    if (config.id === "truck") {
-      ctx.moveTo(-2.08, -0.91); ctx.lineTo(0.2, -0.91);
-      ctx.moveTo(0.4, -0.99); ctx.lineTo(1.18, -0.99);
-      ctx.moveTo(-2.08, -0.81); ctx.lineTo(-2.08, 0.07);
-      for (let i = 0; i < 7; i++) {
-        const x = -2.03 + i * 0.34;
-        ctx.moveTo(x, -0.86); ctx.lineTo(x, 0.06);
-      }
-    } else {
-      ctx.moveTo(-0.48, -0.35); ctx.lineTo(-0.09, -0.49); ctx.lineTo(0.35, -0.39);
-      ctx.moveTo(0.6, -0.2); ctx.lineTo(0.93, 0.29);
-    }
-    ctx.stroke();
-    if (config.id === "truck") {
-      ctx.fillStyle = "rgba(194,226,225,.23)";
-      ctx.beginPath(); ctx.moveTo(0.65, -0.87); ctx.lineTo(1.1, -0.87);
-      ctx.lineTo(0.9, -0.55); ctx.lineTo(0.65, -0.54); ctx.closePath(); ctx.fill();
-      ctx.fillStyle = "#f6dda6";
-      for (let i = 0; i < 4; i++) ctx.fillRect(0.51 + i * 0.19, -1.04, 0.075, 0.035);
-      ctx.fillStyle = "#233b3b";
-      for (let i = 0; i < 3; i++) ctx.fillRect(-1.96 + i * 0.76, -0.81, 0.34, 0.11);
-    }
-    if (config.id === "moto") {
-      ctx.strokeStyle = "#90aaa3"; ctx.lineWidth = 0.014;
-      ctx.beginPath();
-      for (let i = 0; i < 5; i++) {
-        const y = -0.01 + i * 0.05;
-        ctx.moveTo(-0.24, y); ctx.lineTo(0.13, y);
-      }
-      ctx.moveTo(0.02, -0.58); ctx.lineTo(0.24, -0.78); ctx.stroke();
-      ctx.strokeStyle = "#e3af78"; ctx.lineWidth = 0.028;
-      ctx.beginPath(); ctx.moveTo(0.12, -0.59); ctx.lineTo(0.31, -0.75); ctx.stroke();
-      ctx.fillStyle = "#839f9d"; ctx.beginPath(); ctx.ellipse(0.7, -0.49, 0.055, 0.026, 0.4, 0, TAU); ctx.fill();
-      ctx.strokeStyle = "rgba(231,247,234,.72)"; ctx.lineWidth = 0.018;
-      ctx.beginPath(); ctx.arc(0.38, -0.9, 0.115, Math.PI * 1.12, Math.PI * 1.72); ctx.stroke();
-      ctx.fillStyle = "#bfd8d2"; ctx.fillRect(0.43, -0.94, 0.045, 0.014);
-    }
-    ctx.restore();
   }
 
   /* ---------- wheels / suspension ---------- */
@@ -624,25 +582,30 @@ export class VehicleRenderer {
     ctx: CanvasRenderingContext2D,
     config: VehicleConfig,
     wheelSpin: number[],
+    compression?: number[],
   ): void {
     const dual = config.id === "truck";
 
-    // suspension arms sit behind the tires
-    ctx.save();
-    ctx.strokeStyle = "rgba(13,24,19,.92)";
-    ctx.lineWidth = 0.075;
+    // The fork sliders and swingarm pivot with the actual hubs.
+    ctx.save();ctx.lineCap = "round";
     for (let i = 0; i < config.wheelPositions.length; i++) {
       const wx = config.wheelPositions[i]!;
-      ctx.beginPath();
-      ctx.moveTo(wx * 0.46, 0.1);
-      ctx.lineTo(wx, config.wheelLocalY);
-      ctx.stroke();
+      const wy = config.wheelLocalY - (compression?.[i] ?? 0);
+      const bike = config.id === "moto";
+      const fork = bike && i === 1;
+      const px = fork ? 0.62 : wx * 0.38, py = fork ? -0.37 : 0.13;
+      ctx.beginPath();ctx.moveTo(px,py);ctx.lineTo(wx,wy);
+      ctx.strokeStyle = "#0d1826";ctx.lineWidth = bike ? 0.13 : 0.075;ctx.stroke();
+      if (bike) {
+        ctx.strokeStyle = fork ? "#ffb657" : "#668692"; ctx.lineWidth=0.078;ctx.stroke();
+        ctx.strokeStyle = "#ffeac0";ctx.lineWidth=0.018;ctx.stroke();
+      }
     }
     ctx.restore();
 
     if (dual) {
       for (let i = 0; i < config.wheelPositions.length; i++) {
-        this.drawTire(ctx, config, config.wheelPositions[i]! - 0.11, config.wheelLocalY,
+        this.drawTire(ctx, config, config.wheelPositions[i]! - 0.11, config.wheelLocalY - (compression?.[i] ?? 0),
           config.wheelRadius * 0.96, wheelSpin[i] ?? 0, true);
       }
     }
@@ -654,550 +617,288 @@ export class VehicleRenderer {
   ): void {
     ctx.save(); ctx.translate(x, y);
     if (inner) ctx.globalAlpha *= 0.62;
-    const rubber = ctx.createRadialGradient(-radius * 0.32, -radius * 0.4, 0, 0, 0, radius);
-    rubber.addColorStop(0, "#465254"); rubber.addColorStop(0.58, "#202a2b");
-    rubber.addColorStop(0.84, "#0c1517"); rubber.addColorStop(1, "#283332");
-    ctx.fillStyle = rubber; ctx.strokeStyle = "#081013"; ctx.lineWidth = 0.025;
-    ctx.beginPath(); ctx.arc(0, 0, radius, 0, TAU); ctx.fill(); ctx.stroke();
+    ctx.scale(radius, radius);
+    const disc = (r: number, paint: string | CanvasGradient) => {
+      ctx.fillStyle = paint; ctx.beginPath(); ctx.arc(0, 0, r, 0, TAU); ctx.fill();
+    };
+    const rim = (r: number, width: number, paint: string, start = 0, end = TAU) => {
+      ctx.lineWidth = width; ctx.strokeStyle = paint;
+      ctx.beginPath(); ctx.arc(0, 0, r, start, end); ctx.stroke();
+    };
+    const rubber = ctx.createLinearGradient(-0.3, -1, 0.43, 1);
+    rubber.addColorStop(0, "#454c58"); rubber.addColorStop(0.36, "#1a2130");
+    rubber.addColorStop(1, "#0c101b");
+    disc(1.02, "#0c111b"); disc(0.968, rubber);
     ctx.save(); ctx.rotate(spin);
-    for (let k = 0; k < 20; k++) {
-      const a = k / 20 * TAU;
-      ctx.save(); ctx.rotate(a);
-      ctx.fillStyle = k % 2 ? "#0a1215" : "#33403d";
-      ctx.fillRect(radius * 0.83, -0.032, radius * 0.15, 0.064);
-      ctx.restore();
+    const tread = config.id === "moto" ? 22 : 32;
+    for (let k = 0; k < tread; k++) {
+      ctx.rotate(TAU / tread);
+      ctx.fillStyle = "#090e17"; ctx.fillRect(0.901, -0.045, 0.12, 0.09);
+      ctx.fillStyle = "#ffffff25"; ctx.fillRect(0.913, 0.041, 0.078, 0.022);
+    }
+    rim(0.86, 0.023, "#090f18"); rim(0.725, 0.02, "#49505a");
+    for (let i = 0; i < 2; i++) {
+      ctx.rotate(Math.PI);
+      rim(0.8, 0.035, "#ece2cbbd", 0.68, 1.07);
+      rim(0.8, 0.035, "#ece2cbbd", 1.18, 1.28);
+      rim(0.8, 0.035, "#ece2cbbd", 1.38, 1.56);
     }
     ctx.restore();
-    ctx.strokeStyle = "rgba(209,222,208,.22)"; ctx.lineWidth = 0.012;
-    ctx.beginPath(); ctx.arc(0, 0, radius * 0.77, 0, TAU); ctx.stroke();
-    const metal = ctx.createLinearGradient(-radius, -radius, radius, radius);
-    metal.addColorStop(0, "#f5ecd6"); metal.addColorStop(0.3, "#96b2b2");
-    metal.addColorStop(0.5, "#f2e5bc"); metal.addColorStop(0.7, "#536b71"); metal.addColorStop(1, "#b9c9bd");
-    ctx.fillStyle = metal;
-    ctx.beginPath(); ctx.arc(0, 0, radius * 0.59, 0, TAU); ctx.fill();
-    ctx.fillStyle = "#172329";
-    ctx.beginPath(); ctx.arc(0, 0, radius * 0.48, 0, TAU); ctx.fill();
-    ctx.fillStyle = "#687b78";
-    ctx.beginPath(); ctx.arc(0, 0, radius * 0.37, 0, TAU); ctx.fill();
-    ctx.fillStyle = "#da6541";
-    roundRect(ctx, radius * 0.18, -radius * 0.26, radius * 0.16, radius * 0.42, 0.025); ctx.fill();
+    const alloy = ctx.createLinearGradient(0, -0.67, 0.21, 0.67);
+    alloy.addColorStop(0, "#fff4d8"); alloy.addColorStop(0.43, "#c7bda6");
+    alloy.addColorStop(0.55, "#fff3d0"); alloy.addColorStop(1, "#818491");
+    disc(0.69, "#080f19"); disc(0.625, alloy); disc(0.556, "#5a5360");
+    disc(0.485, "#141b29"); disc(0.38, "#606470"); disc(0.336, "#323541");
+    ctx.fillStyle = "#f76223"; ctx.fillRect(0.21, -0.24, 0.15, 0.41);
     ctx.save(); ctx.rotate(spin);
-    ctx.strokeStyle = metal; ctx.lineWidth = config.id === "moto" ? 0.024 : 0.045;
-    for (let k = 0; k < (config.id === "moto" ? 10 : 5); k++) {
-      const a = k / (config.id === "moto" ? 10 : 5) * TAU;
-      ctx.beginPath(); ctx.moveTo(Math.cos(a) * radius * 0.13, Math.sin(a) * radius * 0.13);
-      ctx.lineTo(Math.cos(a + 0.18) * radius * 0.51, Math.sin(a + 0.18) * radius * 0.51); ctx.stroke();
+    const spokes = config.id === "moto" ? 13 : 8;
+    for (let k = 0; k < spokes; k++) {
+      ctx.rotate(TAU / spokes);
+      const w = config.id === "moto" ? 0.025 : 0.069;
+      ctx.fillStyle = alloy; ctx.beginPath(); ctx.moveTo(0.09, -w); ctx.lineTo(0.5, -w * 0.86);
+      ctx.lineTo(0.539, w * 1.45); ctx.lineTo(0.09, w); ctx.fill();
+      ctx.fillStyle = "#2323357a"; ctx.fillRect(0.2, -w, 0.3, w * 0.43);
+      ctx.fillStyle = "#f5ead2"; ctx.fillRect(0.57, -0.019, 0.04, 0.038);
     }
-    ctx.fillStyle = "#152326";
-    ctx.beginPath(); ctx.arc(0, 0, radius * 0.17, 0, TAU); ctx.fill();
-    ctx.fillStyle = "#e4d8b8";
+    disc(0.225, alloy); disc(0.165, "#0f1724"); disc(0.082, "#ff6436");
+    ctx.fillStyle = "#ffeac4";
     for (let k = 0; k < 5; k++) {
-      const a = k / 5 * TAU;
-      ctx.beginPath(); ctx.arc(Math.cos(a) * radius * 0.11, Math.sin(a) * radius * 0.11, 0.012, 0, TAU); ctx.fill();
+      ctx.rotate(TAU / 5);
+      ctx.fillRect(0.101, -0.02, 0.043, 0.04);
     }
     ctx.restore();
-    ctx.strokeStyle = "rgba(255,237,191,.6)"; ctx.lineWidth = 0.018;
-    ctx.beginPath(); ctx.arc(0, 0, radius * 0.95, Math.PI * 1.1, Math.PI * 1.8); ctx.stroke();
+    rim(0.98, 0.023, "#fff4d475", 4.18, 5.88);
     ctx.restore();
   }
 
-  /* ---------- enamel, glass and brushed metal rally body ---------- */
+  /** Centimetre-space drawing tools shared by the three baked silhouettes. */
+  private paintKit(ctx: CanvasRenderingContext2D) {
+    const ink = "#101c2a", pearl = "#fff0cf", red = "#ff4c1d";
+    ctx.lineJoin = "round"; ctx.lineCap = "round";
+    const panel = (color: string | CanvasGradient, points: number[], outline = 0) => {
+      ctx.fillStyle = color; ctx.beginPath(); ctx.moveTo(points[0]!, points[1]!);
+      for (let i = 2; i < points.length; i += 2) ctx.lineTo(points[i]!, points[i + 1]!);
+      ctx.closePath(); ctx.fill();
+      if (outline) { ctx.strokeStyle = ink; ctx.lineWidth = outline; ctx.stroke(); }
+    };
+    const box = (color: string, x: number, y: number, w: number, h: number, r = 0) => {
+      ctx.fillStyle = color; roundRect(ctx, x, y, w, h, r); ctx.fill();
+    };
+    const rule = (color: string, width: number, ...points: number[]) => {
+      ctx.strokeStyle = color; ctx.lineWidth = width; ctx.beginPath(); ctx.moveTo(points[0]!, points[1]!);
+      for (let i = 2; i < points.length; i += 2) ctx.lineTo(points[i]!, points[i + 1]!);
+      ctx.stroke();
+    };
+    return { ink, pearl, red, panel, box, rule };
+  }
+
+  /** The rally machine is built in centimetres: raised arches, roll cage,
+   * split paint, rally light rack and a short illuminated Kamm tail. */
   private drawRally(ctx: CanvasRenderingContext2D): void {
-    this.rallySilhouette(ctx);
-    const enamel = ctx.createLinearGradient(0, -0.75, 0, 0.34);
-    enamel.addColorStop(0, "#fbf5e5"); enamel.addColorStop(0.3, "#dce5dd");
-    enamel.addColorStop(0.46, "#fff2d5"); enamel.addColorStop(0.65, "#bdc8b8");
-    enamel.addColorStop(0.83, "#81988c"); enamel.addColorStop(1, "#354b47");
-    ctx.fillStyle = enamel; ctx.fill(); ctx.lineJoin = "round";
-    ctx.strokeStyle = "#182f32"; ctx.lineWidth = 0.035; ctx.stroke();
-    ctx.save(); this.rallySilhouette(ctx); ctx.clip();
-    const red = ctx.createLinearGradient(0, -0.2, 0, 0.19);
-    red.addColorStop(0, "#fb9763"); red.addColorStop(0.4, "#e16c43"); red.addColorStop(1, "#9d3d2f");
-    ctx.fillStyle = red; ctx.fillRect(-1.7, -0.16, 3.4, 0.25);
-    ctx.fillStyle = "#254b4d";
-    ctx.beginPath(); ctx.moveTo(-1.7, -0.17); ctx.lineTo(-1.15, -0.17);
-    ctx.lineTo(-0.7, 0.1); ctx.lineTo(-1.02, 0.1); ctx.closePath(); ctx.fill();
-    ctx.strokeStyle = "rgba(255,250,217,.8)"; ctx.lineWidth = 0.018;
-    ctx.beginPath(); ctx.moveTo(-1.5, -0.19); ctx.lineTo(1.48, -0.13); ctx.stroke();
-    ctx.fillStyle = "rgba(18,43,40,.33)"; ctx.fillRect(-1.6, 0.21, 3.3, 0.1);
-    ctx.restore();
-
-    // Continuous glazed cabin, divided by a proper B pillar.
-    const glass = ctx.createLinearGradient(-0.3, -0.65, 0.5, -0.23);
-    glass.addColorStop(0, "#b4d2d1"); glass.addColorStop(0.32, "#56858d");
-    glass.addColorStop(0.5, "#345d69"); glass.addColorStop(1, "#122b36");
-    ctx.beginPath(); ctx.moveTo(-0.47, -0.28); ctx.lineTo(-0.25, -0.58);
-    ctx.quadraticCurveTo(-0.2, -0.64, -0.08, -0.64); ctx.lineTo(0.43, -0.61);
-    ctx.quadraticCurveTo(0.52, -0.6, 0.58, -0.48); ctx.lineTo(0.76, -0.27); ctx.closePath();
-    ctx.fillStyle = glass; ctx.fill(); ctx.strokeStyle = "#233c41"; ctx.lineWidth = 0.034; ctx.stroke();
-    ctx.save(); ctx.clip();
-    ctx.fillStyle = "rgba(231,248,237,.23)";
-    ctx.beginPath(); ctx.moveTo(-0.55, -0.65); ctx.lineTo(-0.06, -0.65);
-    ctx.lineTo(-0.31, -0.24); ctx.lineTo(-0.76, -0.24); ctx.closePath(); ctx.fill();
-    ctx.strokeStyle = "rgba(234,243,218,.28)"; ctx.lineWidth = 0.014;
-    ctx.beginPath(); ctx.moveTo(0.15, -0.65); ctx.lineTo(-0.08, -0.25); ctx.stroke();
-    // Roll cage and helmet stay subtly visible through the glazing.
-    ctx.strokeStyle = "rgba(212,226,208,.4)"; ctx.lineWidth = 0.025;
-    ctx.beginPath(); ctx.moveTo(-0.3, -0.26); ctx.lineTo(0.38, -0.59); ctx.stroke();
-    ctx.fillStyle = "#c9b28b"; ctx.beginPath(); ctx.arc(0.22, -0.4, 0.075, 0, TAU); ctx.fill();
-    ctx.fillStyle = "#243b40"; ctx.fillRect(0.22, -0.43, 0.075, 0.04);
-    ctx.restore();
-    ctx.strokeStyle = "#d1dace"; ctx.lineWidth = 0.055;
-    ctx.beginPath(); ctx.moveTo(-0.04, -0.64); ctx.lineTo(-0.1, -0.26); ctx.stroke();
-    ctx.strokeStyle = "rgba(35,65,62,.55)"; ctx.lineWidth = 0.016;
-    ctx.beginPath(); ctx.moveTo(-0.47, -0.22); ctx.lineTo(-0.51, 0.2);
-    ctx.lineTo(0.61, 0.2); ctx.lineTo(0.76, -0.22); ctx.stroke();
-    ctx.fillStyle = "#284044"; roundRect(ctx, 0.43, -0.18, 0.15, 0.034, 0.015); ctx.fill();
-    ctx.fillStyle = "#f1e3be"; roundRect(ctx, -0.36, -0.14, 0.48, 0.3, 0.025); ctx.fill();
-    ctx.fillStyle = "#253d3e"; ctx.font = '800 0.27px "Arial Narrow",sans-serif';
-    ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText("07", -0.12, 0.018);
-    ctx.font = '700 0.068px sans-serif'; ctx.textAlign = "left";
-    ctx.fillStyle = "#f6dfb4"; ctx.fillText("RIDGE / WORKS", 0.31, 0.045);
-    ctx.fillStyle = "#203b3e"; ctx.fillRect(-1.54, 0.13, 0.23, 0.12); ctx.fillRect(1.32, 0.12, 0.26, 0.12);
-    ctx.fillStyle = "#bbc8b6"; ctx.fillRect(1.39, 0.12, 0.18, 0.028);
-    ctx.fillStyle = "#b8422d"; ctx.fillRect(-1.53, -0.06, 0.07, 0.12);
-    ctx.fillStyle = "#fff7d4"; roundRect(ctx, 1.37, -0.12, 0.15, 0.11, 0.025); ctx.fill();
-    ctx.strokeStyle = "#536763"; ctx.lineWidth = 0.018;
-    ctx.beginPath(); ctx.moveTo(1.43, -0.11); ctx.lineTo(1.43, -0.02); ctx.stroke();
-    ctx.fillStyle = "#223f41"; roundRect(ctx, 0.65, -0.28, 0.16, 0.085, 0.025); ctx.fill();
-    ctx.fillStyle = "#b9cec6"; ctx.fillRect(0.67, -0.27, 0.11, 0.018);
-    // Roof rack, auxiliary rally lamps and warm metal highlights.
-    ctx.strokeStyle = "#324b4b"; ctx.lineWidth = 0.035;
-    ctx.beginPath(); ctx.moveTo(-0.2, -0.72); ctx.lineTo(-0.2, -0.81);
-    ctx.lineTo(0.41, -0.81); ctx.lineTo(0.41, -0.7); ctx.stroke();
-    for (let i = 0; i < 3; i++) {
-      ctx.fillStyle = "#263e42"; roundRect(ctx, 0.05 + i * 0.12, -0.87, 0.1, 0.08, 0.02); ctx.fill();
-      ctx.fillStyle = "#f4e8bb"; ctx.fillRect(0.07 + i * 0.12, -0.855, 0.07, 0.035);
+    ctx.save(); ctx.scale(0.01, 0.01);
+    const { ink, pearl, red, panel, box, rule } = this.paintKit(ctx);
+    // Skid pan and flexible mud flaps are below the body hem.
+    panel("#0b111c", [-153,20,-103,34,105,34,153,15,116,2,-140,-2]);
+    panel("#c63820", [-158,12,-146,17,-153,51,-163,49],2);
+    panel("#b22a1b", [59,13,67,19,62,49,53,47],2);
+    box("#59586a", -162,19,17,6,2); box(ink,-163,20,5,4,1);
+    const paint = ctx.createLinearGradient(0, -66, 0, 33);
+    paint.addColorStop(0, "#ffb04b"); paint.addColorStop(0.36, "#f74216");
+    paint.addColorStop(0.44, "#ff7831"); paint.addColorStop(0.46, "#ff521a");
+    paint.addColorStop(0.69, "#e83814"); paint.addColorStop(1, "#87212a");
+    panel(paint, [-159,14,-157,-24,-135,-33,-100,-63,-64,-69,42,-69,55,-64,89,-32,145,-23,157,-14,156,11,148,23,-141,26],4);
+    // Tail wing, aerial, rack and weatherproof auxiliary lamps.
+    panel(ink, [-147,-33,-150,-47,-141,-47,-130,-30]);
+    panel(ink, [-169,-52,-122,-49,-119,-43,-165,-45],2);
+    rule(red,3,-167,-51,-122,-48);
+    rule(ink,1.7,-68,-68,-91,-109);rule("#fff1d59c",0.65,-68,-69,-91,-110);
+    box(ink,-73,-73,11,5,1);
+    rule(ink,4,-46,-70,-46,-75,39,-75,39,-68); rule(ink,4,-10,-75,-10,-69);
+    rule("#b4b1a4",1.4,-48,-76,44,-76);
+    for (let j = 0; j < 4; j++) {
+      const x = -9 + j * 14;
+      box(ink,x,-86,13,12,3); box("#62656c",x+1,-85,11,9,2);
+      box("#ffbe72",x+2,-84,10,7,1.6); box("#fffbe1",x+4,-84,8,5,1.5);
     }
-    ctx.strokeStyle = "rgba(255,245,207,.8)"; ctx.lineWidth = 0.018;
-    ctx.beginPath(); ctx.moveTo(-0.31, -0.66); ctx.lineTo(-0.12, -0.72);
-    ctx.lineTo(0.46, -0.69); ctx.moveTo(1.02, -0.21); ctx.lineTo(1.39, -0.16); ctx.stroke();
-    ctx.strokeStyle = "#203638"; ctx.lineWidth = 0.017;
-    ctx.beginPath(); ctx.moveTo(-1.17, -0.2); ctx.lineTo(-1.29, -0.74); ctx.stroke();
-    ctx.fillStyle = "#172a2c"; ctx.fillRect(-1.5, 0.22, 0.1, 0.25); ctx.fillRect(0.86, 0.22, 0.1, 0.25);
+    // Long cream canopy over a navy glasshouse, bronze cage and helmet.
+    panel(pearl, [-143,-27,-101,-64,-70,-68,43,-68,55,-63,89,-32,140,-24,142,-20,-126,-17]);
+    panel(ink, [-133,-30,-97,-60,-67,-63,40,-63,51,-59,81,-32,80,-27,-133,-25],1.8);
+    const glass = ctx.createLinearGradient(-25,-60,-18,-27);
+    glass.addColorStop(0, "#101e35"); glass.addColorStop(0.56, "#386079"); glass.addColorStop(1, "#172640");
+    panel(glass, [-121,-29,-94,-56,-44,-58,-46,-29]);
+    panel(glass, [-32,-58,37,-58,62,-30,-35,-29]);
+    panel("#f9bd82", [47,-60,53,-58,78,-31,70,-31]);
+    rule("#d8844b",2,-102,-30,-57,-55);rule("#cf7346",2,-92,-55,-54,-30);
+    rule("#d0d6ce",1.4,-34,-30,1,-57);rule("#75848b",1.3,30,-57,36,-30);
+    panel("#101a28", [-15,-30,-11,-50,-4,-51,6,-36,26,-31]);
+    box("#eee2c6",0,-53,20,21,9);box("#eb481b",1,-49,18,4,1);
+    box(ink,6,-47,16,8,3);rule("#78bace",1.1,10,-45,20,-45);
+    rule("#e5602a",3,11,-32,27,-34);rule(ink,2.6,24,-39,32,-30);
+    panel("#f1f6e026", [-79,-56,-65,-57,-88,-30,-105,-30]);
+    panel("#ffdfba21", [-8,-57,14,-57,-6,-30,-28,-30]);
+    rule("#fed5a2",2,-128,-28,-77,-28);rule("#fff9da",2.3,-90,-65,40,-68,54,-63);
+    // Bonnet vents, impact strips, recessed handles and red-hot tail lamp.
+    panel(ink,[94,-32,113,-32,123,-27,97,-27]);
+    rule("#ffddb1",1.5,93,-32,143,-23);rule("#ffcd91",1,-156,-21,143,-18);
+    box(ink,-161,-19,13,21,2);box("#ff3b1c",-161,-17,10,11,1);box("#ffb467",-160,-16,7,3);
+    box(ink,135,-20,23,21,3);box("#ffe299",139,-18,17,13,2);box("#fffbe6",146,-18,10,11,2);
+    box(ink,147,4,16,14,2);box("#8396a0",149,6,13,2);box("#ed471d",151,11,7,3);
+    box(ink,-164,3,15,14,3);box("#868990",-163,5,12,2);
+    // The diagonal bands echo the custom title lettering.
+    panel(ink, [-139,-24,-74,-24,-20,23,-79,23]);
+    panel(pearl, [-120,-24,-98,-24,-46,21,-64,21]);
+    panel("#ffb030", [-95,-24,-84,-24,-34,21,-44,21]);
+    panel(pearl, [-24,13,23,13,82,-18,113,-18,49,21,-25,21]);
+    panel(ink,[34,21,90,-17,103,-17,53,21]);
+    box(ink,-60,21,120,9,1);box("#758186",-55,22,112,2);
+    rule("#512932",1.1,-41,-25,-44,17,54,17,62,-23);box(ink,-36,-21,14,3,1);
+    box(ink,45,-34,18,9,2);box(red,48,-33,13,3,1);
+    // Raised riveted fenders with wide dark negative space for wheel travel.
+    for (const x of [-108,108]) {
+      panel(ink,[x-53,25,x-53,3,x-36,-15,x-21,-19,x+25,-19,x+44,-9,x+54,5,x+54,25],2);
+      rule("#3b4655",4,x-52,19,x-50,4,x-34,-12,x-21,-16,x+23,-16,x+42,-6,x+52,7,x+52,18);
+      rule("#f7b077",1.5,x-38,-13,x-21,-19,x+23,-19,x+42,-9);
+      for (const v of [[-49,6],[-34,-9],[-17,-16],[14,-16],[36,-8],[49,6]]) {
+        box("#dbd4bd",x+v[0]!-1,v[1]!-1,2,2,0.9);
+      }
+    }
+    box(pearl,-29,-21,54,40,1);box(ink,-29,-21,54,7);
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.fillStyle = pearl;ctx.font = 'bold 5px sans-serif';ctx.fillText("RIDGE   /   RALLY",-2,-17);
+    ctx.fillStyle = ink;ctx.font = 'italic 1000 34px Arial,sans-serif';ctx.fillText("07",-3,4);
+    box(pearl,30,-17,10,3);box(pearl,30,-12,16,1.6);box(ink,31,-8,8,1.5);
+    for (let j=0; j<3; j++) rule(red,3,36+j*6,26,39+j*6,23);
+    ctx.restore();
   }
 
-  private rallySilhouette(ctx: CanvasRenderingContext2D): void {
-    ctx.beginPath();
-    ctx.moveTo(-1.52, 0.15);
-    ctx.quadraticCurveTo(-1.58, -0.12, -1.4, -0.2);
-    ctx.lineTo(-0.66, -0.24);
-    ctx.lineTo(-0.3, -0.65);
-    ctx.quadraticCurveTo(-0.2, -0.73, 0.02, -0.73);
-    ctx.lineTo(0.47, -0.7);
-    ctx.quadraticCurveTo(0.62, -0.68, 0.72, -0.53);
-    ctx.lineTo(0.98, -0.24);
-    ctx.lineTo(1.4, -0.18);
-    ctx.quadraticCurveTo(1.57, -0.12, 1.58, 0.08);
-    ctx.lineTo(1.48, 0.28);
-    ctx.lineTo(0.93, 0.3);
-    ctx.lineTo(-1.08, 0.3);
-    ctx.closePath();
+  private runningLights(ctx: CanvasRenderingContext2D, time: number, intensity: number): void {
+    ctx.save(); ctx.globalCompositeOperation = "lighter";
+    for (const [x,y,r,c] of [[1.52,-0.13,0.43,"#ffe0a0"],[-1.58,-0.12,0.24,"#ff3015"],[0.39,-0.81,0.32,"#ffe2aa"]] as const) {
+      const glow = ctx.createRadialGradient(x,y,0,x,y,r);
+      glow.addColorStop(0, withAlpha(c, 0.68)); glow.addColorStop(0.3, withAlpha(c, 0.18));
+      glow.addColorStop(1, withAlpha(c, 0)); ctx.globalAlpha = Math.min(1, 0.27 + intensity * 0.85);
+      ctx.fillStyle = glow; ctx.fillRect(x-r,y-r,2*r,2*r);
+      ctx.globalAlpha *= 0.45 + Math.sin(time * 2.7) * 0.14;
+      ctx.fillRect(x-r*2, y-0.008, 4*r, 0.016);
+    }
+    ctx.restore();
   }
 
-  /* ---------- moto / ATV ---------- */
+  /* ---------- ridge runner ---------- */
   private drawMoto(ctx: CanvasRenderingContext2D): void {
-    // rear swingarm + front fork
-    ctx.save();
-    ctx.lineCap = "round";
-    ctx.strokeStyle = "#2a352d";
-    ctx.lineWidth = 0.08;
-    ctx.beginPath();
-    ctx.moveTo(-0.5, 0.18);
-    ctx.lineTo(-0.94, 0.34);
-    ctx.stroke();
-
-    ctx.strokeStyle = "#cbbd9d";
-    ctx.lineWidth = 0.085;
-    ctx.beginPath();
-    ctx.moveTo(0.56, -0.24);
-    ctx.lineTo(0.94, 0.34);
-    ctx.stroke();
-    ctx.strokeStyle = "rgba(20,35,28,.8)";
-    ctx.lineWidth = 0.032;
-    ctx.beginPath();
-    ctx.moveTo(0.63, -0.22);
-    ctx.lineTo(1.0, 0.34);
-    ctx.stroke();
-    ctx.restore();
-
-    // tubular frame
-    ctx.save();
-    ctx.strokeStyle = "#d8c59f";
-    ctx.lineWidth = 0.058;
-    ctx.lineCap = "round";
-    ctx.lineJoin = "round";
-    ctx.beginPath();
-    ctx.moveTo(-0.78, 0.1);
-    ctx.lineTo(-0.54, -0.36);
-    ctx.lineTo(-0.08, -0.52);
-    ctx.lineTo(0.38, -0.42);
-    ctx.lineTo(0.64, -0.18);
-    ctx.stroke();
-    ctx.strokeStyle = "rgba(216,197,159,.65)";
-    ctx.lineWidth = 0.04;
-    ctx.beginPath();
-    ctx.moveTo(-0.5, -0.28);
-    ctx.lineTo(-0.3, 0.24);
-    ctx.lineTo(0.16, 0.32);
-    ctx.lineTo(0.52, 0.08);
-    ctx.lineTo(0.58, -0.16);
-    ctx.stroke();
-    ctx.restore();
-
-    // engine block
-    roundRect(ctx, -0.32, -0.06, 0.54, 0.36, 0.07);
-    ctx.fillStyle = "#2c4034";
-    ctx.fill();
-    ctx.strokeStyle = "rgba(10,20,15,.85)";
-    ctx.lineWidth = 0.035;
-    ctx.stroke();
-    ctx.fillStyle = "rgba(240,177,94,.4)";
-    ctx.fillRect(-0.24, 0.02, 0.1, 0.05);
-    ctx.fillRect(-0.05, 0.02, 0.1, 0.05);
-
-    // seat + tank
-    ctx.fillStyle = "#1b2a22";
-    ctx.beginPath();
-    ctx.moveTo(-0.76, -0.38);
-    ctx.quadraticCurveTo(-0.45, -0.49, -0.12, -0.44);
-    ctx.lineTo(-0.08, -0.32);
-    ctx.quadraticCurveTo(-0.42, -0.34, -0.7, -0.26);
-    ctx.closePath();
-    ctx.fill();
-
-    const tank = ctx.createLinearGradient(0, -0.62, 0, -0.34);
-    tank.addColorStop(0, "#f28a5f");
-    tank.addColorStop(1, "#c34127");
-    ctx.fillStyle = tank;
-    ctx.beginPath();
-    ctx.ellipse(0.12, -0.46, 0.26, 0.14, -0.12, 0, TAU);
-    ctx.fill();
-    ctx.strokeStyle = "rgba(15,28,21,.85)";
-    ctx.lineWidth = 0.035;
-    ctx.stroke();
-    ctx.fillStyle = "rgba(255,235,206,.45)";
-    ctx.beginPath();
-    ctx.ellipse(0.08, -0.51, 0.13, 0.04, -0.14, 0, TAU);
-    ctx.fill();
-
-    // handlebar
-    ctx.strokeStyle = "#202e25";
-    ctx.lineWidth = 0.045;
-    ctx.lineCap = "round";
-    ctx.beginPath();
-    ctx.moveTo(0.58, -0.36);
-    ctx.lineTo(0.84, -0.5);
-    ctx.stroke();
-    ctx.strokeStyle = "#8a7a5a";
-    ctx.lineWidth = 0.028;
-    ctx.beginPath();
-    ctx.moveTo(0.77, -0.48);
-    ctx.lineTo(0.9, -0.54);
-    ctx.stroke();
-
-    // number board
-    ctx.fillStyle = "rgba(9,22,17,.88)";
-    roundRect(ctx, -0.7, -0.3, 0.34, 0.23, 0.04);
-    ctx.fill();
-    ctx.strokeStyle = "rgba(244,232,210,.3)";
-    ctx.lineWidth = 0.015;
-    ctx.stroke();
-    ctx.fillStyle = "#f4e8d2";
-    ctx.font = '700 0.22px "Barlow Condensed", sans-serif';
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText("12", -0.53, -0.183);
-
-    // rider: leg, torso, arm, helmet
-    ctx.save();
-    ctx.lineCap = "round";
-    ctx.strokeStyle = "#24362c";
-    ctx.lineWidth = 0.13;
-    ctx.beginPath();
-    ctx.moveTo(-0.02, -0.4);
-    ctx.lineTo(-0.26, -0.16);
-    ctx.lineTo(-0.2, 0.08);
-    ctx.stroke();
-    ctx.fillStyle = "#0e1a14";
-    ctx.beginPath();
-    ctx.ellipse(-0.2, 0.1, 0.13, 0.07, -0.2, 0, TAU);
-    ctx.fill();
-
-    ctx.fillStyle = "#263a2f";
-    ctx.beginPath();
-    ctx.moveTo(-0.12, -0.36);
-    ctx.lineTo(0.08, -0.48);
-    ctx.lineTo(0.36, -0.74);
-    ctx.lineTo(0.25, -0.87);
-    ctx.lineTo(-0.02, -0.62);
-    ctx.lineTo(-0.2, -0.46);
-    ctx.closePath();
-    ctx.fill();
-    ctx.strokeStyle = "rgba(9,20,15,.8)";
-    ctx.lineWidth = 0.025;
-    ctx.stroke();
-
-    ctx.strokeStyle = "#263a2f";
-    ctx.lineWidth = 0.07;
-    ctx.beginPath();
-    ctx.moveTo(0.26, -0.76);
-    ctx.lineTo(0.52, -0.62);
-    ctx.lineTo(0.73, -0.48);
-    ctx.stroke();
-
-    // helmet with sunrise visor
-    const helmet = ctx.createLinearGradient(0.3, -1.05, 0.45, -0.78);
-    helmet.addColorStop(0, "#ffdf9d"); helmet.addColorStop(0.4, "#eeb475"); helmet.addColorStop(1, "#a46739");
-    ctx.fillStyle = helmet;
-    ctx.beginPath();
-    ctx.arc(0.38, -0.9, 0.135, 0, TAU);
-    ctx.fill();
-    ctx.strokeStyle = "rgba(15,28,21,.85)";
-    ctx.lineWidth = 0.028;
-    ctx.stroke();
-    ctx.fillStyle = "#14261f";
-    ctx.beginPath();
-    ctx.arc(0.41, -0.89, 0.1, -0.55, 0.9);
-    ctx.quadraticCurveTo(0.46, -0.8, 0.3, -0.8);
-    ctx.closePath();
-    ctx.fill();
-    ctx.fillStyle = "#eb633a";
-    ctx.beginPath();
-    ctx.arc(0.38, -0.9, 0.135, -2.2, -1.5);
-    ctx.lineTo(0.38, -0.9);
-    ctx.fill();
-
-    // headlight
-    ctx.fillStyle = "#ffe4a5";
-    ctx.beginPath();
-    ctx.ellipse(0.78, -0.34, 0.07, 0.05, -0.3, 0, TAU);
-    ctx.fill();
+    ctx.save(); ctx.scale(0.01, 0.01);
+    const { ink, pearl, red, panel, box, rule } = this.paintKit(ctx);
+    const mint = "#69dfcd", aqua = "#218b92";
+    // Trellis frame, skid plate and finned crankcase.
+    rule(ink,9,-85,5,-22,-37,48,-27,44,6,16,29,-33,28,-65,-15);
+    rule(mint,4,-85,5,-22,-37,48,-27,44,6,16,29,-33,28,-65,-15);
+    panel("#424759",[-42,-20,-20,-26,11,-19,33,8,14,27,-36,26],3);
+    rule("#d98a45",6,26,-21,39,-5,34,13,12,21,-52,19);
+    rule("#ffcf80",2,26,-22,40,-5,35,13,12,22,-52,20);
+    for (let i=0; i<6; i++) rule("#99a6ae",1.7,3,-17+i*3.3,21,-17+i*3.3);
+    box(ink,-18,-2,29,24,12); box("#8796a1",-16,0,24,20,10); box("#374153",-12,3,17,14,8);
+    rule("#9094a1",4,-35,29,14,31,26,25);
+    // Carbon tail, high exhaust, two-tone fairing and sponsor number.
+    panel(ink,[-99,-42,-16,-49,12,-42,-12,-24,-52,-14,-89,-31],3);
+    panel(mint,[-99,-42,-58,-43,-32,-37,-61,-27,-81,-31]);
+    rule(pearl,2,-97,-41,-63,-42,-36,-38);
+    rule(ink,11,-84,6,-52,8,-21,16);rule("#858d9a",7,-84,5,-52,7,-21,15);
+    box("#273044",-89,0,12,9,2);
+    panel(pearl,[-76,-34,-31,-32,-43,-6,-71,-6],3);
+    ctx.font = "italic 900 23px Arial,sans-serif";ctx.fillStyle=ink;ctx.textAlign="center";ctx.textBaseline="middle";ctx.fillText("12",-55,-18);
+    panel(aqua,[-33,-27,8,-54,47,-48,69,-32,34,-10,14,3,8,-24],3);
+    panel(mint,[-12,-36,13,-55,48,-48,64,-36,14,-37]);
+    panel(pearl,[3,-38,52,-35,24,-15,38,-30,12,-29]);
+    panel(red,[27,-10,53,-31,66,-31,42,-15]);
+    // Handguards, vented headlight mask and high mudguard.
+    rule(ink,5,61,-33,72,-54,88,-53);
+    panel(mint,[61,-53,84,-53,87,-30,69,-26],3);
+    panel(ink,[70,-46,85,-47,85,-34,75,-32]);
+    box("#fff4bb",76,-44,9,9,2);
+    panel(mint,[68,-28,107,-23,127,-15,93,-18,69,-15],2);
+    rule(pearl,1.7,72,-27,105,-22,119,-18);
+    // Bent knee and boot close around the tank rather than disappearing behind it.
+    rule(ink,20,-22,-49,7,-29,-27,6);
+    rule("#35415d",13,-22,-49,7,-29,-27,6);
+    rule(pearl,4,-26,-52,0,-33,-9,-26);
+    panel(ink,[-19,-15,-35,2,-32,16,-6,14,-6,8,-18,4,-8,-8],2);
+    rule(red,5,-31,7,-23,-4);rule(pearl,3,-31,12,-10,11);
+    // Rider in a striped windproof suit, closed visor and reinforced gloves.
+    panel(red,[-33,-49,-19,-66,11,-83,25,-82,35,-69,1,-41,-13,-37],4);
+    panel(pearl,[-24,-60,-3,-75,8,-60,-10,-48]);
+    panel(ink,[-30,-55,-12,-46,-17,-40,-34,-49]);
+    rule(ink,14,21,-71,38,-53,69,-49);rule(red,9,20,-71,38,-53,67,-49);
+    rule(pearl,8,30,-61,37,-54,43,-53);rule(ink,10,62,-50,70,-48);
+    panel(pearl,[21,-91,28,-101,43,-103,53,-96,54,-87,59,-79,48,-73,32,-74,22,-82],3);
+    panel(ink,[30,-94,55,-95,53,-85,44,-82,33,-87]);
+    panel(mint,[40,-92,52,-93,49,-88,39,-87]);
+    panel(red,[19,-91,28,-102,47,-102,62,-98,38,-97,24,-87]);
+    rule(red,4,45,-77,54,-80);rule(ink,2,32,-80,41,-78);
     ctx.restore();
   }
 
   private drawMotoAntenna(ctx: CanvasRenderingContext2D, time: number): void {
-    // speed shiver on the antenna whip, drawn live so it never freezes in the body sprite
-    ctx.save();
-    ctx.strokeStyle = "rgba(15,27,21,.75)";
-    ctx.lineWidth = 0.018;
-    ctx.beginPath();
-    ctx.moveTo(-0.64, -0.34);
-    ctx.quadraticCurveTo(
-      -0.8 + Math.sin(time * 3.1) * 0.03,
-      -0.7,
-      -0.9,
-      -0.86,
-    );
-    ctx.stroke();
-    ctx.restore();
+    ctx.save(); ctx.strokeStyle = "#172031";ctx.lineWidth = 0.014;
+    ctx.beginPath();ctx.moveTo(-0.74,-0.39);
+    ctx.quadraticCurveTo(-0.8+Math.sin(time*3.1)*0.03,-0.59,-0.89,-0.78); ctx.stroke();
+    ctx.fillStyle = "#ff6732";
+    ctx.beginPath(); ctx.moveTo(-0.89,-0.78);ctx.lineTo(-1.1,-0.73+Math.sin(time*5)*0.035);
+    ctx.lineTo(-0.855,-0.66);ctx.fill();ctx.restore();
   }
 
-  /* ---------- polar truck ---------- */
+  /* ---------- polar hauler ---------- */
   private drawTruck(ctx: CanvasRenderingContext2D): void {
-    // chassis rail
-    ctx.fillStyle = "#1a2921";
-    ctx.strokeStyle = "rgba(8,18,13,.9)";
-    ctx.lineWidth = 0.03;
-    roundRect(ctx, -2.18, 0.02, 4.05, 0.25, 0.04);
-    ctx.fill();
-    ctx.stroke();
-
-    // cargo container
-    const box = ctx.createLinearGradient(0, -0.98, 0, 0.18);
-    box.addColorStop(0, "#6f8a7d");
-    box.addColorStop(0.55, "#47645a");
-    box.addColorStop(1, "#2a4038");
-    ctx.fillStyle = box;
-    ctx.strokeStyle = "rgba(9,22,17,.9)";
-    ctx.lineWidth = 0.045;
-    roundRect(ctx, -2.16, -0.94, 2.42, 1.12, 0.05);
-    ctx.fill();
-    ctx.stroke();
-
-    // container ribs
-    ctx.save();
-    ctx.strokeStyle = "rgba(10,26,20,.4)";
-    ctx.lineWidth = 0.028;
-    for (let i = 0; i < 7; i++) {
-      const x = -2.06 + i * 0.34;
-      ctx.beginPath();
-      ctx.moveTo(x, -0.88);
-      ctx.lineTo(x, 0.12);
-      ctx.stroke();
+    ctx.save();ctx.scale(0.01,0.01);
+    const { ink, pearl, red, panel, box, rule } = this.paintKit(ctx);
+    const blue = "#315571", glass = "#142939", amber = "#ff9932";
+    box(ink,-221,2,416,28,4);
+    box("#718591",-86,5,143,28,4);box(ink,-74,12,126,8,2);
+    for (const x of [-71,-51,25,43]) box("#99b1b7",x,7,6,24,1);
+    box(ink,-218,-95,238,116,5);
+    const cargo = ctx.createLinearGradient(0,-92,0,17);
+    cargo.addColorStop(0,"#648b9d");cargo.addColorStop(0.45,blue);cargo.addColorStop(1,glass);
+    box("#c5dfda",-214,-91,229,103,1);ctx.fillStyle = cargo;ctx.fillRect(-211,-87,224,96);
+    // Ridgeline vinyl, rear ladder and window ports.
+    panel("#aecaca",[-210,-25,-163,-48,-144,-38,-76,-78,-31,-42,-15,-51,12,-24,12,-10,-210,-9]);
+    panel(pearl,[-114,-53,-76,-78,-37,-48,-79,-67,-88,-54,-86,-61]);
+    panel(blue,[-181,-13,-123,-46,-137,-29,-74,-62,-84,-42,-57,-52,-12,-22,13,-14]);
+    box(red,-213,-26,226,15);box(amber,-213,-11,226,5);
+    for (const x of [-197,-174]) rule(ink,3.4,x,-91,x,-1);
+    for(let i=0;i<6;i++)rule("#9daeb8",2.6,-197,-81+i*14,-174,-81+i*14);
+    for (const x of [-158,-122,-39]) {
+      box(ink,x,-81,29,13,2);box("#93bfc5",x+2,-79,24,8,1);
+      box("#264156",x+9,-79,17,8);
     }
+    box(ink,-161,-58,77,29,2);ctx.fillStyle=pearl;ctx.font="italic 900 18px Arial,sans-serif";
+    ctx.textBaseline="middle";ctx.fillText("POLAR",-156,-42);
+    box(amber,-92,-53,4,20);
+    // Cab and crease through the belt line.
+    panel(pearl,[34,-100,121,-100,136,-91,168,-47,171,19,34,21],5);
+    panel(amber,[36,-44,166,-44,169,13,35,14]);
+    panel(red,[36,-30,163,-30,168,17,36,12]);
+    panel(ink,[43,-93,118,-93,130,-83,151,-52,43,-49]);
+    panel(blue,[62,-89,114,-89,139,-55,62,-54]);
+    panel("#99c9cd",[69,-89,97,-89,72,-54,64,-54]);
+    rule("#6b92a3",4,51,-87,51,-55);rule(ink,3.5,119,-92,139,-53);
+    box(ink,134,-69,18,15,3);box("#899dac",137,-67,12,4,1);
+    rule(ink,2,42,-46,42,14,119,14,126,-45);
+    box(pearl,53,-41,50,38,2);ctx.fillStyle = ink;ctx.font = "italic 900 32px Arial,sans-serif";
+    ctx.fillText("88",58,-20);
+    box(ink,107,-41,12,4,1);box(ink,146,-38,25,47,2);
+    for(let j=0;j<4;j++)box("#92a4ae",149,-36+5*j,21,1);
+    box("#ffbc63",151,-14,20,15,1);box("#fffbe0",156,-12,15,10,1);
+    box(ink,157,10,38,17,3);box("#8b98a2",162,12,30,4,1);box(red,169,18,13,6,1);
+    box("#e84c24",-220,-3,8,15,1);
+    // Protective wheel arches, chrome stack and beacon rack.
+    for (const x of [-135,-20,135]) {
+      panel(ink,[x-60,28,x-58,2,x-35,-22,x+24,-22,x+55,4,x+59,28]);
+      rule("#617a89",4,x-58,15,x-54,2,x-33,-19,x+23,-19,x+54,5);
+      rule(pearl,1.5,x-34,-22,x+24,-22,x+53,2);
+    }
+    rule(ink,10,20,3,20,-129);rule("#8699a8",3,22,-10,22,-127);box(ink,13,-131,14,5,2);
+    rule(ink,1.7,48,-102,34,-145);box(ink,43,-106,82,6,1);
+    for(let j=0;j<4;j++)box(amber,50+j*19,-107,12,5,1);
     ctx.restore();
-
-    // hazard stripe + polar band
-    ctx.fillStyle = "rgba(240,177,94,.8)";
-    ctx.fillRect(-2.1, -0.22, 2.3, 0.07);
-    ctx.fillStyle = "rgba(235,99,58,.85)";
-    ctx.fillRect(-2.1, -0.1, 0.55, 0.1);
-    ctx.fillRect(-1.55, -0.1, 0.55, 0.1);
-    ctx.fillRect(-1.0, -0.1, 0.55, 0.1);
-    ctx.fillRect(-0.45, -0.1, 0.55, 0.1);
-
-    ctx.fillStyle = "rgba(244,232,210,.62)";
-    ctx.font = '600 0.2px "Barlow Condensed", sans-serif';
-    ctx.textAlign = "left";
-    ctx.textBaseline = "middle";
-    ctx.fillText("POLAR HAULER", -2.0, -0.52);
-    ctx.fillStyle = "rgba(244,232,210,.3)";
-    ctx.font = '500 0.115px "IBM Plex Mono", monospace';
-    ctx.fillText("6×6 · ARCTIC SPEC", -2.0, -0.65);
-
-    // cab
-    const cab = ctx.createLinearGradient(0, -1.02, 0, 0.22);
-    cab.addColorStop(0, "#f0e7d1");
-    cab.addColorStop(0.55, "#d7c6a2");
-    cab.addColorStop(1, "#ab8e65");
-    ctx.beginPath();
-    ctx.moveTo(0.34, -1.0);
-    ctx.lineTo(1.2, -1.0);
-    ctx.quadraticCurveTo(1.32, -1.0, 1.4, -0.9);
-    ctx.lineTo(1.68, -0.5);
-    ctx.lineTo(1.72, 0.2);
-    ctx.lineTo(0.34, 0.22);
-    ctx.closePath();
-    ctx.fillStyle = cab;
-    ctx.fill();
-    ctx.strokeStyle = "rgba(10,23,17,.9)";
-    ctx.lineWidth = 0.05;
-    ctx.lineJoin = "round";
-    ctx.stroke();
-
-    // windshield
-    ctx.fillStyle = "#173732";
-    ctx.strokeStyle = "rgba(12,28,22,.8)";
-    ctx.lineWidth = 0.03;
-    ctx.beginPath();
-    ctx.moveTo(0.6, -0.9);
-    ctx.lineTo(1.12, -0.9);
-    ctx.quadraticCurveTo(1.2, -0.88, 1.24, -0.79);
-    ctx.lineTo(1.38, -0.53);
-    ctx.lineTo(0.6, -0.5);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = "rgba(244,232,210,.16)";
-    ctx.beginPath();
-    ctx.moveTo(0.68, -0.85);
-    ctx.lineTo(1.02, -0.85);
-    ctx.lineTo(0.82, -0.55);
-    ctx.lineTo(0.66, -0.55);
-    ctx.closePath();
-    ctx.fill();
-
-    // side window
-    ctx.fillStyle = "#173732";
-    ctx.beginPath();
-    ctx.moveTo(0.43, -0.88);
-    ctx.lineTo(0.53, -0.88);
-    ctx.lineTo(0.53, -0.54);
-    ctx.lineTo(0.43, -0.54);
-    ctx.closePath();
-    ctx.fill();
-
-    // door seam + handle + number
-    ctx.strokeStyle = "rgba(20,36,28,.55)";
-    ctx.lineWidth = 0.025;
-    ctx.beginPath();
-    ctx.moveTo(0.4, -0.5);
-    ctx.lineTo(0.4, 0.2);
-    ctx.moveTo(1.44, -0.5);
-    ctx.lineTo(1.44, 0.2);
-    ctx.stroke();
-    ctx.fillStyle = "#263c31";
-    ctx.fillRect(1.28, -0.4, 0.11, 0.035);
-
-    // big door number 88
-    ctx.fillStyle = "rgba(20,38,29,.85)";
-    ctx.font = '700 0.46px "Barlow Condensed", sans-serif';
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText("88", 0.98, -0.27);
-    ctx.fillStyle = "rgba(235,99,58,.9)";
-    ctx.fillRect(0.62, -0.15, 0.72, 0.045);
-
-    // grille / bumper / lights
-    ctx.fillStyle = "#1c2c23";
-    ctx.fillRect(1.53, -0.35, 0.18, 0.44);
-    ctx.strokeStyle = "rgba(244,232,210,.22)";
-    ctx.lineWidth = 0.018;
-    for (let i = 0; i < 4; i++) {
-      const y = -0.3 + i * 0.075;
-      ctx.beginPath();
-      ctx.moveTo(1.55, y);
-      ctx.lineTo(1.69, y);
-      ctx.stroke();
-    }
-    ctx.fillStyle = "#24362c";
-    roundRect(ctx, 1.55, 0.13, 0.38, 0.16, 0.03);
-    ctx.fill();
-    ctx.fillStyle = "#ffe4a5";
-    ctx.beginPath();
-    ctx.ellipse(1.62, -0.05, 0.075, 0.1, 0, 0, TAU);
-    ctx.fill();
-    ctx.fillStyle = "rgba(255,226,160,.28)";
-    ctx.beginPath();
-    ctx.ellipse(1.62, -0.05, 0.16, 0.2, 0, 0, TAU);
-    ctx.fill();
-    ctx.fillStyle = "#bf3c28";
-    ctx.fillRect(1.62, 0.16, 0.12, 0.07);
-    ctx.fillStyle = "#bf3c28";
-    ctx.fillRect(-2.14, 0.04, 0.1, 0.1);
-
-    // exhaust stack behind the cab
-    ctx.strokeStyle = "#2a3b31";
-    ctx.lineWidth = 0.09;
-    ctx.lineCap = "round";
-    ctx.beginPath();
-    ctx.moveTo(0.2, -0.72);
-    ctx.lineTo(0.2, -1.28);
-    ctx.stroke();
-    ctx.strokeStyle = "rgba(244,232,210,.2)";
-    ctx.lineWidth = 0.025;
-    ctx.beginPath();
-    ctx.moveTo(0.24, -0.74);
-    ctx.lineTo(0.24, -1.24);
-    ctx.stroke();
-    ctx.fillStyle = "#1a2921";
-    ctx.beginPath();
-    ctx.ellipse(0.2, -1.29, 0.06, 0.028, 0, 0, TAU);
-    ctx.fill();
-
-    // fuel tank slung under the chassis
-    ctx.fillStyle = "#566f62";
-    roundRect(ctx, -0.66, 0.14, 0.56, 0.2, 0.09);
-    ctx.fill();
-    ctx.strokeStyle = "rgba(10,22,16,.7)";
-    ctx.lineWidth = 0.02;
-    ctx.stroke();
-    ctx.strokeStyle = "rgba(244,232,210,.3)";
-    ctx.beginPath();
-    ctx.moveTo(-0.6, 0.24);
-    ctx.lineTo(-0.16, 0.24);
-    ctx.stroke();
-
-    // fender arcs over every axle
-    ctx.save();
-    ctx.strokeStyle = "rgba(20,38,29,.8)";
-    ctx.lineWidth = 0.06;
-    for (let i = 0; i < 3; i++) {
-      const x = [-1.35, -0.2, 1.35][i]!;
-      ctx.beginPath();
-      ctx.arc(x, 0.3, 0.64, Math.PI * 1.06, Math.PI * 1.94);
-      ctx.stroke();
-    }
-    ctx.restore();
-
-    // antenna
-    ctx.strokeStyle = "rgba(15,27,21,.7)";
-    ctx.lineWidth = 0.018;
-    ctx.beginPath();
-    ctx.moveTo(0.5, -0.98);
-    ctx.lineTo(0.38, -1.5);
-    ctx.stroke();
   }
 
   /* ---------- helpers ---------- */

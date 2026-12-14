@@ -1,19 +1,27 @@
 import {
+  AIR_CONTROL_FULL_HEIGHT,
+  AIR_CONTROL_GAIN,
   AIR_DAMPING,
   BRAKE,
+  BUMP_STOP,
+  CREST_REBOUND_ACCEL,
   DAMPER,
   DUAL_PEDAL_DAMPING,
   GRAVITY,
   GROUND_DAMPING,
+  LOAD_BIAS,
+  LOW_GEAR_GAIN,
   MAX_SOLVER_SPEED,
   MAX_VERTICAL_SPEED,
   NITRO_SPEED_MULT,
   NITRO_THRUST,
+  REBOUND_DAMPING,
   REVERSE_DRAG,
   REVERSE_ENGAGE_SPEED,
   REVERSE_THRUST,
   SPRING,
   START_X,
+  SUSPENSION_TRAVEL,
 } from "../constants";
 import type {
   BodyImpact,
@@ -25,7 +33,7 @@ import type {
   VehicleStats,
   Vec2,
 } from "../types";
-import { clamp } from "../utils";
+import { clamp, lerp, smoothstep } from "../utils";
 import { surfaceAt, updraftAt } from "./biomes";
 import { heightAt, slopeAt } from "./terrain";
 
@@ -52,6 +60,7 @@ function createCarState(config: VehicleConfig): CarState {
     vy: 0,
     omega: 0,
     wheelSpin: new Array<number>(wheels).fill(0),
+    wheelCompression: new Array<number>(wheels).fill(0),
     contact: new Array<boolean>(wheels).fill(false),
     wheelWorld: Array.from({ length: wheels }, () => ({ x: 0, y: 0 })),
     contactCount: 0,
@@ -72,6 +81,8 @@ export class VehiclePhysics {
   private bodyGrounded = false;
   private reverseMode = false;
   private brakeWasHeld = false;
+  private carriedThrottle = false;
+  private preload = 0;
 
   constructor(config: VehicleConfig) {
     this.config = config;
@@ -90,11 +101,10 @@ export class VehiclePhysics {
     const wheelCountChanged =
       config.wheelPositions.length !== this.config.wheelPositions.length;
     this.config = config;
-    this.bodyGrounded = false;
-    this.reverseMode = false;
-    this.brakeWasHeld = false;
+    this.resetDynamics();
     if (wheelCountChanged) {
       this.car.wheelSpin = new Array<number>(config.wheelPositions.length).fill(0);
+      this.car.wheelCompression = new Array<number>(config.wheelPositions.length).fill(0);
       this.car.contact = new Array<boolean>(config.wheelPositions.length).fill(
         false,
       );
@@ -188,22 +198,42 @@ export class VehiclePhysics {
     car.contactCount = 0;
     car.crashed = false;
     car.crashTimer = 0;
+    this.resetDynamics();
+    this.updateWheelWorld(false);
+  }
+
+  private resetDynamics(): void {
     this.bodyGrounded = false;
     this.reverseMode = false;
     this.brakeWasHeld = false;
-    this.updateWheelWorld();
+    this.carriedThrottle = false;
+    this.preload = 0;
+    this.car.wheelCompression.fill(0);
   }
 
-  private updateWheelWorld(): void {
+  private updateWheelWorld(seatTires: boolean): void {
     const car = this.car;
     const config = this.config;
     const c = Math.cos(car.angle);
     const s = Math.sin(car.angle);
     for (let i = 0; i < config.wheelPositions.length; i++) {
       const lx = config.wheelPositions[i]!;
-      const ly = config.wheelLocalY;
-      car.wheelWorld[i]!.x = car.x + lx * c - ly * s;
-      car.wheelWorld[i]!.y = car.y + lx * s + ly * c;
+      const wx = car.x + lx * c - config.wheelLocalY * s;
+      const wy = car.y + lx * s + config.wheelLocalY * c;
+      let travel = 0;
+      if (seatTires) {
+        // Project the hub onto the contact plane along the local strut. Sample
+        // after integration so wheel positions and the rendered pose agree.
+        const slope = slopeAt(wx);
+        const alignment = c + slope * s;
+        if (alignment > 0) {
+          const depth = wy - heightAt(wx) + config.wheelRadius * Math.sqrt(1 + slope * slope);
+          travel = clamp(depth / alignment, 0, SUSPENSION_TRAVEL);
+        }
+      }
+      car.wheelCompression[i] = travel;
+      car.wheelWorld[i]!.x = wx + travel * s;
+      car.wheelWorld[i]!.y = wy - travel * c;
     }
   }
 
@@ -238,6 +268,14 @@ export class VehiclePhysics {
     const wasWheelGrounded = car.contactCount > 0;
     const wasGrounded = wasWheelGrounded || this.bodyGrounded;
     const impacts: BodyImpact[] = [];
+    if (!(dt > 0)) {
+      return {
+        wasGrounded, grounded: wasGrounded, wasWheelGrounded, wheelGrounded: wasWheelGrounded,
+        bodyContact: this.bodyGrounded, crashed: false, landingSpeed: 0, impacts,
+      };
+    }
+    let landingSpeed = 0;
+    let support = 0;
 
     // The brake pedal doubles as reverse: braking at speed only slows the car,
     // and a fresh press at a crawl engages reverse. Releasing the pedal, or
@@ -261,6 +299,10 @@ export class VehiclePhysics {
     const wheelRadius = config.wheelRadius;
     const throttle = input.canDrive && input.throttle && !input.brake && !car.crashed;
     const boosting = throttle && modifiers.nitro;
+    // Use the previous settled travel to bias some drive torque toward loaded
+    // tires. Brake and coasting resistance retain their per-axle shares.
+    let totalTravel = 0;
+    for (const travel of car.wheelCompression) totalTravel += travel;
 
     for (let i = 0; i < wheelCount; i++) {
       const lx = config.wheelPositions[i]!;
@@ -282,29 +324,27 @@ export class VehiclePhysics {
       const vt = pvx * tx + pvy * ty;
       const pen = (wy - gy) * norm + wheelRadius;
 
-      car.wheelWorld[i]!.x = wx;
-      car.wheelWorld[i]!.y = wy;
       car.contact[i] = pen > 0;
-
-      const share = config.wheelShares[i] ?? 1 / wheelCount;
-      const surface = surfaceAt(wx, stats.gripFactor);
 
       if (pen > 0) {
         car.contactCount++;
-        const compression = Math.min(pen, 0.7);
-        let fn =
-          SPRING * stats.springFactor * compression -
-          DAMPER * stats.damperFactor * vn;
-        fn = clamp(fn, 0, SPRING_FORCE_CAP);
+        if (!wasWheelGrounded) landingSpeed = Math.max(landingSpeed, -vn);
+        const share = config.wheelShares[i] ?? 1 / wheelCount;
+        const surface = surfaceAt(wx, stats.gripFactor);
+        const compression = Math.min(pen, SUSPENSION_TRAVEL);
+        const bump = Math.max(0, pen - SUSPENSION_TRAVEL * 0.55);
+        const spring = SPRING * stats.springFactor * compression + BUMP_STOP * bump;
+        const damping = DAMPER * stats.damperFactor * (vn > 0 ? REBOUND_DAMPING : 1);
+        const fn = clamp(spring - damping * vn, 0, SPRING_FORCE_CAP);
+        support += fn;
         ax += (nx * fn) / config.mass;
         ay += (ny * fn) / config.mass;
         alpha += (rx * ny * fn - ry * nx * fn) / config.inertia;
 
         let ft = 0;
         if (throttle) {
-          // Smooth engine torque curve: 100% pull at low/mid speed for steep
-          // climbs, tapering smoothly past the rig's rated cruise speed so
-          // downhill gravity & nitro momentum never slam into a hard speed wall.
+          // First gear pulls harder at low speed. Taper above rated cruise
+          // without clamping downhill or nitro momentum.
           const driveLimit =
             config.topSpeed *
             stats.topSpeedFactor *
@@ -315,7 +355,10 @@ export class VehiclePhysics {
             1,
           );
           const boost = boosting ? NITRO_THRUST : 1;
-          ft += config.engineBase * stats.engineFactor * share * boost * driveGain;
+          const gear = 1 + LOW_GEAR_GAIN * (1 - smoothstep(6, 21, vt));
+          const loadShare = totalTravel > 0 ? car.wheelCompression[i]! / totalTravel : share;
+          const driveShare = share * (1 - LOAD_BIAS) + loadShare * LOAD_BIAS;
+          ft += config.engineBase * stats.engineFactor * driveShare * boost * driveGain * gear;
         }
         if (input.brake) {
           // Reverse gear is engine-driven: a dry tank leaves only the brakes.
@@ -347,15 +390,16 @@ export class VehiclePhysics {
           ft -= Math.sign(vt) * config.mass * Math.min(decel, stopDecel) * share;
         }
         const traction = fn * 1.45 * stats.gripFactor * surface.grip;
+        const slip = throttle && ft > 0 ? Math.max(0, 1 - traction / ft) : 0;
         ft = clamp(ft, -traction, traction);
         ax += (tx * ft) / config.mass;
         ay += (ty * ft) / config.mass;
-        alpha += ((rx * ty - ry * tx) * ft * 0.38) / config.inertia;
+        // Drive through the tire patch, producing rear squat and brake dive.
+        const momentArm = rx * ty - ry * tx - wheelRadius + compression;
+        alpha += (momentArm * ft * 0.34) / config.inertia;
 
         const brakingHard = input.brake && !this.reverseMode && Math.abs(vt) > 0.8;
-        car.wheelSpin[i]! +=
-          ((vt * (brakingHard ? 0.35 : 1)) / wheelRadius) * dt +
-          (throttle ? 7.5 * dt : 0);
+        car.wheelSpin[i]! += ((vt * (brakingHard ? 0.35 : 1)) / wheelRadius + slip * 14) * dt;
       } else {
         const airSpin =
           input.canDrive && input.gasHeld && !input.brakeHeld
@@ -415,18 +459,43 @@ export class VehiclePhysics {
     const wheelGrounded = car.contactCount > 0;
     const grounded = wheelGrounded || bodyContact;
 
-    if (!grounded && !car.crashed) {
-      // Running dry leaves only a faint weight-shift authority.
-      const airTorque = input.canDrive ? config.rotTorque : 0.95;
-      if (input.gasHeld && !input.brakeHeld) alpha -= airTorque;
-      if (input.brakeHeld && !input.gasHeld) alpha += airTorque;
-      if (input.gasHeld && input.brakeHeld) {
-        // Both pedals in the air: attitude stabiliser.
-        alpha -= car.omega * DUAL_PEDAL_DAMPING;
-      } else {
-        alpha -= car.omega * AIR_DAMPING;
-      }
+    // A sustained compression loads the struts. Under power the unloaded
+    // shoulder can then kick the chassis up through the remaining travel.
+    // Require a planted approach so a landing cannot feed a second bounce.
+    const load = support / (config.mass * GRAVITY);
+    if (!throttle || !wheelGrounded || bodyContact || !wasWheelGrounded || load > 3.5) {
+      this.preload = 0;
     } else {
+      const charge = smoothstep(1.25, 2, load) * smoothstep(14, 22, car.vx);
+      this.preload += (charge - this.preload) * (1 - Math.exp(-dt * 6));
+      if (load < 1 && this.preload > 0.1) {
+        const speedGain = 1 - 0.85 * smoothstep(23.5, 30, car.vx);
+        const rebound = CREST_REBOUND_ACCEL * smoothstep(0.1, 0.36, this.preload)
+          * (1 - smoothstep(0, 1, load)) * speedGain;
+        ax += sinA * rebound;
+        ay -= cosA * rebound;
+      }
+    }
+
+    if (!grounded && !car.crashed) {
+      // Carrying gas over a lip gives a small nose lift on shallow hops. A
+      // deliberate tap responds immediately. On a high jump there is room
+      // for a full rotation, with counter-steer and both pedals to arrest it.
+      if (!input.gasHeld || input.brakeHeld) this.carriedThrottle = false;
+      const pitch = Number(input.brakeHeld) - Number(input.gasHeld);
+      if (pitch) {
+        const clearance = heightAt(car.x) - car.y - config.wheelLocalY - wheelRadius;
+        const highJump = smoothstep(0.45, AIR_CONTROL_FULL_HEIGHT, clearance);
+        const counter = pitch * car.omega < 0;
+        const gain = this.carriedThrottle
+          ? lerp(0.15, 2, highJump)
+          : lerp(AIR_CONTROL_GAIN, 2, counter ? 0 : highJump);
+        const torque = input.canDrive ? config.rotTorque * gain * (counter ? 1.25 : 1) : 0.95;
+        alpha += pitch * torque;
+      }
+      alpha -= car.omega * (input.gasHeld && input.brakeHeld ? DUAL_PEDAL_DAMPING : AIR_DAMPING);
+    } else {
+      this.carriedThrottle = throttle;
       alpha -= car.omega * GROUND_DAMPING;
     }
 
@@ -469,6 +538,7 @@ export class VehiclePhysics {
       }
     }
 
+    this.updateWheelWorld(true);
     this.bodyGrounded = bodyContact;
 
     return {
@@ -476,6 +546,7 @@ export class VehiclePhysics {
       grounded,
       wasWheelGrounded,
       wheelGrounded,
+      landingSpeed,
       bodyContact,
       crashed,
       impacts,

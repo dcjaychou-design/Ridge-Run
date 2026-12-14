@@ -1,3 +1,5 @@
+import { STAGE_LENGTH } from "../constants";
+import { stageInfoAt } from "../physics/biomes";
 import type { RunResult } from "../types";
 import { byId } from "./dom";
 
@@ -17,7 +19,7 @@ function notifyStackListeners(): void {
 
 function focusables(root: HTMLElement): HTMLElement[] {
   const nodes = root.querySelectorAll<HTMLElement>(
-    'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    'button:not([disabled]), summary, [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
   );
   return Array.from(nodes).filter(
     (node) => node.offsetParent !== null || node === document.activeElement,
@@ -68,6 +70,7 @@ export function openOverlay(node: HTMLElement, focusTarget?: HTMLElement): void 
   notifyStackListeners();
   if (focusTarget) {
     window.setTimeout(() => {
+      if (topOverlay() !== node) return;
       try {
         focusTarget.focus({ preventScroll: true });
       } catch (_) {
@@ -132,6 +135,8 @@ export class Overlays {
   private readonly overTitle = byId("overTitle");
   private readonly overCopy = byId("overCopy");
   private readonly resultRunStatus = byId("resultRunStatus");
+  private readonly sectorDistance = byId("sectorDistance");
+  private readonly sectorTrack = byId("sectorTrack");
   private readonly resultDistance = byId("resultDistance");
   private readonly resultCoins = byId("resultCoins");
   private readonly resultBest = byId("resultBest");
@@ -155,6 +160,7 @@ export class Overlays {
     this.pauseDistance.innerHTML = `${Math.floor(snapshot.distance)}<small>m</small>`;
     this.pauseCoins.textContent = String(snapshot.coins);
     this.pauseFuel.innerHTML = `${snapshot.fuelPercent}<small>%</small>`;
+    byId("pauseSheet").scrollTop = 0;
     openOverlay(this.pause, this.resumeBtn);
   }
 
@@ -163,6 +169,11 @@ export class Overlays {
   }
 
   showResult(result: RunResult): void {
+    const progress = result.distance % STAGE_LENGTH;
+    const remaining = STAGE_LENGTH - progress;
+    const next = stageInfoAt(result.distance + remaining);
+    this.sectorDistance.textContent = `距${next.name}还有 ${remaining} m`;
+    this.sectorTrack.style.transform = `scaleX(${progress / STAGE_LENGTH})`;
     this.resultDistance.innerHTML = `${result.distance}<small>m</small>`;
     this.resultCoins.textContent = String(result.coins);
     this.resultBest.innerHTML = `${result.best}<small>m</small>`;
@@ -175,7 +186,7 @@ export class Overlays {
     const cause = result.reason === "fuel" ? "燃油耗尽" : "翻车";
     this.resultRunStatus.textContent = `${cause} · ${rescue}`;
 
-    const achieved = result.record || result.challengeWin || result.dailyRecord;
+    const achieved = result.mode !== "standard" && (result.record || result.challengeWin || result.dailyRecord);
     this.overTitle.classList.toggle(
       "is-long",
       result.mode === "challenge" && result.challengeWin,
@@ -217,23 +228,16 @@ export class Overlays {
           ? `今日最佳刷新至 ${result.best}m。明日 UTC 零点，新的山脊会重新生成。`
           : "今日试炼成绩已记录。明日 UTC 零点，新的种子与官方车型会重新抽取。";
       }
-    } else if (result.reason === "crash") {
-      this.overTitle.textContent = "翻车出局";
-      if (result.rescueUsed) {
-        this.overCopy.textContent = result.record
-          ? "救援已用完，第二次翻覆终止了本程——但山脊记住了你的新纪录！"
-          : "山脊救援已经用完，第二次翻覆终止了本程。留一点余量给下一个坡。";
-      } else {
-        this.overCopy.textContent = result.record
-          ? "虽然失控翻覆，但山脊记住了你的新纪录！"
-          : "车身失控翻覆。稳住重心，下一程冲得更远。";
-      }
     } else {
-      this.overTitle.textContent = "油箱见底";
-      this.overCopy.textContent = result.record
-        ? "山脊替你记下了这一程。新的个人纪录，已经在路上。"
-        : "山脊替你收下了这一程。下一次，把发车点甩得更远。";
+      this.overTitle.textContent = result.record ? "新的个人纪录" :
+        result.reason === "crash" ? "翻车出局" : "油箱见底";
+      const target = result.record ? "下次出发，挑战自己的幽灵。" :
+        `再跑 ${Math.max(1, result.best - result.distance + 1)} 米就能刷新纪录。`;
+      const tip = result.reason === "crash" ? "腾空时双踏板同按，能稳住旋转。" :
+        "下坡松开油门滑行，连续完美落地还能补油。";
+      this.overCopy.textContent = `${target}${tip}`;
     }
+    byId("resultSheet").scrollTop = 0;
     openOverlay(this.over, this.againBtn);
   }
 

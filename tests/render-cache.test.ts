@@ -54,6 +54,30 @@ test("biome fades spread scenery raster jobs across frames after warmup", () => 
   } finally { h.restore(); }
 });
 
+test("menu preview, restart and still exports refresh every stale layer on the first paint", () => {
+  const h = sceneryHarness();
+  try {
+    h.rc.showcase = true;
+    for (const distance of [250, 1750, 1250]) {
+      h.rc.stage = stageInfoAt(distance);
+      h.rc.palette = biomePaletteAt(distance);
+      const last = h.paints;
+      h.renderer.draw(h.rc, 0);
+      assert.equal(h.paints - last, 4);
+      h.renderer.draw(h.rc, 0);
+      assert.equal(h.paints - last, 4, "idle title reuses the refreshed artwork");
+    }
+    h.rc.showcase = false;
+    h.rc.still = true;
+    h.rc.palette = biomePaletteAt(0);
+    h.renderer.draw(h.rc, 0);
+    assert.equal(h.paints, 16);
+    h.rc.palette = biomePaletteAt(1800);
+    h.renderer.draw(h.rc, 0);
+    assert.equal(h.paints, 20);
+  } finally { h.restore(); }
+});
+
 test("slow aurora animation reuses its light field between samples", () => {
   const original = globalThis.document;
   let rasterBlits = 0;

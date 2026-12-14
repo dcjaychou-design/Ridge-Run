@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#081511">
+<meta name="theme-color" content="#122138">
 <meta name="description" content="纯前端无尽爬坡竞速游戏：在晨雾松林、高寒冰川、赤岩峡谷与极夜山巅间冲刺，支持 PB / 好友幽灵同屏竞速、每日试炼、战书挑战与 1200×630 战术战报。">
 <meta property="og:type" content="website">
 <meta property="og:locale" content="zh_CN">
@@ -17,7 +17,7 @@
 <link rel="manifest" href="./manifest.webmanifest">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500&family=Noto+Sans+SC:wght@400;500;700;900&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&family=Noto+Sans+SC:wght@500;700;900&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
 <link rel="stylesheet" href="/src/style.css">
 <link rel="stylesheet" href="/src/polish.css">
 </head>
@@ -30,19 +30,11 @@
   <div class="impact-frame" id="impactFrame" aria-hidden="true"></div>
 
   <header class="hud is-hidden" id="hud" aria-label="行车信息">
-    <div class="brand" aria-hidden="true">
-      <svg class="brand-mark" viewBox="0 0 32 32" fill="none">
-        <path d="M3 24.5 12.7 7l4.5 8.1L21.3 7 29 24.5H3Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>
-        <path d="M12.1 24.5 16.8 16l4.8 8.5" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" opacity=".48"/>
-      </svg>
-      <span class="brand-copy"><strong>RIDGE RUN</strong><small>山脊冲刺</small></span>
-    </div>
-
     <div class="distance-block">
-      <span class="micro">已行进</span>
+      <span class="stage-chip" id="stageChip">STAGE 01 · 晨雾松林</span>
       <div class="distance-line"><span class="distance-value" id="distanceValue">0</span><span class="distance-unit">m</span></div>
       <span class="best-line">最佳 <b id="bestHud">0</b> m</span>
-      <span class="stage-chip" id="stageChip"><b>STAGE 01 · 晨雾松林</b></span>
+      <div class="leg-line" aria-hidden="true"><b id="legProgress"></b></div>
       <span class="mode-chip" id="modeChip" hidden></span>
     </div>
 
@@ -93,7 +85,7 @@
   </header>
 
   <div class="speedo is-hidden" id="speedo" aria-hidden="true">
-    <span class="speed-label">SPEED</span>
+    <span class="speed-label" id="driveGear">N</span>
     <div class="speed-read"><span class="speed-value" id="speedValue">0</span><span class="speed-unit">KM/H</span></div>
     <div class="speed-track"><div class="speed-fill" id="speedFill"></div></div>
   </div>
@@ -102,46 +94,59 @@
 
   <div class="controls is-hidden" id="controls" aria-label="驾驶控制">
     <button class="pedal pedal--brake" id="brakeBtn" type="button" aria-label="刹车或倒车">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5 8 12l7 7"/></svg>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5 5 12l7 7M20 5l-7 7 7 7"/></svg>
       <span class="pedal-label">刹车</span>
       <span class="pedal-key">A / ←</span>
     </button>
     <button class="pedal pedal--gas" id="gasBtn" type="button" aria-label="油门">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 5 7 7-7 7m8-14 7 7-7 7"/></svg>
       <span class="pedal-label">油门</span>
       <span class="pedal-key">D / →</span>
     </button>
   </div>
 
   <section class="intro" id="intro" aria-labelledby="gameTitle">
-    <div class="intro-top">
-      <div class="stamp"><span class="stamp-dot" aria-hidden="true"></span><span>阿尔卑斯试炼道<span class="stamp-extra"> · 无尽赛段</span></span></div>
-      <div class="intro-tools">
-        <button class="notice-btn" id="noticeBtn" type="button" aria-haspopup="dialog" aria-controls="noticeOverlay" title="山脊公报（快捷键 N）">
-          <span class="notice-btn-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24">
-              <path d="M6 16.6h12l-1.7-2.5v-4a4.3 4.3 0 0 0-8.6 0v4L6 16.6Z"/>
-              <path d="M10 19.1a2.1 2.1 0 0 0 4 0"/>
-            </svg>
-          </span>
-          <span class="notice-btn-copy"><strong>山脊公报</strong><small id="noticeVersion">v3.1.0</small></span>
+    <div class="top-bar">
+      <div class="career">
+        <div class="record" title="个人最佳距离">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4H3v2c0 4 2 6 6 6m8-8h4v2c0 4-2 6-6 6M12 15v5m-5 1h10"/><path fill="currentColor" d="M6.5 3h11v5c0 4-2.5 7-5.5 7s-5.5-3-5.5-7Z"/></svg>
+          <span>个人最佳</span><strong id="introBest">0</strong><small>m</small>
+        </div>
+        <div class="home-balance" title="累计金币"><span class="coin-mark" aria-hidden="true"></span><b id="homeCoinsValue">0</b><span class="sr-only">金币</span></div>
+      </div>
+      <div class="top-actions">
+        <button class="tool" id="noticeBtn" type="button" aria-haspopup="dialog" aria-controls="noticeOverlay" title="山脊公报 (N)">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17h16l-2-4V9a6 6 0 0 0-12 0v4zM10 20a2.4 2.4 0 0 0 4 0M12 2V1"/></svg>
           <span class="notice-dot" id="noticeDot" hidden></span>
         </button>
-        <div class="record is-empty"><span>个人最佳距离</span><strong id="introBest" class="is-empty">尚无</strong><small>M</small></div>
+        <button class="tool" id="homeMuteBtn" type="button" aria-label="静音" title="声音 (M)" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l5-4v14l-5-4H3Z"/><path class="waves" d="M15.5 8.6a5 5 0 0 1 0 6.8M18.4 5.5a9 9 0 0 1 0 13"/><path class="mute-slash" d="m16 10 5 5m0-5-5 5"/></svg>
+        </button>
+        <button class="tool" id="settingsBtn" type="button" aria-label="驾驶设置" title="驾驶设置" aria-haspopup="dialog">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m10 2-.6 2.4-2.1 1.2-2.4-.7-2 3.5 1.8 1.8v3.4l-1.8 1.9 2 3.5 2.5-.8 2 1.2.6 2.5h4l.6-2.5 2-1.2 2.5.8 2-3.5-1.8-1.9v-3.4l1.8-1.8-2-3.5-2.4.7-2.1-1.2L14 2Z"/><circle cx="12" cy="12" r="3.4"/></svg>
+        </button>
       </div>
     </div>
 
-    <div class="landscape-caption" aria-hidden="true">
-      <span class="landscape-index">01 <i></i> THE ALPINE EXPEDITION</span>
-      <strong>山野之间，自由向前。</strong>
-      <span>MISTY PINES / FIRST LIGHT</span>
+    <h1 class="title-lockup" id="gameTitle">
+      <img src="./wordmark.svg" alt="RIDGE RUN" width="409" height="218" draggable="false">
+      <span>山脊冲刺</span>
+    </h1>
+    <div class="launch-menu">
+      <button id="startBtn" type="button" class="ignition" title="Enter 开始 · 按住 D 直接加速发车">
+        <svg class="race-flag" viewBox="0 0 32 32" aria-hidden="true"><path d="M7 3 3 29M7 5c8-5 13 4 23 0l-2 15c-10 4-15-5-23 0Z"/><path stroke="none" fill="currentColor" d="M7 5q3-2 6-1l-.6 5-6 .8Zm11 0 6 1-.6 5-6-1Zm-5.6 4 5 1-.7 5-5-1Zm11 2 6-1-.7 5-6 1ZM5.7 15l6-1-.7 5-6 1Zm11 0 6 1-.7 5-6-1Z"/></svg>
+        <span>开始游戏</span>
+        <svg class="launch-arrows" viewBox="0 0 32 24" aria-hidden="true"><path d="m3 2 9 10-9 10h7l9-10-9-10Zm12 0 9 10-9 10h7l9-10-9-10Z"/></svg>
+      </button>
+      <button class="side-action" id="garageHomeBtn" type="button" title="整备车库 (G)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12 4 10l2-5h12l2 5 2 2v7h-3v-2H5v2H2ZM4 10h16M5 13.5h2m10 0h2M2 9h2m16 0h2"/></svg>整备车库
+      </button>
+      <button class="side-action" id="dailyBtn" type="button" aria-describedby="dailyBtnMeta">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="14" r="8"/><path d="M10 2h4m-2 0v4m6 2 2-2m-1-1 2 2m-9 3v4l3 2"/></svg>每日试炼
+        <small id="dailyBtnMeta" class="hint"></small>
+      </button>
+      <p class="save-status save-status--home" id="homeSaveStatus" role="status" hidden></p>
     </div>
-    <div class="intro-main">
-      <div class="intro-copy">
-        <p class="eyebrow">RIDGE RUN / 逐光而行</p>
-        <h1 class="wordmark" id="gameTitle">山脊<span class="outline">冲刺</span><span class="wordmark-sun" aria-hidden="true"></span></h1>
-        <p class="lede">把油门踩进晨雾里。越过山脊、稳住车身，<br>在燃油见底之前，抵达更远的山峰。</p>
-
         <div class="challenge-banner" id="challengeBanner" hidden>
           <span class="challenge-banner-mark" aria-hidden="true"></span>
           <div class="challenge-banner-copy">
@@ -157,38 +162,44 @@
           </div>
         </div>
 
-        <div class="cta-row">
-          <button class="btn-primary" id="startBtn" type="button">点火出发
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18 18 6M9 6h9v9"/></svg>
-          </button>
-          <button class="btn-ghost garage-entry" id="garageHomeBtn" type="button">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L4 17v3h3l5.3-5.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2-2 2.5-2.5Z"/></svg>
-            整备车库 <kbd>G</kbd>
-          </button>
-          <span class="home-balance" title="累计金币"><span class="coin-mark" aria-hidden="true"></span><b id="homeCoinsValue">0</b><small>金币</small></span>
-          <span class="press-hint">按 ENTER 开始</span>
-        </div>
-        <p class="save-status save-status--home" id="homeSaveStatus" role="status" hidden></p>
+    <footer class="menu-foot">
+      <nav aria-label="赛事中心">
+        <button id="guideBtn" type="button" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h6l3 2 3-2h6v14h-6l-3 2-3-2H3ZM12 7v14"/></svg>驾驶手册</button>
+        <button id="missionsBtn" type="button" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="13" r="9"/><circle cx="11" cy="13" r="5"/><path d="M11 13 20 4m-3 3V4l3-2v3h3l-3 2Z"/></svg>悬赏任务</button>
+        <button id="challengeBtn" type="button" aria-describedby="challengeBtnMeta"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 5h20v14H2ZM2 6l10 8L22 6"/></svg>战书挑战<small id="challengeBtnMeta" class="hint"></small></button>
+      </nav>
+      <div class="tour" aria-label="赛段风景预览">
+        <button id="prevStageBtn" type="button" aria-label="预览上一赛段"><svg viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg></button>
+        <div class="tour-meta" aria-live="polite"><span id="previewStage">STAGE 01</span><b id="previewName">晨雾松林</b></div>
+        <button id="nextStageBtn" type="button" aria-label="预览下一赛段"><svg viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg></button>
+      </div>
+    </footer>
+  </section>
 
-        <div class="mode-row">
-          <button class="mode-card" id="dailyBtn" type="button">
-            <span class="mode-card-kicker">DAILY SEED</span>
-            <span class="mode-card-body">
-              <strong>每日试炼</strong>
-              <small id="dailyBtnMeta">今日试炼 · #07 阿尔卑斯拉力车</small>
-            </span>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18 18 6M9 6h9v9"/></svg>
-          </button>
-          <button class="mode-card" id="challengeBtn" type="button">
-            <span class="mode-card-kicker">RIVAL LINK</span>
-            <span class="mode-card-body">
-              <strong>战书挑战</strong>
-              <small id="challengeBtnMeta">粘贴挑战码 / 导入战报 PNG</small>
-            </span>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18 18 6M9 6h9v9"/></svg>
-          </button>
+  <section class="screen is-hidden" id="pitOverlay" role="dialog" aria-modal="true" aria-labelledby="pitTitle" aria-hidden="true" inert>
+    <div class="modal pit-modal" id="pitSheet">
+      <button class="icon-btn pit-close" id="pitCloseBtn" type="button" aria-label="关闭"><svg viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
+      <p class="eyebrow">Ridge Run</p><h2 id="pitTitle">驾驶手册</h2>
+      <section id="guidePanel" hidden>
+        <p class="modal-copy">沿途拾取油桶和金币，每 500 米换一片风景。预览不改变起点。</p>
+        <div class="pickup-guide">
+          <canvas id="pickupKey" width="800" height="100" aria-label="金币、燃油、氮气和磁铁的赛道图标"></canvas>
+          <span>金币</span><span>燃油</span><span>氮气</span><span>磁铁</span>
         </div>
-
+        <div class="drive-row"><span class="keys"><kbd>D</kbd><kbd>→</kbd></span>右踏板 · 加速，腾空时抬车头</div>
+        <div class="drive-row"><span class="keys"><kbd>A</kbd><kbd>←</kbd></span>左踏板 · 制动，腾空时压车头</div>
+        <div class="drive-row"><span class="keys"><kbd>A</kbd>+<kbd>D</kbd></span>空中同时踩下两个踏板，减慢旋转</div>
+        <div class="drive-row"><span class="keys"><kbd>P</kbd><kbd>M</kbd></span>暂停 / 静音</div>
+        <div class="drive-row"><span class="keys"><kbd>[</kbd><kbd>]</kbd></span>拉近 / 拉远镜头</div>
+        <div class="drive-row"><span class="keys"><kbd>R</kbd>× 2</span>比赛中连按两次重新发车</div>
+        <p class="drive-note">停车后松开再按刹车即可倒车。滑行省油，接地踩油门才会释放氮气。腾空后会显示预计落点，车身与坡面平行时指示线变绿。完美落地攒氮气，连续完美还能回油。油量充足时，每程可自动救援一次。</p>
+      </section>
+      <section id="missionsPanel" hidden>
+        <p class="modal-copy">在一局内完成目标，金币即时入账。已完成的悬赏在下一程轮换。</p>
+        <div class="mission-list" id="missionBoardList"></div>
+      </section>
+      <section id="settingsPanel" hidden>
+        <p class="modal-copy">这里调节比赛的基础视野。竖屏时镜头自动靠近，高速时拉远；行车界面会显示实际可视宽度。</p>
         <div class="fov-panel" aria-label="镜头视野调节">
           <div class="fov-head">
             <span>镜头视野 · CAMERA FOV</span>
@@ -202,42 +213,16 @@
           </div>
         </div>
 
-        <p class="mobile-note">右侧油门 · 左侧刹车 · 腾空时用两只踏板控姿</p>
-      </div>
-
-      <aside class="drive-card" aria-label="驾驶手册与悬赏看板">
-        <div class="drive-manual">
-          <div class="drive-card-head"><span>驾驶手册</span><span>NO. 01</span></div>
-          <div class="drive-rows">
-            <div class="drive-row"><span class="keys"><kbd>A</kbd><kbd>←</kbd></span><span>刹车 / 倒车</span></div>
-            <div class="drive-row"><span class="keys"><kbd>D</kbd><kbd>→</kbd></span><span>油门</span></div>
-            <div class="drive-row"><span class="keys"><kbd>[</kbd><kbd>]</kbd></span><span>镜头拉近 / 拉远</span></div>
-            <div class="drive-row"><span class="keys"><kbd>P</kbd><kbd>M</kbd></span><span>暂停 / 静音</span></div>
-            <div class="drive-row"><span class="keys"><kbd>G</kbd></span><span>整备车库</span></div>
-            <div class="drive-row"><span class="keys"><kbd>N</kbd></span><span>山脊公报</span></div>
-          </div>
-          <p class="drive-note">腾空时油门抬车头、刹车压车头。松油门滑行可省油，接地踩油门才会释放氮气。油量充足时每程可自动救援一次。</p>
-        </div>
-
-        <div class="mission-board" aria-label="悬赏看板">
-          <div class="mission-board-head"><span>悬赏看板</span><span>PIT CONTRACTS</span></div>
-          <div class="mission-list" id="missionBoardList"></div>
-          <p class="mission-board-note">单局达成 · 即时结算 · 赛后轮换</p>
-        </div>
-      </aside>
-    </div>
-
-    <div class="intro-foot">
-      <span>越过眼前的山，去看更远的风景。</span>
-      <span>FOUR BIOMES · ONE ENDLESS JOURNEY</span>
+        <button class="btn-ghost" id="settingsMuteBtn" type="button">声音：开</button>
+      </section>
     </div>
   </section>
 
   <section class="screen is-hidden" id="pauseOverlay" role="dialog" aria-modal="true" aria-labelledby="pauseTitle" aria-hidden="true" inert>
-    <div class="modal">
+    <div class="modal" id="pauseSheet">
       <p class="eyebrow">Stage paused</p>
-      <h2 id="pauseTitle">停在山脊上</h2>
-      <p class="modal-copy">风还在吹，油还在油箱里。继续向上，或者从起点重新出发。</p>
+      <h2 id="pauseTitle">比赛暂停</h2>
+      <p class="modal-copy">调整镜头或查看悬赏，继续时从原处接着跑。</p>
       <div class="stats">
         <div class="stat"><span>当前距离</span><strong id="pauseDistance">0<small>m</small></strong></div>
         <div class="stat"><span>本程获得</span><strong id="pauseCoins">0</strong></div>
@@ -255,12 +240,12 @@
           <button class="fov-reset" id="pauseFovResetBtn" type="button" title="恢复默认 36m">重置</button>
         </div>
       </div>
-      <div class="modal-section">
-        <div class="mission-board-head"><span>进行中的悬赏</span><span>PIT CONTRACTS</span></div>
+      <details class="modal-section next-missions">
+        <summary>进行中的悬赏</summary>
         <div class="mission-list mission-list--compact" id="pauseMissionList"></div>
-      </div>
+      </details>
       <div class="modal-actions">
-        <button class="btn-primary" id="resumeBtn" type="button">继续爬坡
+        <button class="btn-primary" id="resumeBtn" type="button">继续比赛
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
         </button>
         <button class="btn-ghost" id="pauseRestartBtn" type="button">重新开始</button>
@@ -272,11 +257,15 @@
   </section>
 
   <section class="screen is-hidden" id="overOverlay" role="dialog" aria-modal="true" aria-labelledby="overTitle" aria-hidden="true" inert>
-    <div class="modal">
+    <div class="modal" id="resultSheet">
       <p class="eyebrow">Run complete</p>
       <h2 id="overTitle">油箱见底</h2>
       <p class="modal-copy" id="overCopy">山脊替你收下了这一程。下一次，把发车点甩得更远。</p>
-      <p class="result-run-status" id="resultRunStatus"></p>
+      <div class="sector-head">
+        <p class="result-run-status" id="resultRunStatus"></p>
+        <span id="sectorDistance"></span>
+      </div>
+      <div class="leg-line" aria-hidden="true"><b id="sectorTrack"></b></div>
       <div class="record-note" id="newRecord" hidden>新的个人纪录</div>
       <div class="stats">
         <div class="stat"><span>本次距离</span><strong id="resultDistance">0<small>m</small></strong></div>
@@ -290,10 +279,10 @@
         <div class="result-highlight"><span>悬赏收益</span><b id="resultBounty">+0</b></div>
       </div>
 
-      <div class="modal-section">
-        <div class="mission-board-head"><span>下一程悬赏</span><span>PIT CONTRACTS</span></div>
+      <details class="modal-section next-missions">
+        <summary>下一程悬赏</summary>
         <div class="mission-list mission-list--compact" id="resultMissionList"></div>
-      </div>
+      </details>
 
       <div class="modal-actions">
         <button class="btn-primary" id="againBtn" type="button">再跑一程
@@ -357,7 +346,7 @@
     <div class="notice-modal">
       <header class="notice-head">
         <div class="notice-heading">
-          <p class="eyebrow">PIT BULLETIN · 山脊公报</p>
+          <p class="eyebrow">PIT BULLETIN · <small id="noticeVersion">v4.0.0</small></p>
           <h2 id="noticeTitle">山脊公报与更新日志</h2>
         </div>
         <button class="icon-btn notice-close" id="noticeCloseBtn" type="button" aria-label="关闭山脊公报">
@@ -370,7 +359,7 @@
       </div>
       <div class="notice-list" id="noticeList" role="tabpanel" aria-labelledby="noticeTabUpdate" aria-live="polite" tabindex="0"></div>
       <footer class="notice-foot">
-        <span class="notice-foot-note">按版本归档 · 读完自动标记已阅</span>
+        <span class="notice-foot-note">按版本归档 · 打开后标记已阅</span>
         <button class="btn-primary" id="noticeOkBtn" type="button">知道了</button>
       </footer>
     </div>
@@ -399,7 +388,7 @@
         <section class="garage-showcase" aria-label="车辆选择">
           <div class="vehicle-stage">
             <button class="vehicle-arrow" id="vehiclePrevBtn" type="button" aria-label="上一辆车">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5 8 12l7 7"/></svg>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5 5 12l7 7M20 5l-7 7 7 7"/></svg>
             </button>
             <div class="vehicle-preview">
               <canvas id="garagePreview" aria-label="当前车辆预览"></canvas>
@@ -407,7 +396,7 @@
               <span class="preview-tag" id="garageVehicleTag">#07 · ALPINE RALLY</span>
             </div>
             <button class="vehicle-arrow" id="vehicleNextBtn" type="button" aria-label="下一辆车">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 5 7 7-7 7m8-14 7 7-7 7"/></svg>
             </button>
           </div>
 

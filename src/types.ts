@@ -151,6 +151,8 @@ export interface CarState {
   vy: number;
   omega: number;
   wheelSpin: number[];
+  /** Suspension travel, in metres along each local strut, positive in bump. */
+  wheelCompression: number[];
   contact: boolean[];
   wheelWorld: Vec2[];
   contactCount: number;
@@ -184,6 +186,8 @@ export interface PhysicsEvents {
   grounded: boolean;
   wasWheelGrounded: boolean;
   wheelGrounded: boolean;
+  /** Closing speed along the surface normal on first wheel contact (m/s). */
+  landingSpeed?: number;
   bodyContact: boolean;
   crashed: boolean;
   impacts: BodyImpact[];
@@ -251,6 +255,10 @@ export interface RenderContext {
   time: number;
   stage: StageInfo;
   palette: BiomePalette;
+  /** Isolated close-up for the title screen. Never changes the live FOV. */
+  showcase?: boolean;
+  /** A still has no following frame in which to refresh stale scenery. */
+  still?: boolean;
 }
 
 export type ItemType = "coin" | "fuel" | "nitro" | "magnet";

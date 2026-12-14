@@ -20,10 +20,10 @@ export class SkyRenderer {
     if (!this.skyGrad || this.skyGradKey !== skyKey) {
       const g = ctx.createLinearGradient(0, 0, 0, H);
       g.addColorStop(0, p.skyTop);
-      g.addColorStop(0.26, p.skyUpper);
-      g.addColorStop(0.48, p.skyMid);
-      g.addColorStop(0.62, p.skyLow);
-      g.addColorStop(0.75, p.skyHorizon);
+      g.addColorStop(0.14, p.skyUpper);
+      g.addColorStop(0.30, p.skyMid);
+      g.addColorStop(0.43, p.skyLow);
+      g.addColorStop(0.56, p.skyHorizon);
       g.addColorStop(0.88, p.sunCore);
       g.addColorStop(1, p.skyBottom);
       this.skyGrad = g;
@@ -35,8 +35,8 @@ export class SkyRenderer {
     this.drawStars(ctx, W, H, p, rc.time);
     if (p.aurora > 0.02) this.drawAurora(ctx, W, H, rc.time, p.aurora);
     this.drawSun(ctx, W, H, p);
-    this.drawLightShafts(ctx, W, H, p);
-    this.drawClouds(ctx, W, H, rc.time, p);
+    this.drawLightShafts(ctx, W, H, p, rc.time - rc.view.x * 0.075);
+    this.drawClouds(ctx, W, H, rc.time - rc.view.x * 0.05, p);
     this.drawBirds(ctx, W, H, rc.time, p);
   }
 
@@ -123,7 +123,7 @@ export class SkyRenderer {
         const filament = 0.72 + Math.sin(i * 0.14 + band * 2.3) * 0.2 +
           Math.sin(i * 1.73 + band) * 0.06;
         ctx.globalAlpha = intensity * Math.sin(u * Math.PI) * filament * (band === 2 ? 0.1 : 0.24);
-        ctx.drawImage(this.auroraSprites[band]!, i * W / columns - 6, base - reach, W / columns + 12, reach);
+        ctx.drawImage(this.auroraSprites[band]!, i * W / columns - 8, base - reach, W / columns + 16, reach);
       }
     }
     ctx.restore();
@@ -136,19 +136,19 @@ export class SkyRenderer {
     p: BiomePalette,
   ): void {
     if (p.sunAlpha < 0.04) return;
-    const sunX = W * 0.76;
-    const sunY = H * 0.32;
-    const sunR = Math.max(18, Math.min(W, H) * 0.034);
+    const sunX = W * 0.785;
+    const sunY = H * 0.273;
+    const sunR = Math.min(W * 0.127, H * 0.102);
     const sunKey = `${ctx.getTransform().a}|${W}|${H}|${p.sunGlow}|${p.sunCore}|${p.sunEdge}`;
     if (!this.sunGlowGrad || !this.sunDiscGrad || this.sunGradKey !== sunKey) {
-      const glow = ctx.createRadialGradient(sunX, sunY, 0, sunX, sunY, sunR * 7);
-      glow.addColorStop(0, withAlpha(p.sunGlow, 0.44));
-      glow.addColorStop(0.22, withAlpha(p.sunGlow, 0.2));
-      glow.addColorStop(0.56, withAlpha(p.sunGlow, 0.06));
+      const glow = ctx.createRadialGradient(sunX, sunY, 0, sunX, sunY, sunR * 5.2);
+      glow.addColorStop(0, withAlpha(p.sunGlow, 0.79));
+      glow.addColorStop(0.22, withAlpha(p.sunGlow, 0.49));
+      glow.addColorStop(0.56, withAlpha(p.sunGlow, 0.145));
       glow.addColorStop(1, withAlpha(p.sunGlow, 0));
       const disc = ctx.createLinearGradient(0, sunY - sunR, 0, sunY + sunR);
       disc.addColorStop(0, p.sunCore);
-      disc.addColorStop(0.65, p.sunGlow);
+      disc.addColorStop(0.46, p.sunCore);
       disc.addColorStop(1, p.sunEdge);
       this.sunGlowGrad = glow;
       this.sunDiscGrad = disc;
@@ -157,10 +157,10 @@ export class SkyRenderer {
 
     ctx.save();
     ctx.globalAlpha = Math.min(1, p.sunAlpha + p.nightFactor * 0.5);
-    ctx.globalCompositeOperation = "lighter";
+    ctx.globalCompositeOperation = "screen";
     ctx.fillStyle = this.sunGlowGrad;
     ctx.beginPath();
-    ctx.arc(sunX, sunY, sunR * 7, 0, TAU);
+    ctx.arc(sunX, sunY, sunR * 5.2, 0, TAU);
     ctx.fill();
     ctx.globalCompositeOperation = "source-over";
     ctx.fillStyle = this.sunDiscGrad;
@@ -217,30 +217,44 @@ export class SkyRenderer {
     ctx.globalAlpha = p.cloudAlpha;
     for (let i = 0; i < 5; i++) {
       const w = W * (0.48 + hash(i * 7.1) * 0.4);
-      const x = ((hash(i * 3.7) * (W + w) + t * (2 + i * 0.4)) % (W + w)) - w;
+      const x = (((hash(i * 3.7) * (W + w) + t * (2 + i * 0.4)) % (W + w) + (W + w)) % (W + w)) - w;
       const y = H * (0.08 + i * 0.058);
       ctx.drawImage(this.cloudCache.canvas, x, y, w, H * (0.08 + i * 0.012));
     }
     ctx.restore();
   }
 
-  private drawLightShafts(ctx: CanvasRenderingContext2D, W: number, H: number, p: BiomePalette): void {
+  private drawLightShafts(ctx: CanvasRenderingContext2D, W: number, H: number, p: BiomePalette, time: number): void {
     if (p.nightFactor > 0.8) return;
     ctx.save();
     ctx.globalCompositeOperation = "screen";
-    const x = W * 0.76, y = H * 0.32;
+    // Raked, screen-printed cirrus blades cross the disc as the day moves on.
+    for (let i = 0; i < 15; i++) {
+      const span = (0.08 + 0.29 * hash(i * 4.713)) * W;
+      const period = W + span * 2;
+      const x = ((hash(i * 7.11) * period + time * (1.8 + 2.1 * hash(i))) % period + period) % period - span;
+      const y = H * (0.07 + hash(i * 2.7) * 0.28);
+      const h = (0.002 + hash(i + 12) ** 3 * 0.017) * H;
+      ctx.fillStyle = withAlpha(p.sunCore, (0.26 + 0.18 * hash(i * 1.4)) * p.cloudAlpha * (1 - p.nightFactor));
+      ctx.beginPath(); ctx.moveTo(x - span * 0.12, y);
+      ctx.lineTo(x + span * 0.26, y - h * 0.45); ctx.lineTo(x + span * 0.18, y - h * 0.58);
+      ctx.lineTo(x + span * 0.6, y - h); ctx.lineTo(x + span * 0.71, y - h * 0.5);
+      ctx.lineTo(x + span, y - h * 0.37); ctx.lineTo(x + span * 0.62, y - h * 0.34);
+      ctx.lineTo(x + span * 0.81, y); ctx.closePath(); ctx.fill();
+    }
+    const x = W * 0.785, y = H * 0.273;
     const key = `${ctx.getTransform().a}|${W}|${H}|${p.sunGlow}|${p.sunAlpha}`;
     if (!this.lightShaftsGrad || this.lightShaftsKey !== key) {
       const glow = ctx.createRadialGradient(x, y, 4, x, y, H * 0.64);
-      glow.addColorStop(0, withAlpha(p.sunGlow, 0.045 * p.sunAlpha));
-      glow.addColorStop(0.45, withAlpha(p.sunGlow, 0.012 * p.sunAlpha));
+      glow.addColorStop(0, withAlpha(p.sunGlow, 0.135 * p.sunAlpha));
+      glow.addColorStop(0.45, withAlpha(p.sunGlow, 0.051 * p.sunAlpha));
       glow.addColorStop(1, withAlpha(p.sunGlow, 0));
       this.lightShaftsGrad = glow;
       this.lightShaftsKey = key;
     }
     ctx.fillStyle = this.lightShaftsGrad;
     for (let i = 0; i < 7; i++) {
-      const a = 0.9 + i * 0.23;
+      const a = 0.9 + i * 0.23 + Math.sin(time * 0.16 + i) * 0.015;
       ctx.beginPath(); ctx.moveTo(x, y);
       ctx.lineTo(x + Math.cos(a) * H, y + Math.sin(a) * H);
       ctx.lineTo(x + Math.cos(a + 0.06) * H, y + Math.sin(a + 0.06) * H);
@@ -258,17 +272,18 @@ export class SkyRenderer {
   ): void {
     if (p.birdAlpha < 0.04) return;
     ctx.save();
-    ctx.strokeStyle = withAlpha(p.treeColor, 0.46 * p.birdAlpha);
-    ctx.lineWidth = 1;
-    const bx = W * 0.2 + Math.sin(t * 0.08) * 20;
-    const by = H * 0.22;
+    ctx.strokeStyle = withAlpha(p.treeColor, 0.72 * p.birdAlpha);
+    ctx.lineWidth = Math.max(1.4, H * 0.002);
+    const bx = W * 0.696 + Math.sin(t * 0.12) * W * 0.081;
+    const by = H * 0.218 + Math.sin(t * 0.29) * 6;
     for (let i = 0; i < 3; i++) {
-      const x = bx + i * 18 + Math.sin(t * 0.3 + i) * 4;
-      const y = by + i * 7;
+      const x = bx + i * Math.min(W * 0.035, 23) + Math.sin(t * 0.3 + i) * 4;
+      const y = by - i * 10 + Math.sin(i * 3 + t * 0.8) * 4;
+      const flap = 2.4 + 2.1 * Math.sin(i + t * 3.5);
       ctx.beginPath();
-      ctx.moveTo(x - 5, y);
-      ctx.quadraticCurveTo(x - 2, y - 2.5, x, y);
-      ctx.quadraticCurveTo(x + 2, y - 2.5, x + 5, y);
+      ctx.moveTo(x - 6, y - flap);
+      ctx.quadraticCurveTo(x - 2, y - flap, x, y);
+      ctx.quadraticCurveTo(x + 2, y - flap, x + 6, y - flap);
       ctx.stroke();
     }
     ctx.restore();

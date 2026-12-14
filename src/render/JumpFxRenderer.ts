@@ -1,62 +1,35 @@
-import { JUMP_STAGES } from "../constants";
-import type { CarState, GhostKind, JumpState, RenderContext } from "../types";
+import { AIR_TAKEOFF_THRESHOLD, JUMP_STAGES, PERFECT_MIN_AIR } from "../constants";
+import { landingCue } from "../physics/landing";
+import type { CarState, GhostKind, JumpState, RenderContext, VehicleConfig } from "../types";
 import { clamp, roundRect, TAU, withAlpha } from "../utils";
 
 /** Screen-space stunt feedback: aura, flash, callout text. */
 export class JumpFxRenderer {
-  drawAura(rc: RenderContext, car: CarState, jump: JumpState): void {
-    if (!jump.airborne || car.crashed) return;
-    const { ctx, view, time } = rc;
-    const stage = jump.tier ? JUMP_STAGES[jump.tier - 1]! : JUMP_STAGES[0];
-    const sx = this.toScreenX(rc, car.x);
-    const sy = this.toScreenY(rc, car.y);
-    const s = view.scale;
-    const pulse = 0.84 + Math.sin(time * 14) * 0.16;
-    const tier = Math.max(1, jump.tier);
-    const radius = s * (2.15 + tier * 0.38) * pulse;
-
-    ctx.save();
-    ctx.globalCompositeOperation = "lighter";
-    const glow = ctx.createRadialGradient(sx, sy, s * 0.12, sx, sy, radius);
-    glow.addColorStop(0, `${stage.color}28`);
-    glow.addColorStop(0.48, `${stage.color}20`);
-    glow.addColorStop(1, `${stage.color}00`);
-    ctx.fillStyle = glow;
+  /** Two small chevrons paint the tangent of the predicted landing. The
+   * tint compares current pitch, not a promised score or automatic steering. */
+  drawLandingLine(rc: RenderContext, car: CarState, jump: JumpState, rig: VehicleConfig): void {
+    if (!jump.airborne || car.crashed || jump.duration < AIR_TAKEOFF_THRESHOLD) return;
+    const cue = landingCue(car, rig.wheelRadius + rig.wheelLocalY);
+    if (!cue || jump.duration + cue.seconds < PERFECT_MIN_AIR || cue.seconds < 0.045) return;
+    const x = this.toScreenX(rc, cue.x), y = this.toScreenY(rc, cue.y);
+    const { ctx, view } = rc;
+    const size = clamp(view.scale, 16, 48);
+    if (x < -size * 2 || x > rc.width + size * 2 || y > rc.height + 12) return;
+    ctx.save(); ctx.translate(x, y); ctx.rotate(cue.angle);
+    ctx.globalAlpha = clamp((jump.duration - AIR_TAKEOFF_THRESHOLD) * 8, 0, 1) *
+      clamp(cue.seconds * 8, 0, 1);
+    const accent = cue.aligned ? "#74ffda" : "#ffaf59";
+    ctx.lineJoin = "round";
     ctx.beginPath();
-    ctx.ellipse(sx, sy + s * 0.12, radius * 1.2, radius * 0.72, 0, 0, TAU);
-    ctx.fill();
-
-    ctx.translate(sx, sy);
-    ctx.rotate(car.angle);
-    ctx.globalAlpha = 0.22 + tier * 0.06;
-    ctx.strokeStyle = stage.color;
-    ctx.lineWidth = Math.max(1, s * 0.035);
-    for (let i = 0; i < tier + 1; i++) {
-      const orbit = s * (1.35 + i * 0.37);
-      ctx.beginPath();
-      ctx.ellipse(
-        0,
-        0,
-        orbit,
-        orbit * (0.32 + i * 0.035),
-        time * (i % 2 ? -1 : 1) * (0.9 + i * 0.22),
-        0.18 + i * 0.68,
-        2.48 + i * 0.68,
-      );
-      ctx.stroke();
+    for (const side of [-1,1]) {
+      ctx.moveTo(side * size * 1.3, -size * 0.42);
+      ctx.lineTo(side * size * 1.48, -size * 0.14);
+      ctx.lineTo(side * size * 0.16, -size * 0.14);
     }
-    const streakCount = tier * 4 + 2;
-    ctx.globalAlpha = 0.18 + tier * 0.1;
-    ctx.lineWidth = Math.max(1, s * 0.045);
-    for (let i = 0; i < streakCount; i++) {
-      const y = (i / Math.max(1, streakCount - 1) - 0.5) * s * 1.35;
-      const length = s * (0.52 + ((i * 7) % 5) * 0.18);
-      ctx.beginPath();
-      ctx.moveTo(-s * 1.45 - length, y + Math.sin(time * 18 + i) * s * 0.08);
-      ctx.lineTo(-s * 1.3, y);
-      ctx.stroke();
-    }
-    ctx.restore();
+    ctx.strokeStyle = "rgba(9,22,39,0.8)"; ctx.lineWidth = 5; ctx.stroke();
+    ctx.strokeStyle = accent; ctx.lineWidth = 2.5; ctx.stroke();
+    ctx.beginPath();ctx.moveTo(-5,-size*0.14-10);ctx.lineTo(5,-size*0.14-10);ctx.lineTo(0,-size*0.14-3);
+    ctx.fillStyle = accent;ctx.fill();ctx.restore();
   }
 
   /** Amber gravity rings while the magnet power-up is live. */
@@ -88,8 +61,8 @@ export class JumpFxRenderer {
     ctx.fill();
 
     ctx.translate(sx, sy);
-    for (let i = 0; i < 3; i++) {
-      const radius = s * (2.5 + i * 0.95) * pulse;
+    for (let i = 0; i < 2; i++) {
+      const radius = s * (2.62 + i * 0.69) * pulse;
       ctx.strokeStyle = `rgba(240,177,94,${(0.28 - i * 0.06) * fade})`;
       ctx.lineWidth = Math.max(1, s * 0.028);
       ctx.setLineDash([radius * 0.22, radius * 0.3]);
@@ -118,7 +91,7 @@ export class JumpFxRenderer {
           .toString(16)
           .padStart(2, "0"),
     );
-    flash.addColorStop(0.36, `${color}10`);
+    flash.addColorStop(0.36, withAlpha(color, Math.min(0.06, strength * 0.12)));
     flash.addColorStop(1, `${color}00`);
     ctx.fillStyle = flash;
     ctx.fillRect(0, 0, W, H);
@@ -132,25 +105,34 @@ export class JumpFxRenderer {
     const title = jump.stuntTitle || stage.title;
     const subtitle = jump.stuntSubtitle || (jump.calloutReward
       ? `+${jump.calloutReward} 金币` : `${jump.duration.toFixed(2)}s / AIR TIME`);
-    const size = Math.max(16, Math.min(25, view.scale * 0.68));
+    const small = H < 545 || W < 620;
+    const size = small ? 16 : clamp(view.scale * 0.72, 18, 26);
+    const font = `italic 900 ${size}px "PingFang SC","Noto Sans SC",sans-serif`;
+    const subFont = `bold ${small ? 10 : 12}px "PingFang SC",sans-serif`;
     ctx.save();
-    ctx.globalAlpha = Math.min(1, jump.calloutTime * 4);
-    ctx.font = `700 ${size}px "Noto Sans SC",sans-serif`;
+    const fade = Math.min(1, jump.calloutTime * 4);
+    ctx.globalAlpha = fade;
+    ctx.font = font;
     const titleWidth = ctx.measureText(title).width;
-    ctx.font = '500 10px "IBM Plex Mono",monospace';
-    const boxW = Math.max(120, titleWidth + 34, ctx.measureText(subtitle).width + 34);
-    const boxH = size + 34;
-    const x = clamp(this.toScreenX(rc, car.x) - boxW / 2, 14, Math.max(14, W - boxW - 14));
-    const y = clamp(this.toScreenY(rc, car.y) - boxH - 44, 140, Math.max(140, H - boxH - 110));
-    roundRect(ctx, x, y, boxW, boxH, 7);
-    ctx.fillStyle = "rgba(8,32,36,.85)"; ctx.fill();
-    ctx.strokeStyle = withAlpha(jump.flashColor, 0.35); ctx.lineWidth = 1; ctx.stroke();
-    ctx.fillStyle = jump.flashColor; ctx.fillRect(x + 1, y + 11, 2, boxH - 22);
-    ctx.textAlign = "center"; ctx.textBaseline = "top";
-    ctx.font = `700 ${size}px "Noto Sans SC",sans-serif`;
-    ctx.fillStyle = "#f6ebd2"; ctx.fillText(title, x + boxW / 2, y + 8);
-    ctx.font = '500 10px "IBM Plex Mono",monospace';
-    ctx.fillStyle = jump.flashColor; ctx.fillText(subtitle, x + boxW / 2, y + size + 15);
+    ctx.font = subFont;
+    const w = Math.min(W - 34, Math.max(96, titleWidth + 32, ctx.measureText(subtitle).width + 28));
+    const h = size + (small ? 24 : 29);
+    const x = clamp(this.toScreenX(rc, car.x), w / 2 + 15, W - w / 2 - 15);
+    const peak = this.toScreenY(rc, car.y) - 1.7 * view.scale - 20;
+    const y = clamp(peak - h, H < 545 ? 74 : 114, Math.max(114, H - h - 100));
+    ctx.translate(x,y - (1 - fade) * 9);
+    ctx.rotate(-0.042);
+    ctx.fillStyle = "#0e1b30ed";
+    ctx.beginPath();ctx.moveTo(-w/2+8,0);ctx.lineTo(w/2+6,0);
+    ctx.lineTo(w/2-4,h);ctx.lineTo(-w/2-6,h);ctx.fill();
+    ctx.fillStyle = jump.flashColor;
+    ctx.beginPath();ctx.moveTo(-w/2,0);ctx.lineTo(-w/2+5,0);
+    ctx.lineTo(-w/2-9,h);ctx.lineTo(-w/2-14,h);ctx.fill();
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.fillStyle = "#fff9e9"; ctx.font = font;
+    ctx.fillText(title, 1, size / 2 + 6, w - 20);
+    ctx.fillStyle = jump.flashColor; ctx.font = subFont;
+    ctx.fillText(subtitle, -1, h - (small ? 10 : 12), w - 17);
     ctx.restore();
   }
 

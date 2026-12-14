@@ -14,6 +14,21 @@ import type { NoticeEntry } from "./types";
 
 export const NOTICES: NoticeEntry[] = [
   {
+    id: "update-v4.0.0",
+    category: "update",
+    version: "v4.0.0",
+    date: "2026-12-14",
+    title: "破晓拉力：追着晨光飞过山脊",
+    summary: "开上全新涂装的 07 号车，听轮胎离地时忽然安静下来的那一瞬。想跑得更远？试着把下一次落地连起来。",
+    pinned: true,
+    items: [
+      { tag: "NEW", tone: "new", text: "山脊巡游：首页可切换四段风景，看看雪线、缆车与极光。比赛依然从第一赛段出发。" },
+      { tag: "TUNE", tone: "tune", text: "驾驶手感：带着油门越过坡顶，悬挂蓄力回弹，飞跃后松油门、轻点刹车压车头。镜头会提前看向落坡。" },
+      { tag: "NEW", tone: "new", text: "贴坡连击：腾空时看落点线，车身对准预计坡面时它会变绿。连续完美落地从第二次起每次补 2 点燃油。" },
+      { tag: "NEW", tone: "new", text: "山间声场：换挡、碎石、冰面和空中风声随车而变，落地越重，轮胎砸向路面的声音越沉。" },
+    ],
+  },
+  {
     id: "update-v3.1.0",
     category: "update",
     version: "v3.1.0",
@@ -21,7 +36,6 @@ export const NOTICES: NoticeEntry[] = [
     title: "驾驶手感重塑、负载油耗与赛道升级",
     summary:
       "恢复自然溜坡与畅快飞跃，三款载具拉出速度与声浪个性；改用发动机负载油耗，稳定拾油即可跑穿多周目。",
-    pinned: true,
     items: [
       {
         tag: "TUNE",

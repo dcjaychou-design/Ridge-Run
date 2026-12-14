@@ -8,6 +8,7 @@ import {
   MAX_NITRO_TIME,
   MIN_CAMERA_WIDTH,
   NITRO_MAX_SPEED,
+  STAGE_LENGTH,
 } from "../constants";
 import type { FrameFxState, GameState, HudSnapshot } from "../types";
 import { clamp, formatCoins } from "../utils";
@@ -32,12 +33,16 @@ export class HudController {
   private readonly fuelFill = byId("fuelFill");
   private readonly fuelValue = byId("fuelValue");
   private readonly fuelTrack = byId("fuelTrack");
+  private readonly legProgress = byId("legProgress");
+  private readonly driveGear = byId("driveGear");
   private readonly speedo = byId("speedo");
   private readonly speedValue = byId("speedValue");
   private readonly speedFill = byId("speedFill");
   private readonly controls = byId("controls");
   private readonly pauseBtn = byId<HTMLButtonElement>("pauseBtn");
   private readonly muteBtn = byId<HTMLButtonElement>("muteBtn");
+  private readonly homeMuteBtn = byId<HTMLButtonElement>("homeMuteBtn");
+  private readonly settingsMuteBtn = byId<HTMLButtonElement>("settingsMuteBtn");
   private readonly pauseMuteBtn = byId<HTMLButtonElement>("pauseMuteBtn");
   private readonly hudFovValue = byId("hudFovValue");
   private readonly introFovValue = byId("introFovValue");
@@ -77,6 +82,7 @@ export class HudController {
     fuel: -1,
     fuelFill: -1,
     speed: -1,
+    gear: "",
     delta: "",
     low: false,
     stage: "",
@@ -106,6 +112,7 @@ export class HudController {
     const d = Math.floor(snapshot.distance);
     if (force || d !== this.last.distance) {
       this.distanceValue.textContent = String(d);
+      this.legProgress.style.transform = `scaleX(${(d % STAGE_LENGTH) / STAGE_LENGTH})`;
       this.last.distance = d;
     }
     if (force || snapshot.best !== this.last.best) {
@@ -197,6 +204,11 @@ export class HudController {
       this.last.combo = combo;
     }
 
+    const gear = snapshot.speed > 0.25 ? "D" : snapshot.speed < -0.25 ? "R" : "N";
+    if (force || gear !== this.last.gear) {
+      this.driveGear.textContent = gear;
+      this.last.gear = gear;
+    }
     const speed = Math.round(Math.abs(snapshot.speed) * 3.6);
     if (force || speed !== this.last.speed) {
       this.speedValue.textContent = String(speed);
@@ -234,23 +246,30 @@ export class HudController {
   }
 
   updateMeta(best: number, coins: number): void {
-    const hasBest = best > 0;
-    this.introBest.textContent = hasBest ? String(best) : "尚无";
-    this.introBest.classList.toggle("is-empty", !hasBest);
-    this.introBest.parentElement?.classList.toggle("is-empty", !hasBest);
+    this.introBest.textContent = String(best);
     this.homeCoins.textContent = formatCoins(coins);
   }
 
   bumpCoins(): void {
-    this.coinValue.classList.remove("is-bumped");
-    void this.coinValue.offsetWidth;
-    this.coinValue.classList.add("is-bumped");
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    // Coin ribbons can hit several times in one frame. Never force a layout
+    // just to restart an animation; reuse the running effect if there is one.
+    const effect = this.coinValue.getAnimations?.()[0];
+    if (effect) effect.currentTime = 0;
+    else this.coinValue.animate?.([
+      { transform: "scale(1)" },
+      { transform: "scale(1.32)", color: "#ffcd75", offset: 0.35 },
+      { transform: "scale(1)" },
+    ], { duration: 250 });
   }
 
   setMuted(muted: boolean): void {
     const label = muted ? "取消静音" : "静音";
-    this.muteBtn.setAttribute("aria-label", label);
-    this.muteBtn.setAttribute("aria-pressed", muted ? "true" : "false");
+    for (const button of [this.muteBtn, this.homeMuteBtn]) {
+      button.setAttribute("aria-label", label);
+      button.setAttribute("aria-pressed", String(muted));
+    }
+    this.settingsMuteBtn.textContent = muted ? "声音：关" : "声音：开";
     this.pauseMuteBtn.textContent = muted ? "声音：关" : "声音：开";
   }
 

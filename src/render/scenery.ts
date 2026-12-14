@@ -15,45 +15,42 @@ export function pine(
   ctx: CanvasRenderingContext2D, x: number, y: number, h: number,
   color: string, light: string, seed: number, snow = 0,
 ): void {
-  const w = h * (0.16 + hash(seed + 3) * 0.065);
+  // Irregular, drooping sprays of needles. Far trees are baked silhouettes;
+  // only the tall close pines need the individual cuts between branches.
+  const w = h * (0.14 + hash(seed + 3) * 0.053);
+  const tiers = h > 105 ? 16 : 8;
   ctx.fillStyle = color;
-  ctx.fillRect(x - h * 0.012, y - h * 0.8, h * 0.024, h * 0.83);
-  ctx.beginPath();
+  ctx.fillRect(x - h * 0.009, y - h * 0.87, h * 0.018, h * 0.91);
   for (const side of [-1, 1]) {
-    ctx.moveTo(x, y - h);
-    for (let j = 1; j <= 8; j++) {
-      const f = j / 8, spread = w * f * (0.8 + hash(seed + j) * 0.4);
-      ctx.lineTo(x + side * spread * 0.35, y - h + h * f * 0.78);
-      ctx.lineTo(x + side * spread, y - h + h * f * 0.89);
-      ctx.lineTo(x + side * spread * 0.5, y - h + h * f * 0.86);
-    }
-    ctx.lineTo(x, y - h * 0.07);
-    ctx.closePath();
-  }
-  ctx.fill();
-  ctx.fillStyle = light;
-  ctx.beginPath();
-  ctx.moveTo(x, y - h);
-  for (let j = 1; j <= 8; j++) {
-    const f = j / 8;
-    ctx.lineTo(x + w * f * 0.34, y - h + h * f * 0.78);
-    ctx.lineTo(x + w * f * 0.85, y - h + h * f * 0.88);
-    ctx.lineTo(x + w * f * 0.26, y - h + h * f * 0.86);
-  }
-  ctx.lineTo(x, y - h * 0.1);
-  ctx.closePath();
-  ctx.fill();
-  if (snow > 0.08) {
-    ctx.strokeStyle = mixHex(light, "#eaf7f4", snow * 0.8);
-    ctx.lineWidth = Math.max(0.6, h * 0.013);
     ctx.beginPath();
-    for (let j = 2; j <= 7; j++) {
-      const f = j / 8;
-      ctx.moveTo(x - w * f * 0.65, y - h + h * f * 0.85);
-      ctx.lineTo(x, y - h + h * f * 0.74);
-      ctx.lineTo(x + w * f * 0.7, y - h + h * f * 0.86);
+    for (let j = 0; j < tiers; j++) {
+      const t = (j + 1) / tiers;
+      const q = hash(seed + side * j * 1.779);
+      const spread = w * (0.065 + t) * (0.58 + q * 0.56);
+      const head = y - h + h * (t - 1 / tiers) * 0.82;
+      const pitch = h * (0.06 + t * 0.095);
+      ctx.moveTo(x, head);
+      ctx.lineTo(x + side * spread * 0.39, head + pitch * 0.56);
+      if (tiers > 8) {
+        ctx.lineTo(x + side * spread * 0.6, head + pitch * 0.56);
+        ctx.lineTo(x + side * spread * 0.5, head + pitch * 0.62);
+        ctx.lineTo(x + side * spread * 0.82, head + pitch * 0.79);
+        ctx.lineTo(x + side * spread * 0.73, head + pitch * 0.8);
+      }
+      ctx.lineTo(x + side * spread, head + pitch * (0.93 + q * 0.09));
+      ctx.lineTo(x + side * spread * 0.6, head + pitch * 0.9);
+      ctx.lineTo(x + side * spread * 0.72, head + pitch * 1.02);
+      ctx.lineTo(x + side * spread * 0.32, head + pitch * 0.89);
+      ctx.lineTo(x, head + pitch * 0.99 + h * 0.025); ctx.closePath();
     }
-    ctx.stroke();
+    ctx.fillStyle = side > 0 ? light : color;
+    ctx.fill();
+    if (snow > 0.04 || h > 125) {
+      ctx.strokeStyle = mixHex(light, "#eaf7f4", snow * 1.6);
+      ctx.lineWidth = Math.max(0.65, h * (0.003 + snow * 0.04));
+      if (snow <= 0.04 && side === 1) continue;
+      ctx.stroke();
+    }
   }
 }
 

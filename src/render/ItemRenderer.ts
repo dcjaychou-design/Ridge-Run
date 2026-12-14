@@ -7,6 +7,26 @@ export class ItemRenderer {
   private sprites = new Map<ItemType, HTMLCanvasElement>();
   private halos = new Map<string, HTMLCanvasElement>();
   private fontRefreshQueued = false;
+  private legend: HTMLCanvasElement | null = null;
+
+  /** Reuse the live game artwork in the field guide. Baking it while the
+   * menu is idle avoids creating the four item canvases on a fast approach. */
+  drawKey(canvas: HTMLCanvasElement): void {
+    this.legend = canvas;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    const entries = ["coin", "fuel", "nitro", "magnet"] as const;
+    const cell = canvas.width / entries.length;
+    ctx.save();
+    ctx.imageSmoothingQuality = "medium";
+    ctx.translate(cell * 0.5, canvas.height * 0.52);
+    for (const entry of entries) {
+      this.artwork(ctx, entry, entry === "nitro" ? 47 : 56);
+      ctx.translate(cell, 0);
+    }
+    ctx.restore();
+  }
 
   draw(rc: RenderContext, items: Item[]): void {
     const { ctx, width: W, view, time } = rc;
@@ -18,7 +38,7 @@ export class ItemRenderer {
       const x = W * 0.5 + (item.x - view.x) * view.scale;
       const y = rc.height * 0.5 + (item.y + bob - view.y) * view.scale;
       if (y < -100 || y > rc.height + 100) continue;
-      ctx.save(); ctx.translate(x, y);
+      ctx.save(); ctx.imageSmoothingQuality = "medium"; ctx.translate(x, y);
       if (item.type === "coin") this.drawCoin(rc, item.phase);
       else {
         ctx.translate(0, Math.sin(time * 1.8 + item.phase) * 2);
@@ -118,7 +138,11 @@ export class ItemRenderer {
     const fonts = typeof document === "undefined" ? undefined : document.fonts;
     if (!fonts) return;
     this.fontRefreshQueued = true;
-    fonts.ready.then(() => { this.sprites.clear(); }).catch(() => {});
+    if (fonts.status === "loaded") return;
+    fonts.ready.then(() => {
+      this.sprites.clear();
+      if (this.legend) this.drawKey(this.legend);
+    }).catch(() => {});
   }
 
   private mint(c: CanvasRenderingContext2D): void {
