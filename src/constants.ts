@@ -163,6 +163,14 @@ export const DAILY_RECORD_MIN_DISTANCE = 200;
 export const DAILY_RECORD_BOUNTY = 25;
 export const CHALLENGE_WIN_BOUNTY = 35;
 
+/* ---------- 800m sprint time-attack & multi-ghost pack ---------- */
+export const SPRINT_DISTANCE = 800;
+export const SPRINT_DAILY_BOUNTY = 40;
+export const SPRINT_RECORD_BOUNTY = 25;
+export const MAX_SPRINT_MS = 3_600_000;
+export const MAX_RIVAL_GHOSTS = 4;
+export const RIVAL_GHOST_COLORS = ["#f0b15e", "#ff7a59", "#a78bfa", "#60d394"] as const;
+
 /* ---------- pit contracts ---------- */
 export const MISSION_SLOTS = 3;
 

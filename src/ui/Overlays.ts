@@ -1,6 +1,7 @@
 import { STAGE_LENGTH } from "../constants";
 import { stageInfoAt } from "../physics/biomes";
 import type { RunResult } from "../types";
+import { formatRaceTime } from "../utils";
 import { byId } from "./dom";
 
 const openStack: HTMLElement[] = [];
@@ -169,24 +170,61 @@ export class Overlays {
   }
 
   showResult(result: RunResult): void {
-    const progress = result.distance % STAGE_LENGTH;
-    const remaining = STAGE_LENGTH - progress;
-    const next = stageInfoAt(result.distance + remaining);
-    this.sectorDistance.textContent = `距${next.name}还有 ${remaining} m`;
-    this.sectorTrack.style.transform = `scaleX(${progress / STAGE_LENGTH})`;
-    this.resultDistance.innerHTML = `${result.distance}<small>m</small>`;
+    const isSprint =
+      result.mode === "sprint" ||
+      (result.mode === "challenge" && (result.sprintDistance ?? 0) > 0);
+    const sprintTarget = result.sprintDistance ?? 800;
+
+    if (isSprint) {
+      const rem = Math.max(0, sprintTarget - result.distance);
+      this.sectorDistance.textContent =
+        result.reason === "finish"
+          ? `800m 冲刺完赛 · ${formatRaceTime(result.finishMs ?? 0)}`
+          : `距 ${sprintTarget}m 冲刺终点还差 ${rem} m`;
+      this.sectorTrack.style.transform = `scaleX(${Math.min(1, result.distance / sprintTarget)})`;
+    } else {
+      const progress = result.distance % STAGE_LENGTH;
+      const remaining = STAGE_LENGTH - progress;
+      const next = stageInfoAt(result.distance + remaining);
+      this.sectorDistance.textContent = `距${next.name}还有 ${remaining} m`;
+      this.sectorTrack.style.transform = `scaleX(${progress / STAGE_LENGTH})`;
+    }
+
+    this.resultDistance.innerHTML =
+      isSprint && result.reason === "finish" && result.finishMs
+        ? formatRaceTime(result.finishMs)
+        : `${result.distance}<small>m</small>`;
     this.resultCoins.textContent = String(result.coins);
-    this.resultBest.innerHTML = `${result.best}<small>m</small>`;
-    this.resultBestLabel.textContent =
-      result.mode === "daily" ? "今日最佳" : "个人最佳";
+    if (isSprint) {
+      this.resultBestLabel.textContent = "今日最快";
+      this.resultBest.innerHTML =
+        result.bestMs && result.bestMs > 0
+          ? formatRaceTime(result.bestMs)
+          : "—";
+    } else {
+      this.resultBest.innerHTML = `${result.best}<small>m</small>`;
+      this.resultBestLabel.textContent =
+        result.mode === "daily" ? "今日最佳" : "个人最佳";
+    }
     this.resultStunt.textContent = result.highlightStunt || "—";
     this.resultGhost.textContent = result.ghostOutcome || "—";
     this.resultBounty.textContent = result.bounty > 0 ? `+${result.bounty}` : "+0";
     const rescue = result.rescueUsed ? "救援已用 1/1" : "救援未用 0/1";
-    const cause = result.reason === "fuel" ? "燃油耗尽" : "翻车";
-    this.resultRunStatus.textContent = `${cause} · ${rescue}`;
+    const cause =
+      result.reason === "finish"
+        ? "冲线完赛"
+        : result.reason === "fuel"
+          ? "燃油耗尽"
+          : "翻车";
+    const packSuffix =
+      result.packTotal && result.packTotal > 2 && result.packRank
+        ? ` · 混战第 ${result.packRank}/${result.packTotal} 名`
+        : "";
+    this.resultRunStatus.textContent = `${cause} · ${rescue}${packSuffix}`;
 
-    const achieved = result.mode !== "standard" && (result.record || result.challengeWin || result.dailyRecord);
+    const achieved =
+      result.mode !== "standard" &&
+      (result.record || result.challengeWin || result.dailyRecord || result.sprintRecord);
     this.overTitle.classList.toggle(
       "is-long",
       result.mode === "challenge" && result.challengeWin,
@@ -196,25 +234,56 @@ export class Overlays {
       result.challengeWin && result.record
         ? "击败对手 · 并刷新个人最佳"
         : result.challengeWin
-          ? "击败对手 · 战书告捷"
-          : result.dailyRecord
-            ? "今日最佳刷新"
-            : result.mode === "challenge" && result.record
-              ? "新的个人纪录 · 已同步常规赛"
-              : "新的个人纪录";
+          ? result.packTotal && result.packTotal > 2
+            ? `横扫群雄 · 混战第 1 / ${result.packTotal} 名`
+            : "击败对手 · 战书告捷"
+          : result.sprintRecord
+            ? "今日 800m 冲刺最快纪录"
+            : result.dailyRecord
+              ? "今日最佳刷新"
+              : result.mode === "challenge" && result.record
+                ? "新的个人纪录 · 已同步常规赛"
+                : "新的个人纪录";
 
     if (result.mode === "challenge") {
       if (result.challengeWin) {
-        this.overTitle.textContent = "挑战成功 · 击败对手";
+        this.overTitle.textContent =
+          result.packTotal && result.packTotal > 2
+            ? `混战夺魁 · 第 1 / ${result.packTotal} 名`
+            : "挑战成功 · 击败对手";
         this.overCopy.textContent =
           "山脊战书已盖章。把这个链接传下去，等待下一位应战者。";
+      } else if (isSprint) {
+        this.overTitle.textContent = result.reason === "finish" ? "完赛未夺魁" : "冲刺未完赛";
+        const targetClock = result.rivalMs ? formatRaceTime(result.rivalMs) : "—";
+        this.overCopy.textContent =
+          result.reason === "finish" && result.finishMs && result.rivalMs
+            ? `本程用时 ${formatRaceTime(result.finishMs)}，领跑对手 ${targetClock}（慢 ${((result.finishMs - result.rivalMs) / 1000).toFixed(2)}s）。`
+            : `距 ${sprintTarget}m 终点还差 ${Math.max(0, sprintTarget - result.distance)}m。收好油门节奏再冲一次！`;
       } else {
         const gap = Math.max(0, result.rivalDistance - result.distance);
-        this.overTitle.textContent = "战书未破";
+        this.overTitle.textContent =
+          result.packTotal && result.packTotal > 2 && result.packRank
+            ? `混战第 ${result.packRank} / ${result.packTotal} 名`
+            : "战书未破";
         this.overCopy.textContent =
           gap === 0
-            ? `与对手打平（${result.distance}m），再多冲出 1m 即可拿下胜利。`
-            : `距离对手还差 ${gap}m。换一条走线，再向山脊要一次机会。`;
+            ? `与领跑对手打平（${result.distance}m），再多冲出 1m 即可拿下胜利。`
+            : `距离领跑对手还差 ${gap}m。换一条走线，再向山脊要一次机会。`;
+      }
+    } else if (result.mode === "sprint") {
+      if (result.reason === "finish") {
+        this.overTitle.textContent = result.sprintRecord
+          ? "800m 冲刺新纪录"
+          : "800m 冲线完赛";
+        const clock = formatRaceTime(result.finishMs ?? 0);
+        this.overCopy.textContent = result.sprintRecord
+          ? `以 ${clock} 刷新今日 800m 冲刺最快！生成战报或复制链接，让好友来破你的秒表。`
+          : `本程完赛 ${clock}（今日最快 ${formatRaceTime(result.bestMs ?? 0)}）。善用氮气和完美落地还能压榨几秒！`;
+      } else {
+        this.overTitle.textContent = "冲刺中止";
+        const rem = Math.max(0, sprintTarget - result.distance);
+        this.overCopy.textContent = `距 800m 终点拱门还差 ${rem}m，未计入完赛成绩。`;
       }
     } else if (result.mode === "daily") {
       this.overTitle.textContent =

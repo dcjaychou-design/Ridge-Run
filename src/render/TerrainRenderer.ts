@@ -902,6 +902,75 @@ export class TerrainRenderer {
     ctx.restore();
   }
 
+  /** Checkered two-tower finish arch for fixed-distance sprint time-attacks. */
+  drawSprintFinish(rc: RenderContext, finishDistance: number): void {
+    const { ctx, width: W, view, time } = rc;
+    const worldX = START_X + finishDistance;
+    const midX = this.toScreenX(rc, worldX);
+    if (midX < -180 || midX > W + 180) return;
+    const s = view.scale;
+    const span = 1.8;
+    const leftX = this.toScreenX(rc, worldX - span);
+    const rightX = this.toScreenX(rc, worldX + span);
+    const leftGround = this.toScreenY(rc, heightAt(worldX - span));
+    const rightGround = this.toScreenY(rc, heightAt(worldX + span));
+    const archTop = Math.min(leftGround, rightGround) - 4.1 * s;
+    const beamH = Math.max(20, 0.86 * s);
+    const cols = 12;
+    const cellW = (rightX - leftX) / cols;
+    const cellH = beamH * 0.5;
+    const pulse = 0.72 + Math.sin(time * 4.2) * 0.22;
+
+    ctx.save();
+    // Vertical finish laser glow
+    ctx.globalCompositeOperation = "lighter";
+    const glow = ctx.createLinearGradient(midX, archTop - beamH, midX, Math.max(leftGround, rightGround));
+    glow.addColorStop(0, withAlpha("#ff5528", 0.34 * pulse));
+    glow.addColorStop(0.6, withAlpha("#f0b15e", 0.14 * pulse));
+    glow.addColorStop(1, "rgba(240,177,94,0)");
+    ctx.fillStyle = glow;
+    ctx.fillRect(midX - s * 0.42, archTop, s * 0.84, Math.max(leftGround, rightGround) - archTop + 4);
+    ctx.restore();
+
+    ctx.save();
+    // Twin steel towers
+    ctx.strokeStyle = "#f4e8d2";
+    ctx.lineWidth = Math.max(2, 0.11 * s);
+    ctx.beginPath();
+    ctx.moveTo(leftX, leftGround + 2);
+    ctx.lineTo(leftX, archTop - beamH);
+    ctx.moveTo(rightX, rightGround + 2);
+    ctx.lineTo(rightX, archTop - beamH);
+    ctx.stroke();
+
+    // Checkered crossbar
+    for (let r = 0; r < 2; r++) {
+      for (let c = 0; c < cols; c++) {
+        ctx.fillStyle = (r + c) % 2 === 0 ? "#fff6dc" : "#0b1828";
+        ctx.fillRect(leftX + c * cellW, archTop - beamH + r * cellH, cellW + 0.5, cellH + 0.5);
+      }
+    }
+    ctx.strokeStyle = "#ff5528";
+    ctx.lineWidth = Math.max(1.5, s * 0.055);
+    ctx.strokeRect(leftX, archTop - beamH, rightX - leftX, beamH);
+
+    // Header badge
+    const badgeW = Math.max(106, 3.6 * s);
+    const badgeH = Math.max(22, 0.74 * s);
+    const badgeY = archTop - beamH - badgeH - 4;
+    ctx.fillStyle = "rgba(7,19,35,.94)";
+    ctx.fillRect(midX - badgeW * 0.5, badgeY, badgeW, badgeH);
+    ctx.strokeStyle = "#f0b15e";
+    ctx.lineWidth = 1.2;
+    ctx.strokeRect(midX - badgeW * 0.5 + 0.5, badgeY + 0.5, badgeW - 1, badgeH - 1);
+    ctx.fillStyle = "#fff6dc";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.font = `italic 800 ${Math.max(10, Math.round(badgeH * 0.56))}px "Barlow Condensed",sans-serif`;
+    ctx.fillText(`FINISH · ${finishDistance}M`, midX, badgeY + badgeH * 0.54);
+    ctx.restore();
+  }
+
   private toScreenX(rc: RenderContext, x: number): number {
     return rc.width * 0.5 + (x - rc.view.x) * rc.view.scale;
   }

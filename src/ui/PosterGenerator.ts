@@ -7,7 +7,7 @@ import { MountainRenderer } from "../render/MountainRenderer";
 import { pine } from "../render/scenery";
 import { VehicleRenderer } from "../render/VehicleRenderer";
 import type { BiomePalette, RunMode, StageInfo, TerrainVersion, VehicleId } from "../types";
-import { clamp, hash, mixHex, roundRect, withAlpha } from "../utils";
+import { clamp, formatRaceTime, hash, mixHex, roundRect, withAlpha } from "../utils";
 import { byId } from "./dom";
 import { drawQrCode, encodeQrMatrix } from "./QrCode";
 
@@ -42,6 +42,10 @@ export interface PosterData {
   qrCode?: string;
   /** Full share URL (or bare `RRQ.` code offline) encoded into the poster QR. */
   qrPayload?: string;
+  /** Sprint finish time in ms (renders MM:SS.cc hero stat when present). */
+  finishMs?: number;
+  /** Optional multi-rival pack standing label (e.g. `PACK #1 / 4`). */
+  packLabel?: string;
   generatedLabel: string;
 }
 
@@ -325,43 +329,53 @@ export class PosterGenerator {
   }
 
   private drawDistance(ctx: CanvasRenderingContext2D, data: PosterData): void {
+    const isTimedSprint = Boolean(data.finishMs && data.finishMs > 0);
     this.text(
       ctx,
-      "DISTANCE / 本次行进",
+      isTimedSprint ? "SPRINT TIME / 800M 冲刺用时" : "DISTANCE / 本次行进",
       62,
       128,
       `500 11px ${MONO}, ${SANS}`,
       withAlpha(PAPER, 0.52),
     );
 
-    const value = String(Math.max(0, Math.floor(data.distance)));
-    const size =
-      value.length >= 6
-        ? 108
-        : value.length === 5
-          ? 136
-          : value.length === 4
-            ? 164
-            : 178;
-    ctx.font = `italic 800 ${size}px ${DISPLAY}`;
-    const width = ctx.measureText(value).width;
-    this.text(ctx, value, 58, 286, `italic 800 ${size}px ${DISPLAY}`, PAPER);
-    this.text(
-      ctx,
-      "m",
-      58 + width + 12,
-      282,
-      `500 34px ${MONO}`,
-      withAlpha(PAPER, 0.55),
-    );
+    if (isTimedSprint) {
+      const value = formatRaceTime(data.finishMs!);
+      this.text(ctx, value, 58, 276, `italic 800 124px ${DISPLAY}`, PAPER);
+    } else {
+      const value = String(Math.max(0, Math.floor(data.distance)));
+      const size =
+        value.length >= 6
+          ? 108
+          : value.length === 5
+            ? 136
+            : value.length === 4
+              ? 164
+              : 178;
+      ctx.font = `italic 800 ${size}px ${DISPLAY}`;
+      const width = ctx.measureText(value).width;
+      this.text(ctx, value, 58, 286, `italic 800 ${size}px ${DISPLAY}`, PAPER);
+      this.text(
+        ctx,
+        "m",
+        58 + width + 12,
+        282,
+        `500 34px ${MONO}`,
+        withAlpha(PAPER, 0.55),
+      );
+    }
 
-    const badge = data.challengeWin
-      ? "挑战成功 · 击败对手"
-      : data.dailyRecord
-        ? "今日最佳 · DAILY BEST"
-        : data.record
-          ? "NEW PERSONAL BEST · 新纪录"
-          : data.modeLabel || "STANDARD RUN";
+    const badge = data.packLabel
+      ? `${data.packLabel} · ${data.challengeWin ? "横扫群雄" : "山脊混战"}`
+      : data.challengeWin
+        ? "挑战成功 · 击败对手"
+        : isTimedSprint && data.dailyRecord
+          ? "今日最快 · SPRINT BEST"
+          : data.dailyRecord
+            ? "今日最佳 · DAILY BEST"
+            : data.record
+              ? "NEW PERSONAL BEST · 新纪录"
+              : data.modeLabel || "STANDARD RUN";
     const accent = data.challengeWin || data.record ? AMBER : ICE;
     ctx.font = `600 12px ${MONO}, ${SANS}`;
     const badgeWidth = Math.min(

@@ -7,11 +7,13 @@ import {
   GHOST_SHARE_MAX_FRAMES,
   MAX_GHOST_DISTANCE,
   MAX_GHOST_STRIDE,
+  MAX_SPRINT_MS,
   QR_CHALLENGE_PREFIX,
+  SPRINT_DISTANCE,
   START_X,
   VEHICLE_ORDER,
 } from "../constants";
-import { dailySeedFor, dailyVehicleFor, isDateKey } from "../daily";
+import { dailySeedFor, dailyVehicleFor, isDateKey, sprintSeedFor } from "../daily";
 import { isTerrainVersion } from "../physics/terrain";
 import type { GhostMode, GhostRecord, TerrainVersion, VehicleId } from "../types";
 import { clamp, lerp } from "../utils";
@@ -173,7 +175,10 @@ export class GhostRecorder {
       mode: this.meta.mode,
       seed: this.meta.seed >>> 0,
       terrainVersion: this.meta.terrainVersion ?? CURRENT_TERRAIN_VERSION,
-      dateKey: this.meta.mode === "daily" ? this.meta.dateKey : undefined,
+      dateKey:
+        this.meta.mode === "daily" || this.meta.mode === "sprint"
+          ? this.meta.dateKey
+          : undefined,
       vehicleId: this.meta.vehicleId,
       distance: Math.max(0, Math.round(distance)),
       frames: encodeFrames(this.samples),
@@ -451,7 +456,7 @@ function encodeBinary(record: GhostRecord, maxFrames: number): string {
   };
 
   u8(wireVersion);
-  u8(record.mode === "daily" ? 1 : 0);
+  u8(record.mode === "sprint" ? 2 : record.mode === "daily" ? 1 : 0);
   u32(record.seed);
   const vehicleIndex = VEHICLE_ORDER.indexOf(record.vehicleId);
   u8(vehicleIndex >= 0 ? vehicleIndex : 0);
@@ -462,7 +467,7 @@ function encodeBinary(record: GhostRecord, maxFrames: number): string {
   u32(clamp(Math.round(duration * 1000), 0, 0xffffffff));
   u8(terrainVersion);
 
-  if (record.mode === "daily") {
+  if (record.mode === "daily" || record.mode === "sprint") {
     const date = record.dateKey ?? "";
     const valid = isDateKey(date);
     for (let i = 0; i < 10; i++) u8(valid ? date.charCodeAt(i) : 0);
@@ -505,7 +510,14 @@ export function encodeTargetChallengeCode(spec: {
   vehicleId: VehicleId;
   distance: number;
   dateKey?: string;
+  duration?: number;
 }): string {
+  if (spec.mode === "sprint") {
+    if (!isDateKey(spec.dateKey)) return "";
+    const ms = Math.round((spec.duration ?? 0) * 1000);
+    if (!Number.isFinite(ms) || ms < 100 || ms > MAX_SPRINT_MS) return "";
+    return `${QR_CHALLENGE_PREFIX}t.${spec.dateKey}.${ms}`;
+  }
   const dist = Math.floor(spec.distance);
   if (!Number.isFinite(dist) || dist < 1 || dist > MAX_GHOST_DISTANCE) return "";
   if (spec.mode === "daily") {
@@ -541,7 +553,25 @@ export function decodeTargetChallengeCode(input: string): GhostRecord | null {
   if (parts.length !== 3) return null;
   const [kind, second, third] = parts;
   if (!/^\d+$/.test(third!)) return null;
-  const distance = Number(third);
+  const value = Number(third);
+  if (kind === "t") {
+    if (!isDateKey(second)) return null;
+    if (!Number.isInteger(value) || value < 100 || value > MAX_SPRINT_MS) return null;
+    const seed = sprintSeedFor(second);
+    return {
+      version: 1,
+      mode: "sprint",
+      seed,
+      terrainVersion: CURRENT_TERRAIN_VERSION,
+      dateKey: second,
+      vehicleId: dailyVehicleFor(seed),
+      distance: SPRINT_DISTANCE,
+      frames: [],
+      duration: value / 1000,
+      targetOnly: true,
+    };
+  }
+  const distance = value;
   if (!Number.isInteger(distance) || distance < 1 || distance > MAX_GHOST_DISTANCE) {
     return null;
   }
@@ -627,11 +657,11 @@ function decodeChallengeCodeInner(input: string): GhostRecord | null {
   const wireVersion = view.getUint8(0);
   if (wireVersion !== 4) return null;
   const modeByte = view.getUint8(1);
-  if (modeByte > 1) return null;
-  const mode: GhostMode = modeByte === 1 ? "daily" : "standard";
+  if (modeByte > 2) return null;
+  const mode: GhostMode = modeByte === 2 ? "sprint" : modeByte === 1 ? "daily" : "standard";
   const seed = view.getUint32(2, true);
   if (mode === "standard" && seed !== 0) return null;
-  if (mode === "daily" && seed === 0) return null;
+  if ((mode === "daily" || mode === "sprint") && seed === 0) return null;
   const vehicleId = VEHICLE_ORDER[view.getUint8(6)];
   if (!vehicleId) return null;
 
@@ -648,12 +678,13 @@ function decodeChallengeCodeInner(input: string): GhostRecord | null {
   if (!isTerrainVersion(terrainVersion)) return null;
 
   // Validate the exact payload size before touching any frame/date bytes.
-  const headerLength = baseHeader + (mode === "daily" ? 10 : 0);
+  const hasDate = mode === "daily" || mode === "sprint";
+  const headerLength = baseHeader + (hasDate ? 10 : 0);
   const expectedLength = headerLength + 10 + (frameCount - 1) * 6 + 2;
   if (bytes.length !== expectedLength) return null;
 
   let dateKey: string | undefined;
-  if (mode === "daily") {
+  if (hasDate) {
     let raw = "";
     for (let i = baseHeader; i < baseHeader + 10; i++) {
       const char = view.getUint8(i);
@@ -730,7 +761,9 @@ export function challengeFromHash(hash: string): GhostRecord | null {
  * challenge-code decoding and save hydration.
  */
 function isValidGhostPayload(record: GhostRecord): boolean {
-  if (record.mode !== "standard" && record.mode !== "daily") return false;
+  if (record.mode !== "standard" && record.mode !== "daily" && record.mode !== "sprint") {
+    return false;
+  }
   if (!Number.isInteger(record.seed) || record.seed < 0 || record.seed > 0xffffffff) {
     return false;
   }
@@ -739,6 +772,15 @@ function isValidGhostPayload(record: GhostRecord): boolean {
     if (!isDateKey(record.dateKey)) return false;
     if (record.seed !== dailySeedFor(record.dateKey)) return false;
     if (record.vehicleId !== dailyVehicleFor(record.seed)) return false;
+  }
+  if (record.mode === "sprint") {
+    if (!isDateKey(record.dateKey)) return false;
+    if (record.seed !== sprintSeedFor(record.dateKey)) return false;
+    if (record.vehicleId !== dailyVehicleFor(record.seed)) return false;
+    if (record.distance !== SPRINT_DISTANCE) return false;
+    if (record.duration === undefined || record.duration < 0.1 || record.duration * 1000 > MAX_SPRINT_MS) {
+      return false;
+    }
   }
   if (!VEHICLE_ORDER.includes(record.vehicleId)) return false;
   if (
@@ -815,16 +857,18 @@ export function sanitizeGhostRecord(raw: unknown): GhostRecord | null {
   const source = raw as Record<string, unknown>;
   if (Number(source.version) !== 1) return null;
   const mode: GhostMode | null =
-    source.mode === "daily"
-      ? "daily"
-      : source.mode === "standard"
-        ? "standard"
-        : null;
+    source.mode === "sprint"
+      ? "sprint"
+      : source.mode === "daily"
+        ? "daily"
+        : source.mode === "standard"
+          ? "standard"
+          : null;
   if (!mode) return null;
   const seed = Number(source.seed);
   if (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff) return null;
   if (mode === "standard" && seed !== 0) return null;
-  if (mode === "daily" && seed === 0) return null;
+  if ((mode === "daily" || mode === "sprint") && seed === 0) return null;
   const vehicleId = VEHICLE_ORDER.includes(source.vehicleId as VehicleId)
     ? (source.vehicleId as VehicleId)
     : null;
@@ -864,7 +908,7 @@ export function sanitizeGhostRecord(raw: unknown): GhostRecord | null {
   if (terrainVersion !== undefined && !isTerrainVersion(terrainVersion)) return null;
 
   let dateKey: string | undefined;
-  if (mode === "daily") {
+  if (mode === "daily" || mode === "sprint") {
     if (!isDateKey(source.dateKey)) return null;
     dateKey = source.dateKey;
   } else if (typeof source.dateKey === "string") {

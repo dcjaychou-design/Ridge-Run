@@ -10,8 +10,8 @@ import {
   NITRO_MAX_SPEED,
   STAGE_LENGTH,
 } from "../constants";
-import type { FrameFxState, GameState, HudSnapshot } from "../types";
-import { clamp, formatCoins } from "../utils";
+import type { FrameFxState, GameState, HudSnapshot, RunMode } from "../types";
+import { clamp, formatCoins, formatRaceTime } from "../utils";
 import { byId } from "./dom";
 
 export { cameraWidthTag };
@@ -62,6 +62,7 @@ export class HudController {
   private readonly homeCoins = byId("homeCoinsValue");
   private readonly stageChip = byId("stageChip");
   private readonly modeChip = byId("modeChip");
+  private readonly sprintClock = document.getElementById("sprintClock");
   private readonly buffBar = byId("buffBar");
   private readonly nitroBuff = byId("nitroBuff");
   private readonly nitroFill = byId("nitroFill");
@@ -92,6 +93,7 @@ export class HudController {
     magnetFill: -1,
     combo: -1,
     fovKey: "",
+    sprintKey: "",
   };
 
   setMode(state: GameState): void {
@@ -110,10 +112,32 @@ export class HudController {
 
   update(snapshot: HudSnapshot, force = false): void {
     const d = Math.floor(snapshot.distance);
-    if (force || d !== this.last.distance) {
-      this.distanceValue.textContent = String(d);
-      this.legProgress.style.transform = `scaleX(${(d % STAGE_LENGTH) / STAGE_LENGTH})`;
-      this.last.distance = d;
+    const sprintTarget = snapshot.sprintTargetDistance ?? 0;
+    if (force || d !== this.last.distance || sprintTarget > 0) {
+      if (force || d !== this.last.distance) {
+        this.distanceValue.textContent = String(d);
+        this.last.distance = d;
+      }
+      const legRatio =
+        sprintTarget > 0
+          ? clamp(snapshot.distance / sprintTarget, 0, 1)
+          : (d % STAGE_LENGTH) / STAGE_LENGTH;
+      this.legProgress.style.transform = `scaleX(${Math.round(legRatio * 1000) / 1000})`;
+    }
+    if (this.sprintClock) {
+      if (sprintTarget > 0) {
+        const ms = Math.max(0, Math.floor((snapshot.sprintTimeMs ?? 0) / 10) * 10);
+        const rem = Math.max(0, sprintTarget - d);
+        const key = `${ms}|${rem}`;
+        if (force || key !== this.last.sprintKey) {
+          this.sprintClock.textContent = `⏱ ${formatRaceTime(ms)} · 距终点 ${rem}m`;
+          this.last.sprintKey = key;
+        }
+        this.setHidden(this.sprintClock, false);
+      } else {
+        this.setHidden(this.sprintClock, true);
+        this.last.sprintKey = "";
+      }
     }
     if (force || snapshot.best !== this.last.best) {
       this.bestHud.textContent = String(snapshot.best);
@@ -238,7 +262,7 @@ export class HudController {
 
   setModeChip(
     label: string,
-    tone: "standard" | "daily" | "challenge" = "standard",
+    tone: RunMode = "standard",
   ): void {
     this.modeChip.textContent = label;
     this.modeChip.hidden = !label;

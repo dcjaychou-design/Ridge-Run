@@ -1,13 +1,21 @@
 import type { AudioController } from "../audio/AudioController";
-import { VEHICLES } from "../constants";
-import { dailySeedFor, dailyVehicleFor, seedHex, utcDateKey } from "../daily";
+import { MAX_RIVAL_GHOSTS, SPRINT_DISTANCE, VEHICLES } from "../constants";
+import { dailySeedFor, dailyVehicleFor, seedHex, sprintSeedFor, utcDateKey } from "../daily";
 import {
-  challengeFromHash,
+  buildChallengeHash,
+  challengesFromHash,
+  extractAllChallengeCodes,
+  mergeRivalsIntoPack,
+  rivalColorAt,
+  rivalTagAt,
+} from "../ghost/GhostPack";
+import {
   decodeChallengeCode,
   encodeGhostCode,
   encodeTargetChallengeCode,
 } from "../ghost/GhostSystem";
 import type { GameSave, GhostMode, GhostRecord, RunMode, TerrainVersion, VehicleId } from "../types";
+import { formatRaceTime } from "../utils";
 import { byId } from "./dom";
 import type { HudController } from "./HudController";
 import type { Overlays } from "./Overlays";
@@ -19,6 +27,9 @@ export interface RunSummary {
   modeLabel: string;
   vehicleId: VehicleId;
   distance: number;
+  finishMs?: number;
+  packRank?: number;
+  packTotal?: number;
   record: boolean;
   dailyRecord: boolean;
   challengeWin: boolean;
@@ -45,6 +56,12 @@ export interface ChallengeControllerDeps {
 function challengeLink(code: string): string {
   const base = location.href.split("#")[0] ?? location.href;
   return `${base}#challenge=${code}`;
+}
+
+function packLink(records: readonly GhostRecord[]): string {
+  const base = location.href.split("#")[0] ?? location.href;
+  const hash = buildChallengeHash(records);
+  return hash ? `${base}${hash}` : base;
 }
 
 function hasChallengeHash(hash: string): boolean {
@@ -80,14 +97,29 @@ function fallbackCopy(text: string): boolean {
   return copied;
 }
 
+function rivalTargetLabel(record: GhostRecord): string {
+  if (record.mode === "sprint" && record.duration) {
+    return formatRaceTime(record.duration * 1000);
+  }
+  return `${record.distance}m`;
+}
+
 export class ChallengeController {
   private readonly dailyBtnMeta = byId("dailyBtnMeta");
+  private readonly sprintBtnMeta = document.getElementById("sprintBtnMeta");
   private readonly challengeBtnMeta = byId("challengeBtnMeta");
   private readonly challengeBanner = byId("challengeBanner");
   private readonly challengeBannerTarget = byId("challengeBannerTarget");
   private readonly challengeBannerMeta = byId("challengeBannerMeta");
   private readonly challengeInput = byId<HTMLTextAreaElement>("challengeInput");
   private readonly challengeStatus = byId("challengeStatus");
+  private readonly challengePackList = document.getElementById("challengePackList");
+  private readonly challengeAddBtn = document.getElementById(
+    "challengeAddBtn",
+  ) as HTMLButtonElement | null;
+  private readonly challengeCopyPackBtn = document.getElementById(
+    "challengeCopyPackBtn",
+  ) as HTMLButtonElement | null;
   private readonly posterCodeOutput = document.getElementById(
     "posterCodeOutput",
   ) as HTMLInputElement | null;
@@ -95,9 +127,9 @@ export class ChallengeController {
   private readonly deps: ChallengeControllerDeps;
   private readonly posterGenerator = new PosterGenerator();
 
-  private loaded: GhostRecord | null = challengeFromHash(location.hash);
+  private loadedPack: GhostRecord[] = challengesFromHash(location.hash);
   private bootHashInvalid =
-    hasChallengeHash(location.hash) && this.loaded === null;
+    hasChallengeHash(location.hash) && this.loadedPack.length === 0;
   private summary: RunSummary | null = null;
   private posterReady = false;
 
@@ -111,9 +143,21 @@ export class ChallengeController {
     this.challengeInput.addEventListener("keydown", (event) => {
       if (event.key === "Enter" && !event.shiftKey) {
         event.preventDefault();
-        this.loadFromInput();
+        this.loadFromInput(false);
       }
     });
+
+    if (this.challengeAddBtn) {
+      this.challengeAddBtn.addEventListener("click", () => {
+        this.loadFromInput(true);
+      });
+    }
+
+    if (this.challengeCopyPackBtn) {
+      this.challengeCopyPackBtn.addEventListener("click", () => {
+        void this.copyPackLink();
+      });
+    }
 
     if (this.posterCodeOutput) {
       this.posterCodeOutput.addEventListener("click", () => {
@@ -123,7 +167,11 @@ export class ChallengeController {
   }
 
   get loadedChallenge(): GhostRecord | null {
-    return this.loaded;
+    return this.loadedPack[0] ?? null;
+  }
+
+  get loadedChallenges(): readonly GhostRecord[] {
+    return this.loadedPack;
   }
 
   get lastSummary(): RunSummary | null {
@@ -150,21 +198,21 @@ export class ChallengeController {
 
   handleHashChange(): void {
     if (!location.hash) {
-      if (this.loaded) {
-        this.loaded = null;
+      if (this.loadedPack.length > 0) {
+        this.loadedPack = [];
         this.updateModeUi();
       }
       return;
     }
-    const record = challengeFromHash(location.hash);
-    if (record) {
+    const records = challengesFromHash(location.hash);
+    if (records.length > 0) {
       this.bootHashInvalid = false;
-      this.loaded = record;
+      this.loadedPack = records;
       this.updateModeUi();
       return;
     }
     if (hasChallengeHash(location.hash)) {
-      this.loaded = null;
+      this.loadedPack = [];
       this.updateModeUi();
       this.deps.audio.deny();
       this.deps.hud.showToast(
@@ -183,59 +231,149 @@ export class ChallengeController {
     const bestLine = save.dailyBest > 0 ? ` · 今日最佳 ${save.dailyBest}m` : "";
     this.dailyBtnMeta.textContent = `${dateKey} · #${vehicle.number} ${vehicle.name}${bestLine}`;
 
-    if (this.loaded) {
-      const daily = this.loaded.mode === "daily";
-      const targetOnly = Boolean(this.loaded.targetOnly || this.loaded.frames.length < 3);
-      const ruleVehicle = daily
-        ? dailyVehicleFor(this.loaded.seed)
-        : this.loaded.vehicleId;
+    if (this.sprintBtnMeta) {
+      const sDate = save.sprintDate || dateKey;
+      const sSeed = sprintSeedFor(sDate);
+      const sVehicle = VEHICLES[dailyVehicleFor(sSeed)];
+      const sBest =
+        save.sprintBestMs > 0
+          ? ` · 今日最快 ${formatRaceTime(save.sprintBestMs)}`
+          : ` · ${SPRINT_DISTANCE}m 限时冲刺`;
+      this.sprintBtnMeta.textContent = `${sDate} · #${sVehicle.number} ${sVehicle.name}${sBest}`;
+    }
+
+    const primary = this.loadedPack[0];
+    if (primary) {
+      const count = this.loadedPack.length;
+      const sprint = primary.mode === "sprint";
+      const daily = primary.mode === "daily";
+      const fair = daily || sprint;
+      const ruleVehicle = fair
+        ? dailyVehicleFor(primary.seed)
+        : primary.vehicleId;
       const config = VEHICLES[ruleVehicle];
-      const kindTag = targetOnly ? "扫码目标" : "幽灵战书";
+      const modeName = sprint ? "800m冲刺" : daily ? "每日" : "常规";
       this.challengeBanner.hidden = false;
-      this.challengeBannerTarget.textContent = `目标 ${this.loaded.distance}m`;
-      this.challengeBannerMeta.textContent = daily
-        ? `每日${kindTag} · 官方同车 #${config.number} ${config.name} · Lv.5 公平 · SEED ${seedHex(this.loaded.seed)}`
-        : `常规${kindTag} · 同地形自备车库 · 对手 #${config.number} ${config.name} · SEED ${seedHex(this.loaded.seed)}`;
-      this.challengeBtnMeta.textContent = `已载入${daily ? "每日" : "常规"}${kindTag} · 目标 ${this.loaded.distance}m`;
+      if (count > 1) {
+        let leadLabel = "";
+        if (sprint) {
+          const fastest = Math.min(
+            ...this.loadedPack.map((r) => Math.round((r.duration ?? 9999) * 1000)),
+          );
+          leadLabel = `领跑 ${formatRaceTime(fastest)}`;
+        } else {
+          const farthest = Math.max(...this.loadedPack.map((r) => r.distance));
+          leadLabel = `领跑 ${farthest}m`;
+        }
+        this.challengeBannerTarget.textContent = `${count} 人同屏混战 · ${leadLabel}`;
+        this.challengeBannerMeta.textContent = fair
+          ? `${modeName}战书团 · 官方同车 #${config.number} ${config.name} · Lv.5 公平 · SEED ${seedHex(primary.seed)}`
+          : `常规战书团 · 同地形自备车库 · ${count} 名幽灵同屏 · SEED ${seedHex(primary.seed)}`;
+        this.challengeBtnMeta.textContent = `已载入 ${count} 名${modeName}对手 · ${leadLabel}`;
+      } else {
+        const targetOnly = Boolean(primary.targetOnly || primary.frames.length < 3);
+        const kindTag = targetOnly ? "扫码目标" : "幽灵战书";
+        const targetStr = rivalTargetLabel(primary);
+        this.challengeBannerTarget.textContent = `目标 ${targetStr}`;
+        this.challengeBannerMeta.textContent = fair
+          ? `${modeName}${kindTag} · 官方同车 #${config.number} ${config.name} · Lv.5 公平 · SEED ${seedHex(primary.seed)}`
+          : `常规${kindTag} · 同地形自备车库 · 对手 #${config.number} ${config.name} · SEED ${seedHex(primary.seed)}`;
+        this.challengeBtnMeta.textContent = `已载入${modeName}${kindTag} · 目标 ${targetStr}`;
+      }
     } else {
       this.challengeBanner.hidden = true;
-      this.challengeBtnMeta.textContent = "粘贴战书码 / 扫描海报二维码";
+      this.challengeBtnMeta.textContent = "粘贴战书码 / 最多 4 人同屏混战";
     }
+    this.renderPackList();
   }
 
   openChallengeModal(): void {
     const { audio, overlays } = this.deps;
     audio.ensure();
-    this.challengeInput.value = this.loaded
-      ? encodeGhostCode(this.loaded)
-      : "";
+    this.challengeInput.value =
+      this.loadedPack.length === 1 ? encodeGhostCode(this.loadedPack[0]!) : "";
     this.challengeStatus.dataset.tone = "";
-    this.challengeStatus.textContent = this.loaded
-      ? `当前已载入战书 · 目标 ${this.loaded.distance}m。粘贴新挑战码可替换。`
-      : "";
+    this.challengeStatus.textContent =
+      this.loadedPack.length > 0
+        ? `当前队列 ${this.loadedPack.length}/${MAX_RIVAL_GHOSTS} 名对手。可继续粘贴同赛道战书点击「追加对手」，或直接替换。`
+        : "";
+    this.renderPackList();
     overlays.showChallenge();
   }
 
-  loadFromInput(): void {
+  loadFromInput(append = false): void {
     const { audio, overlays, hud } = this.deps;
-    const record = decodeChallengeCode(this.challengeInput.value);
-    if (!record) {
+    const rawTokens = extractAllChallengeCodes(this.challengeInput.value);
+    const decoded: GhostRecord[] = [];
+    for (const token of rawTokens) {
+      const rec = decodeChallengeCode(token);
+      if (rec) decoded.push(rec);
+    }
+    if (decoded.length === 0) {
       audio.deny();
       this.challengeStatus.dataset.tone = "error";
       this.challengeStatus.textContent =
         "挑战码损坏或格式不正确。请确认以 RR2. 或 RRQ. 开头，并完整复制。";
       return;
     }
-    this.acceptChallenge(record);
+
+    const base = append ? this.loadedPack : [];
+    const merged = mergeRivalsIntoPack(base, decoded);
+    if (merged.added === 0) {
+      audio.deny();
+      this.challengeStatus.dataset.tone = "error";
+      if (merged.mismatched > 0) {
+        this.challengeStatus.textContent =
+          "该战书与队列内对手的赛道或模式不同，无法同屏混战；请点「载入战书」替换队列。";
+      } else if (merged.droppedFull > 0) {
+        this.challengeStatus.textContent = `混战队列已满（最多 ${MAX_RIVAL_GHOSTS} 名好友幽灵）。`;
+      } else {
+        this.challengeStatus.textContent = "该战书已在当前混战队列中。";
+      }
+      return;
+    }
+
+    this.acceptChallengePack(merged.pack);
+    this.challengeInput.value = "";
+    const count = merged.pack.length;
+    const note =
+      merged.mismatched > 0
+        ? `（已跳过 ${merged.mismatched} 条不同赛道战书）`
+        : merged.droppedFull > 0
+          ? `（已达 ${MAX_RIVAL_GHOSTS} 人上限）`
+          : "";
     this.challengeStatus.dataset.tone = "ok";
-    this.challengeStatus.textContent = `战书有效 · 目标 ${record.distance}m，已载入首页。`;
+    this.challengeStatus.textContent = `已载入 ${count} 名对手${note}。`;
     audio.select();
-    overlays.hideChallenge();
-    hud.showToast("战书已加载", `目标 ${record.distance}m · 点击应战发车`);
+    if (!append) {
+      overlays.hideChallenge();
+      hud.showToast(
+        count > 1 ? `混战队列已加载（${count} 人）` : "战书已加载",
+        count > 1
+          ? `最多 ${MAX_RIVAL_GHOSTS} 名幽灵同屏竞速 · 点击应战发车`
+          : `目标 ${rivalTargetLabel(merged.pack[0]!)} · 点击应战发车`,
+      );
+    } else {
+      hud.showToast(
+        `已追加对手（${count}/${MAX_RIVAL_GHOSTS}）`,
+        "可继续追加或直接应战发车",
+      );
+    }
+  }
+
+  removeRivalAt(index: number): void {
+    if (index < 0 || index >= this.loadedPack.length) return;
+    const next = this.loadedPack.filter((_, i) => i !== index);
+    if (next.length === 0) {
+      this.clearLoadedChallenge();
+      return;
+    }
+    this.acceptChallengePack(next);
+    this.deps.audio.select();
   }
 
   clearLoadedChallenge(): void {
-    this.loaded = null;
+    this.loadedPack = [];
     try {
       const base = location.href.split("#")[0] ?? location.href;
       history.replaceState(null, "", base);
@@ -252,14 +390,28 @@ export class ChallengeController {
       this.deps.hud.showToast("暂无可分享战书", "先完成一程，再复制挑战链接");
       return;
     }
-    const target = this.summary?.distance ?? this.loaded?.distance ?? 0;
-    // A file URL would be unusable on the other player's device and would
-    // reveal a local path. Send only the portable challenge payload instead.
+    const targetText =
+      this.summary?.finishMs && this.summary.finishMs > 0
+        ? `用时 ${formatRaceTime(this.summary.finishMs)}`
+        : `目标 ${this.summary?.distance ?? this.loadedPack[0]?.distance ?? 0}m`;
     const offline = location.protocol === "file:";
     await this.copyText(
       offline ? code : challengeLink(code),
       offline ? "战书码已复制" : "战书链接已复制",
-      `目标 ${target}m · ${offline ? "在战书挑战中粘贴即可应战" : "打开链接即可同屏竞速"}`,
+      `${targetText} · ${offline ? "在战书挑战中粘贴即可应战" : "打开链接即可同屏竞速"}`,
+    );
+  }
+
+  async copyPackLink(): Promise<void> {
+    if (this.loadedPack.length === 0) return;
+    const offline = location.protocol === "file:";
+    const payload = offline
+      ? this.loadedPack.map((r) => encodeGhostCode(r)).join("\n")
+      : packLink(this.loadedPack);
+    await this.copyText(
+      payload,
+      `混战链接已复制（${this.loadedPack.length} 人）`,
+      "发给群友打开即可同屏挑战全员幽灵",
     );
   }
 
@@ -281,9 +433,14 @@ export class ChallengeController {
         vehicleId: summary.vehicleId,
         distance: summary.distance,
         dateKey: summary.dateKey,
+        duration: summary.finishMs ? summary.finishMs / 1000 : undefined,
       });
       const offline = location.protocol === "file:";
       const qrPayload = qrCode ? (offline ? qrCode : challengeLink(qrCode)) : "";
+      const packLabel =
+        summary.packTotal && summary.packTotal > 2 && summary.packRank
+          ? `PACK #${summary.packRank} / ${summary.packTotal}`
+          : undefined;
       await this.posterGenerator.render({
         vehicleId: summary.vehicleId,
         distance: summary.distance,
@@ -303,6 +460,8 @@ export class ChallengeController {
         challengeCode: summary.challengeCode,
         qrCode,
         qrPayload,
+        finishMs: summary.finishMs,
+        packLabel,
         generatedLabel: utcDateKey(),
       });
       this.posterReady = true;
@@ -332,11 +491,52 @@ export class ChallengeController {
     }
   }
 
-  private acceptChallenge(record: GhostRecord): void {
-    this.loaded = record;
+  private renderPackList(): void {
+    if (!this.challengePackList) return;
+    const count = this.loadedPack.length;
+    this.challengePackList.hidden = count === 0;
+    if (this.challengeCopyPackBtn) {
+      this.challengeCopyPackBtn.hidden = count < 2;
+    }
+    if (this.challengeAddBtn) {
+      this.challengeAddBtn.hidden = count === 0 || count >= MAX_RIVAL_GHOSTS;
+    }
+    if (count === 0) {
+      this.challengePackList.innerHTML = "";
+      return;
+    }
+    this.challengePackList.innerHTML = "";
+    this.loadedPack.forEach((record, index) => {
+      const chip = document.createElement("div");
+      chip.className = "pack-chip";
+      const color = rivalColorAt(index);
+      const tag = rivalTagAt(index, count);
+      const vehicle = VEHICLES[record.vehicleId];
+      const dot = document.createElement("span");
+      dot.className = "pack-dot";
+      dot.style.background = color;
+      const text = document.createElement("span");
+      text.className = "pack-meta";
+      const targetOnly = record.targetOnly || record.frames.length < 3;
+      text.textContent = `${tag} · #${vehicle.number} ${vehicle.name} · ${rivalTargetLabel(record)}${targetOnly ? " (目标)" : ""}`;
+      const removeBtn = document.createElement("button");
+      removeBtn.type = "button";
+      removeBtn.className = "pack-remove";
+      removeBtn.setAttribute("aria-label", `移除对手 ${tag}`);
+      removeBtn.textContent = "×";
+      removeBtn.addEventListener("click", () => this.removeRivalAt(index));
+      chip.appendChild(dot);
+      chip.appendChild(text);
+      chip.appendChild(removeBtn);
+      this.challengePackList!.appendChild(chip);
+    });
+  }
+
+  private acceptChallengePack(records: GhostRecord[]): void {
+    this.loadedPack = records.slice(0, MAX_RIVAL_GHOSTS);
     try {
-      const code = encodeGhostCode(record);
-      history.replaceState(null, "", challengeLink(code));
+      const url = packLink(this.loadedPack);
+      history.replaceState(null, "", url);
     } catch (_) {
       /* file:// or restricted history: the banner still works this session */
     }
@@ -349,8 +549,8 @@ export class ChallengeController {
         ? this.summary.challengeCode
         : null;
     }
-    if (this.loaded && this.loaded.distance >= 1) {
-      return encodeGhostCode(this.loaded);
+    if (this.loadedPack[0] && this.loadedPack[0].distance >= 1) {
+      return encodeGhostCode(this.loadedPack[0]);
     }
     return null;
   }

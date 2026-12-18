@@ -49,6 +49,17 @@ export const roundRect = (
 export const formatCoins = (n: number): string =>
   Math.max(0, Math.floor(n)).toLocaleString("zh-CN");
 
+/** Formats milliseconds into rally stopwatch notation (`MM:SS.cc`). */
+export const formatRaceTime = (ms: number): string => {
+  const safe = Number.isFinite(ms) && ms > 0 ? Math.round(ms) : 0;
+  const totalCs = Math.floor(safe / 10);
+  const cs = totalCs % 100;
+  const totalSec = Math.floor(totalCs / 100);
+  const sec = totalSec % 60;
+  const min = Math.floor(totalSec / 60);
+  return `${String(min).padStart(2, "0")}:${String(sec).padStart(2, "0")}.${String(cs).padStart(2, "0")}`;
+};
+
 const hexIntCache = new Map<string, number>();
 const rgbaPrefixCache = new Map<string, string>();
 

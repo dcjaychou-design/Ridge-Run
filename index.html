@@ -39,6 +39,7 @@
       <div class="distance-line"><span class="distance-value" id="distanceValue">0</span><span class="distance-unit">m</span></div>
       <span class="best-line">最佳 <b id="bestHud">0</b> m</span>
       <div class="leg-line" aria-hidden="true"><b id="legProgress"></b></div>
+      <span class="sprint-clock" id="sprintClock" hidden>⏱ 00:00.00 · 距终点 800m</span>
       <span class="mode-chip" id="modeChip" hidden></span>
     </div>
 
@@ -156,6 +157,10 @@
       <button class="side-action" id="dailyBtn" type="button" aria-describedby="dailyBtnMeta">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="14" r="8"/><path d="M10 2h4m-2 0v4m6 2 2-2m-1-1 2 2m-9 3v4l3 2"/></svg>每日试炼
         <small id="dailyBtnMeta" class="hint"></small>
+      </button>
+      <button class="side-action side-action--sprint" id="sprintBtn" type="button" aria-describedby="sprintBtnMeta">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4v16M5 5h10l-2 4 2 4H5"/></svg>800m冲刺
+        <small id="sprintBtnMeta" class="hint"></small>
       </button>
       <p class="save-status save-status--home" id="homeSaveStatus" role="status" hidden></p>
       <p class="portrait-tip" id="portraitTip" hidden>横持手机或点右上角全屏可获宽屏视野</p>
@@ -335,14 +340,17 @@
     <div class="modal challenge-modal">
       <p class="eyebrow">Rival challenge</p>
       <h2 id="challengeTitle">山脊战书</h2>
-      <p class="modal-copy">粘贴好友发来的 <code>RR2.</code> 完整幽灵战书、<code>RRQ.</code> 扫码目标码，或直接扫描战报海报上的二维码进入同地形挑战。每日战书强制使用同种子、官方车型与 Lv.5 公平规格；常规战书同跑标准地形，各自使用车库当前车辆与改装。</p>
-      <label class="field-label" for="challengeInput">挑战码 / 战书链接</label>
+      <p class="modal-copy">粘贴好友发来的 <code>RR2.</code> 完整幽灵战书、<code>RRQ.</code> 扫码目标码，或直接扫描战报海报上的二维码进入同地形挑战。支持同时载入最多 4 名同赛道好友幽灵同屏混战！每日试炼与 800m 冲刺战书强制同种子、官方车型与 Lv.5 公平规格。</p>
+      <div class="pack-list" id="challengePackList" hidden aria-label="已载入的对手队列"></div>
+      <label class="field-label" for="challengeInput">挑战码 / 战书链接（可一次粘贴多条换行）</label>
       <textarea id="challengeInput" rows="3" spellcheck="false" placeholder="RR2.… 或 RRQ.…"></textarea>
       <p class="challenge-status" id="challengeStatus" role="status"></p>
       <div class="modal-actions">
         <button class="btn-primary" id="challengeLoadBtn" type="button">载入战书
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
         </button>
+        <button class="btn-ghost" id="challengeAddBtn" type="button" hidden>追加对手</button>
+        <button class="btn-ghost" id="challengeCopyPackBtn" type="button" hidden>复制混战链接</button>
         <button class="btn-ghost" id="challengeCloseBtn" type="button">取消</button>
       </div>
     </div>

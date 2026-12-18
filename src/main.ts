@@ -40,6 +40,7 @@ import {
   RESCUE_FUEL_COST,
   RESPAWN_FUEL_COST,
   SAVE_KEY,
+  SPRINT_DISTANCE,
   STAGE_LENGTH,
   START_X,
   STUCK_RECOVER_TIME,
@@ -62,8 +63,15 @@ import {
   fairUpgrades,
   refreshDaily,
   settleDaily,
+  settleSprint,
+  sprintSeedFor,
   utcDateKey,
 } from "./daily";
+import {
+  evaluatePackRanking,
+  rivalColorAt,
+  rivalTagAt,
+} from "./ghost/GhostPack";
 import {
   GhostPlayback,
   GhostRecorder,
@@ -128,6 +136,7 @@ import type {
   FrameFxState,
   GameState,
   GhostKind,
+  GhostMode,
   GhostRecord,
   HudSnapshot,
   ImpactMode,
@@ -159,7 +168,7 @@ import {
 } from "./ui/ViewportController";
 import { Overlays, onOverlayStackChange } from "./ui/Overlays";
 import { byId } from "./ui/dom";
-import { clamp, lerp, TAU } from "./utils";
+import { clamp, formatRaceTime, lerp, TAU } from "./utils";
 
 /* ---------- canvas / state ---------- */
 const canvas = byId<HTMLCanvasElement>("scene");
@@ -286,19 +295,27 @@ interface RunConfig {
   terrainVersion: TerrainVersion;
   vehicleId: VehicleId;
   upgrades: UpgradeLevels;
-  ghost: GhostRecord | null;
+  ghosts: GhostRecord[];
   ghostKind: GhostKind;
-  recordMode: "standard" | "daily";
+  recordMode: GhostMode;
+  sprintDistance: number;
   dateKey?: string;
   modeLabel: string;
 }
 
+interface ActiveGhostEntry {
+  record: GhostRecord;
+  kind: GhostKind;
+  color: string;
+  tag: string;
+  playback: GhostPlayback | null;
+  pose: GhostPose | null;
+  delta: number;
+  overtaken: boolean;
+}
+
 const ghostRecorder = new GhostRecorder();
-let activeGhost: { record: GhostRecord; kind: GhostKind } | null = null;
-let ghostPlayback: GhostPlayback | null = null;
-let ghostPose: GhostPose | null = null;
-let ghostDelta = 0;
-let ghostOvertaken = false;
+let activeGhosts: ActiveGhostEntry[] = [];
 let runTime = 0;
 
 let runFlips = 0;
@@ -902,7 +919,7 @@ function updateHomeModes(): void {
   challengeController.updateModeUi();
 }
 
-function resolveRunConfig(mode: RunMode, rival?: GhostRecord | null): RunConfig {
+function resolveRunConfig(mode: RunMode, rivals?: readonly GhostRecord[]): RunConfig {
   if (mode === "daily") {
     refreshDailyBoard();
     const dateKey = save.dailyDate;
@@ -914,30 +931,57 @@ function resolveRunConfig(mode: RunMode, rival?: GhostRecord | null): RunConfig 
       terrainVersion: dailyTerrainVersionFor(dateKey),
       vehicleId,
       upgrades: fairUpgrades(),
-      ghost: save.dailyGhost,
+      ghosts: save.dailyGhost ? [save.dailyGhost] : [],
       ghostKind: "pb",
       recordMode: "daily",
+      sprintDistance: 0,
       dateKey,
       modeLabel: `每日试炼 · #${config.number} ${config.name}`,
     };
   }
-  if (mode === "challenge" && rival) {
-    const ghost = rival;
-    const daily = ghost.mode === "daily";
-    const vehicleId = daily
-      ? dailyVehicleFor(ghost.seed)
-      : save.selectedVehicle;
+  if (mode === "sprint") {
+    refreshDailyBoard();
+    const dateKey = save.sprintDate || save.dailyDate;
+    const seed = sprintSeedFor(dateKey);
+    const vehicleId = dailyVehicleFor(seed);
     const config = VEHICLES[vehicleId];
     return {
-      seed: ghost.seed,
-      terrainVersion: ghostTerrainVersion(ghost),
+      seed,
+      terrainVersion: dailyTerrainVersionFor(dateKey),
       vehicleId,
-      upgrades: daily ? fairUpgrades() : save.upgrades[vehicleId],
-      ghost,
+      upgrades: fairUpgrades(),
+      ghosts: save.sprintGhost ? [save.sprintGhost] : [],
+      ghostKind: "pb",
+      recordMode: "sprint",
+      sprintDistance: SPRINT_DISTANCE,
+      dateKey,
+      modeLabel: `800m冲刺 · #${config.number} ${config.name}`,
+    };
+  }
+  if (mode === "challenge" && rivals && rivals.length > 0) {
+    const primary = rivals[0]!;
+    const sprint = primary.mode === "sprint";
+    const daily = primary.mode === "daily";
+    const fair = daily || sprint;
+    const vehicleId = fair
+      ? dailyVehicleFor(primary.seed)
+      : save.selectedVehicle;
+    const config = VEHICLES[vehicleId];
+    const packSuffix = rivals.length > 1 ? ` · ${rivals.length}人混战` : "";
+    const targetTag = sprint
+      ? `${SPRINT_DISTANCE}m冲刺`
+      : `${primary.distance}m`;
+    return {
+      seed: primary.seed,
+      terrainVersion: ghostTerrainVersion(primary),
+      vehicleId,
+      upgrades: fair ? fairUpgrades() : save.upgrades[vehicleId],
+      ghosts: [...rivals],
       ghostKind: "rival",
-      recordMode: daily ? "daily" : "standard",
-      dateKey: daily ? ghost.dateKey : undefined,
-      modeLabel: `战书 · #${config.number} · ${daily ? "公平Lv.5" : "自备车辆"} ${ghost.distance}m`,
+      recordMode: primary.mode,
+      sprintDistance: sprint ? SPRINT_DISTANCE : 0,
+      dateKey: fair ? primary.dateKey : undefined,
+      modeLabel: `战书${packSuffix} · #${config.number} · ${fair ? "公平Lv.5" : "自备车辆"} ${targetTag}`,
     };
   }
   return {
@@ -945,9 +989,10 @@ function resolveRunConfig(mode: RunMode, rival?: GhostRecord | null): RunConfig 
     terrainVersion: CURRENT_TERRAIN_VERSION,
     vehicleId: save.selectedVehicle,
     upgrades: save.upgrades[save.selectedVehicle],
-    ghost: save.bestGhost,
+    ghosts: save.bestGhost ? [save.bestGhost] : [],
     ghostKind: "pb",
     recordMode: "standard",
+    sprintDistance: 0,
     modeLabel: "",
   };
 }
@@ -1025,17 +1070,22 @@ function resetRun(): void {
   missionEarnings = 0;
   missionSyncClock = 0;
   runCustomTuned = isLiveTuningModified();
-  ghostOvertaken = false;
-  ghostDelta = 0;
-  ghostPose = null;
-  activeGhost = runConfig.ghost
-    ? { record: runConfig.ghost, kind: runConfig.ghostKind }
-    : null;
-  ghostPlayback = null;
-  if (activeGhost && !activeGhost.record.targetOnly && activeGhost.record.frames.length >= 3) {
-    const playback = new GhostPlayback(activeGhost.record);
-    ghostPlayback = playback.ready ? playback : null;
-  }
+  const totalGhosts = runConfig.ghosts.length;
+  activeGhosts = runConfig.ghosts.map((record, index) => {
+    const isPb = runConfig.ghostKind === "pb";
+    const hasFrames = !record.targetOnly && record.frames.length >= 3;
+    const playback = hasFrames ? new GhostPlayback(record) : null;
+    return {
+      record,
+      kind: runConfig.ghostKind,
+      color: isPb ? "#89d8c8" : rivalColorAt(index),
+      tag: isPb ? "PB" : rivalTagAt(index, totalGhosts),
+      playback: playback && playback.ready ? playback : null,
+      pose: null,
+      delta: 0,
+      overtaken: false,
+    };
+  });
   ghostRecorder.reset({
     mode: runConfig.recordMode,
     seed: runConfig.seed,
@@ -1078,14 +1128,16 @@ function snapshot(): HudSnapshot {
     combo: jump.perfectCombo,
     cameraWidth: effectiveCameraWidth(W, camera.scale, save.cameraWidth),
     baseCameraWidth: save.cameraWidth,
+    sprintTimeMs: runConfig.sprintDistance > 0 ? Math.round(runTime * 1000) : undefined,
+    sprintTargetDistance: runConfig.sprintDistance > 0 ? runConfig.sprintDistance : undefined,
   };
 }
 
 function startRun(mode: RunMode = runMode): void {
-  const loadedChallenge = state !== "intro" && runMode === "challenge"
-    ? runConfig.ghost
-    : challengeController.loadedChallenge;
-  if (mode === "challenge" && !loadedChallenge) {
+  const loadedPack = state !== "intro" && runMode === "challenge"
+    ? runConfig.ghosts
+    : challengeController.loadedChallenges;
+  if (mode === "challenge" && loadedPack.length === 0) {
     audio.deny();
     hud.showToast("尚无战书", "先在首页载入好友的挑战码");
     return;
@@ -1093,9 +1145,9 @@ function startRun(mode: RunMode = runMode): void {
   const fromMenu = state === "intro";
   const previousDailyDate = save.dailyDate;
   runMode = mode;
-  runConfig = resolveRunConfig(mode, loadedChallenge);
+  runConfig = resolveRunConfig(mode, loadedPack);
   const dailyRolledOnStart =
-    mode === "daily" &&
+    (mode === "daily" || mode === "sprint") &&
     previousDailyDate !== "" &&
     previousDailyDate !== save.dailyDate;
   if (dailyRolledOnStart) challengeController.updateModeUi();
@@ -1125,25 +1177,42 @@ function startRun(mode: RunMode = runMode): void {
   missionBoard.sync(save.missions, true);
 
   const config = VEHICLES[runConfig.vehicleId];
-  if (mode !== "daily") audio.select();
+  if (mode !== "daily" && mode !== "sprint") audio.select();
   if (mode === "daily") {
     audio.dailyStart();
     hud.showToast(
       dailyRolledOnStart ? "UTC 新日切换 · 每日试炼" : "每日试炼发车",
       `${save.dailyDate} · #${config.number} ${config.name} · Lv.5 公平规格`,
     );
-  } else if (mode === "challenge" && loadedChallenge) {
-    const daily = loadedChallenge.mode === "daily";
+  } else if (mode === "sprint") {
+    audio.dailyStart();
+    const targetNote =
+      save.sprintBestMs > 0
+        ? `今日最快 ${formatRaceTime(save.sprintBestMs)}`
+        : "全速冲向 800m 终点拱门";
     hud.showToast(
-      "战书应战",
-      daily
-        ? `目标 ${loadedChallenge.distance}m · 官方 #${config.number} ${config.name} · Lv.5 公平规格`
-        : `目标 ${loadedChallenge.distance}m · 使用自备 #${config.number} ${config.name} 同地形竞速`,
+      "800m 冲刺计时发车",
+      `#${config.number} ${config.name} · Lv.5 公平 · ${targetNote}`,
     );
-  } else if (runConfig.ghost) {
+  } else if (mode === "challenge" && loadedPack.length > 0) {
+    const primary = loadedPack[0]!;
+    const fair = primary.mode === "daily" || primary.mode === "sprint";
+    const packDesc =
+      loadedPack.length > 1
+        ? `${loadedPack.length} 名幽灵同屏混战`
+        : primary.mode === "sprint" && primary.duration
+          ? `目标 ${formatRaceTime(primary.duration * 1000)}`
+          : `目标 ${primary.distance}m`;
+    hud.showToast(
+      loadedPack.length > 1 ? "山脊混战应战" : "战书应战",
+      fair
+        ? `${packDesc} · 官方 #${config.number} ${config.name} · Lv.5 公平规格`
+        : `${packDesc} · 使用自备 #${config.number} ${config.name} 同地形竞速`,
+    );
+  } else if (runConfig.ghosts.length > 0) {
     hud.showToast(
       "发车",
-      `PB 幽灵 · ${runConfig.ghost.distance}m 同屏陪跑`,
+      `PB 幽灵 · ${runConfig.ghosts[0]!.distance}m 同屏陪跑`,
     );
   } else {
     hud.showToast("按住油门出发", "腾空后松油门，车身对齐绿色落点线", "low");
@@ -1181,14 +1250,35 @@ function resumeGame(): void {
 
 function endRun(reason: RunEndReason): void {
   if (state !== "playing") return;
-  const finalDistance = Math.floor(distance);
+  const isSprintRun = runConfig.sprintDistance > 0;
+  const finishedSprint = isSprintRun && reason === "finish";
+  const finalDistance = finishedSprint
+    ? runConfig.sprintDistance
+    : Math.floor(distance);
+  const finishMs = finishedSprint
+    ? Math.max(100, Math.round(runTime * 1000))
+    : 0;
   const mode = runMode;
   const standardChallenge =
     mode === "challenge" && runConfig.recordMode === "standard";
   let record = false;
   let dailyRecord = false;
+  let sprintRecord = false;
   let challengeWin = false;
   let endBounty = 0;
+
+  const packStanding =
+    mode === "challenge" && activeGhosts.length > 0
+      ? evaluatePackRanking(
+          {
+            mode: runConfig.recordMode,
+            distance: finalDistance,
+            finished: finishedSprint,
+            finishMs,
+          },
+          activeGhosts.map((g) => g.record),
+        )
+      : null;
 
   const customRun = runCustomTuned || isLiveTuningModified();
   if (!customRun) {
@@ -1200,8 +1290,14 @@ function endRun(reason: RunEndReason): void {
       dailyRecord = settlement.dailyRecord;
       endBounty += settlement.bounty;
       record = dailyRecord;
-    } else if (mode === "challenge" && activeGhost) {
-      challengeWin = finalDistance > activeGhost.record.distance;
+    } else if (mode === "sprint" && finishedSprint) {
+      const settlement = settleSprint(save, runConfig.dateKey, finishMs);
+      sprintRecord = settlement.sprintRecord;
+      dailyRecord = sprintRecord;
+      endBounty += settlement.bounty;
+      record = sprintRecord;
+    } else if (mode === "challenge" && packStanding) {
+      challengeWin = packStanding.beatAll;
       if (challengeWin) endBounty += CHALLENGE_WIN_BOUNTY;
       if (standardChallenge) {
         record = finalDistance > save.best;
@@ -1210,40 +1306,91 @@ function endRun(reason: RunEndReason): void {
     }
   }
 
-  const finishedGhost = customRun
-    ? null
-    : ghostRecorder.finish(
+  const canRecordGhost = !customRun && (!isSprintRun || finishedSprint);
+  const finishedGhost = canRecordGhost
+    ? ghostRecorder.finish(
         finalDistance,
         car.x,
         car.y,
         car.angle,
-      );
+      )
+    : null;
+  if (finishedGhost && finishedSprint) {
+    finishedGhost.duration = finishMs / 1000;
+  }
   if (finishedGhost) {
     if ((mode === "standard" || standardChallenge) && record) {
       save.bestGhost = finishedGhost;
     }
     if (mode === "daily" && dailyRecord) save.dailyGhost = finishedGhost;
+    if (mode === "sprint" && sprintRecord) save.sprintGhost = finishedGhost;
   }
 
   settleMissions();
 
   if (endBounty > 0) {
     grantCoins(endBounty);
-    if (challengeWin) audio.challengeWin();
+    if (challengeWin || finishedSprint) audio.challengeWin();
     else audio.mission();
+  } else if (finishedSprint) {
+    audio.challengeWin();
   }
 
   let rivalDistance = 0;
+  let rivalMs = 0;
   let ghostOutcome = "—";
-  if (activeGhost) {
-    rivalDistance = activeGhost.record.distance;
-    const diff = finalDistance - rivalDistance;
-    ghostOutcome =
-      diff > 0
-        ? `领先 ${diff}m`
-        : diff < 0
-          ? `落后 ${Math.abs(diff)}m`
-          : "并驾齐驱";
+  if (packStanding) {
+    rivalDistance = packStanding.leaderDistance;
+    rivalMs = packStanding.leaderMs;
+    if (activeGhosts.length > 1) {
+      ghostOutcome = `第 ${packStanding.rank}/${packStanding.total} 名 · 胜 ${packStanding.beatenCount}/${activeGhosts.length}`;
+    } else if (isSprintRun) {
+      if (finishedSprint && rivalMs > 0) {
+        const diffSec = (finishMs - rivalMs) / 1000;
+        ghostOutcome =
+          diffSec < 0
+            ? `领先 ${Math.abs(diffSec).toFixed(2)}s`
+            : diffSec > 0
+              ? `落后 ${diffSec.toFixed(2)}s`
+              : "秒表持平";
+      } else {
+        ghostOutcome = "未完赛";
+      }
+    } else {
+      const diff = finalDistance - rivalDistance;
+      ghostOutcome =
+        diff > 0
+          ? `领先 ${diff}m`
+          : diff < 0
+            ? `落后 ${Math.abs(diff)}m`
+            : "并驾齐驱";
+    }
+  } else if (activeGhosts.length === 1) {
+    const pb = activeGhosts[0]!.record;
+    rivalDistance = pb.distance;
+    if (isSprintRun) {
+      const pbMs = Math.round((pb.duration ?? 0) * 1000);
+      rivalMs = pbMs;
+      if (finishedSprint && pbMs > 0) {
+        const diffSec = (finishMs - pbMs) / 1000;
+        ghostOutcome =
+          diffSec < 0
+            ? `快 PB ${Math.abs(diffSec).toFixed(2)}s`
+            : diffSec > 0
+              ? `慢 PB ${diffSec.toFixed(2)}s`
+              : "追平 PB";
+      } else {
+        ghostOutcome = "未完赛";
+      }
+    } else {
+      const diff = finalDistance - rivalDistance;
+      ghostOutcome =
+        diff > 0
+          ? `领先 ${diff}m`
+          : diff < 0
+            ? `落后 ${Math.abs(diff)}m`
+            : "并驾齐驱";
+    }
   }
 
   const resultBest = mode === "daily" ? save.dailyBest : save.best;
@@ -1254,6 +1401,9 @@ function endRun(reason: RunEndReason): void {
     modeLabel: runConfig.modeLabel || "STANDARD RUN",
     vehicleId: runConfig.vehicleId,
     distance: finalDistance,
+    finishMs: finishedSprint ? finishMs : undefined,
+    packRank: packStanding && packStanding.total > 2 ? packStanding.rank : undefined,
+    packTotal: packStanding && packStanding.total > 2 ? packStanding.total : undefined,
     record,
     dailyRecord,
     challengeWin,
@@ -1281,7 +1431,7 @@ function endRun(reason: RunEndReason): void {
   // and the summary screen; the next "again" run, home transition or reload rolls over.
   if (mode === "standard") runConfig = resolveRunConfig("standard");
   const dailyRolledOver =
-    mode === "daily" &&
+    (mode === "daily" || mode === "sprint") &&
     Boolean(runConfig.dateKey) &&
     runConfig.dateKey !== utcDateKey();
 
@@ -1310,6 +1460,13 @@ function endRun(reason: RunEndReason): void {
     ghostOutcome,
     bounty: bountyTotal,
     rescueUsed,
+    finishMs: finishedSprint ? finishMs : undefined,
+    bestMs: isSprintRun ? save.sprintBestMs : undefined,
+    rivalMs: rivalMs > 0 ? rivalMs : undefined,
+    sprintDistance: isSprintRun ? runConfig.sprintDistance : undefined,
+    sprintRecord,
+    packRank: packStanding ? packStanding.rank : undefined,
+    packTotal: packStanding ? packStanding.total : undefined,
   };
   hud.hideToast();
   overlays.showResult(result);
@@ -1419,37 +1576,37 @@ function updateWheelie(dt: number): void {
 }
 
 function updateGhost(): void {
-  if (!activeGhost) return;
-  if (ghostPlayback) {
-    const pose = ghostPlayback.sample(runTime);
-    ghostPose = pose;
-    ghostDelta = distance - ghostProgress(activeGhost.record, pose);
-  } else {
-    ghostPose = null;
-    ghostDelta = distance - activeGhost.record.distance;
-  }
-  if (
-    !ghostOvertaken &&
-    activeGhost.record.distance >= GHOST_MIN_OVERTAKE &&
-    Math.floor(distance) > activeGhost.record.distance
-  ) {
-    ghostOvertaken = true;
-    triggerGhostOvertake();
+  if (activeGhosts.length === 0) return;
+  for (const entry of activeGhosts) {
+    if (entry.playback) {
+      const pose = entry.playback.sample(runTime);
+      entry.pose = pose;
+      entry.delta = distance - ghostProgress(entry.record, pose);
+    } else {
+      entry.pose = null;
+      entry.delta = distance - entry.record.distance;
+    }
+    if (
+      runConfig.sprintDistance === 0 &&
+      !entry.overtaken &&
+      entry.record.distance >= GHOST_MIN_OVERTAKE &&
+      Math.floor(distance) > entry.record.distance
+    ) {
+      entry.overtaken = true;
+      triggerGhostOvertake(entry);
+    }
   }
 }
 
-function triggerGhostOvertake(): void {
-  const kind = activeGhost?.kind ?? "pb";
-  const color = kind === "pb" ? "#89d8c8" : "#f0b15e";
-  const target = activeGhost?.record.distance ?? 0;
+function triggerGhostOvertake(entry: ActiveGhostEntry): void {
   audio.overtake();
   addShake(0.6);
-  particles.spawnShockwave(car.x, car.y, color, 6.2);
+  particles.spawnShockwave(car.x, car.y, entry.color, 6.2);
   particles.spawnShockwave(car.x, car.y, "#fff0bd", 4.4);
   particles.spawnJumpBurst(car.x, car.y, 3, "#fff0bd");
   hud.showToast(
     "超越目标 · 刷新山脊领跑线！",
-    `${kind === "pb" ? "PB" : "RIVAL"} ${target}m 已甩在身后`,
+    `${entry.tag} ${entry.record.distance}m 已甩在身后`,
     "high",
   );
 }
@@ -1543,6 +1700,14 @@ function simulate(dt: number): void {
   // Record distance before any recovery can move the car back down the ridge.
   car.maxX = Math.max(car.maxX, car.x);
   distance = car.maxX - START_X;
+
+  if (runConfig.sprintDistance > 0 && distance >= runConfig.sprintDistance) {
+    particles.spawnShockwave(car.x, car.y, "#f0b15e", 7.4);
+    particles.spawnShockwave(car.x, car.y, "#89d8c8", 5.2);
+    particles.spawnJumpBurst(car.x, car.y, 3, "#fff0bd");
+    endRun("finish");
+    return;
+  }
 
   let respawned = false;
   if (events.grounded && !car.crashed) {
@@ -1765,26 +1930,50 @@ function render(time: number): void {
   terrainRenderer.drawVents(rc);
   if (state !== "intro") {
     terrainRenderer.drawMarkers(rc);
+    if (runConfig.sprintDistance > 0) {
+      terrainRenderer.drawSprintFinish(rc, runConfig.sprintDistance);
+    }
     itemRenderer.draw(rc, items);
   }
 
-  let ghostScreen: GhostScreenPos | null = null;
-  if (state !== "intro" && activeGhost) {
-    vehicleRenderer.drawGhostMarker(
-      rc,
-      START_X + activeGhost.record.distance,
-      activeGhost.kind,
-      activeGhost.record.distance,
-    );
-    if (ghostPlayback && ghostPose) {
-      ghostScreen = vehicleRenderer.drawGhost(
+  let radarTarget: {
+    screen: GhostScreenPos;
+    entry: ActiveGhostEntry;
+  } | null = null;
+  if (state !== "intro" && activeGhosts.length > 0) {
+    for (const entry of activeGhosts) {
+      const sprintMs =
+        entry.record.mode === "sprint" && entry.record.duration
+          ? Math.round(entry.record.duration * 1000)
+          : undefined;
+      vehicleRenderer.drawGhostMarker(
         rc,
-        VEHICLES[activeGhost.record.vehicleId],
-        ghostPose,
-        activeGhost.record,
-        activeGhost.kind,
-        distance,
+        START_X + entry.record.distance,
+        entry.kind,
+        entry.record.distance,
+        entry.color,
+        entry.tag,
+        sprintMs,
       );
+      if (entry.playback && entry.pose) {
+        const screen = vehicleRenderer.drawGhost(
+          rc,
+          VEHICLES[entry.record.vehicleId],
+          entry.pose,
+          entry.record,
+          entry.kind,
+          distance,
+          entry.color,
+          entry.tag,
+        );
+        if (
+          screen.offscreen &&
+          Math.abs(entry.delta) <= GHOST_RADAR_RANGE &&
+          (!radarTarget || Math.abs(entry.delta) < Math.abs(radarTarget.entry.delta))
+        ) {
+          radarTarget = { screen, entry };
+        }
+      }
     }
   }
 
@@ -1805,19 +1994,15 @@ function render(time: number): void {
     if (!reducedMotionQuery?.matches) jumpFxRenderer.drawFlash(rc, renderCar, jump);
     jumpFxRenderer.drawCallout(rc, renderCar, jump);
   }
-  if (
-    state === "playing" &&
-    activeGhost &&
-    ghostScreen &&
-    ghostScreen.offscreen &&
-    Math.abs(ghostDelta) <= GHOST_RADAR_RANGE
-  ) {
+  if (state === "playing" && radarTarget) {
     jumpFxRenderer.drawGhostRadar(
       rc,
-      ghostScreen.sx,
-      ghostScreen.sy,
-      ghostDelta,
-      activeGhost.kind,
+      radarTarget.screen.sx,
+      radarTarget.screen.sy,
+      radarTarget.entry.delta,
+      radarTarget.entry.kind,
+      radarTarget.entry.color,
+      radarTarget.entry.tag,
     );
   }
   atmosphereRenderer.drawGrain(rc);
@@ -1963,7 +2148,9 @@ function openGarage(): void {
   const fairLocked =
     state === "over" &&
     (runMode === "daily" ||
-      (runMode === "challenge" && runConfig.recordMode === "daily"));
+      runMode === "sprint" ||
+      (runMode === "challenge" &&
+        (runConfig.recordMode === "daily" || runConfig.recordMode === "sprint")));
   garage.open(
     fairLocked
       ? "当前为每日公平赛（锁定官方车型与全 Lv.5 规格）；此处的选车与改装仅对常规赛及常规战书生效。"
@@ -2384,6 +2571,7 @@ window.setInterval(() => {
 
 byId("startBtn").addEventListener("click", () => startRun("standard"));
 byId("dailyBtn").addEventListener("click", () => startRun("daily"));
+document.getElementById("sprintBtn")?.addEventListener("click", () => startRun("sprint"));
 byId("challengeBtn").addEventListener("click", () =>
   challengeController.openChallengeModal(),
 );

@@ -146,13 +146,15 @@ export class JumpFxRenderer {
     screenY: number,
     delta: number,
     kind: GhostKind,
+    accentColor?: string,
+    tagLabel?: string,
   ): void {
     const { ctx, width: W, height: H } = rc;
     const outX = screenX < 0 || screenX > W;
     const left = screenX < 0;
     const top = screenY < H * 0.5;
-    const color = kind === "pb" ? "#89d8c8" : "#f0b15e";
-    const label = kind === "pb" ? "PB" : "RIVAL";
+    const color = accentColor ?? (kind === "pb" ? "#89d8c8" : "#f0b15e");
+    const label = tagLabel ?? (kind === "pb" ? "PB" : "RIVAL");
     const text = `${label} ${delta >= 0 ? "+" : ""}${Math.round(delta)}m`;
     const arrow = outX ? (left ? "◀" : "▶") : top ? "▲" : "▼";
     const font = '600 11px "IBM Plex Mono", monospace';

@@ -5,16 +5,18 @@ import {
   LEGACY_SAVE_KEY,
   MAX_CAMERA_WIDTH,
   MAX_SAVE_INT,
+  MAX_SPRINT_MS,
   MAX_UPGRADE_LEVEL,
   MIN_CAMERA_WIDTH,
   MISSION_SLOTS,
   RULESET_BACKUP_KEY,
   SAVE_BACKUP_KEY,
   SAVE_KEY,
+  SPRINT_DISTANCE,
   VEHICLES,
   VEHICLE_ORDER,
 } from "./constants";
-import { dailySeedFor, isDateKey } from "./daily";
+import { dailySeedFor, isDateKey, sprintSeedFor } from "./daily";
 import { sanitizeGhostRecord } from "./ghost/GhostSystem";
 import {
   defaultMissions,
@@ -70,6 +72,10 @@ export function defaultSave(): GameSave {
     dailyBest: 0,
     dailyFirstClaimed: false,
     dailyGhost: null,
+    sprintDate: "",
+    sprintBestMs: 0,
+    sprintFirstClaimed: false,
+    sprintGhost: null,
     missions: defaultMissions(),
     completedMissions: 0,
     lastSeenNoticeId: "",
@@ -353,6 +359,48 @@ function normalize(source: Record<string, unknown>, repaired: string[]): GameSav
     repaired.push("dailyGhost");
   }
 
+  if (
+    source.sprintDate !== undefined &&
+    source.sprintDate !== "" &&
+    !isDateKey(source.sprintDate)
+  ) {
+    repaired.push("sprintDate");
+  }
+  save.sprintDate = isDateKey(source.sprintDate) ? source.sprintDate : "";
+  save.sprintBestMs = normalizeNonNegInt(
+    source.sprintBestMs,
+    "sprintBestMs",
+    repaired,
+    MAX_SPRINT_MS,
+  );
+  if (
+    source.sprintFirstClaimed !== undefined &&
+    typeof source.sprintFirstClaimed !== "boolean"
+  ) {
+    repaired.push("sprintFirstClaimed");
+  }
+  save.sprintFirstClaimed = source.sprintFirstClaimed === true;
+
+  const sprintGhost = sanitizeGhostRecord(source.sprintGhost);
+  save.sprintGhost =
+    sprintGhost &&
+    sprintGhost.mode === "sprint" &&
+    sprintGhost.dateKey === save.sprintDate &&
+    sprintGhost.seed === sprintSeedFor(save.sprintDate) &&
+    sprintGhost.distance === SPRINT_DISTANCE &&
+    save.sprintBestMs > 0 &&
+    sprintGhost.duration !== undefined &&
+    Math.round(sprintGhost.duration * 1000) >= save.sprintBestMs - 5
+      ? sprintGhost
+      : null;
+  if (
+    source.sprintGhost !== undefined &&
+    source.sprintGhost !== null &&
+    save.sprintGhost === null
+  ) {
+    repaired.push("sprintGhost");
+  }
+
   save.completedMissions = normalizeNonNegInt(
     source.completedMissions,
     "completedMissions",
@@ -379,8 +427,8 @@ function normalize(source: Record<string, unknown>, repaired: string[]): GameSav
 
 /** Turn an earned free unlock into garage ownership before clearing the PB. */
 function resetOldRecords(save: GameSave, report: SaveReport): void {
-  report.recordsReset = save.best > 0 || save.dailyBest > 0 ||
-    save.bestGhost !== null || save.dailyGhost !== null;
+  report.recordsReset = save.best > 0 || save.dailyBest > 0 || save.sprintBestMs > 0 ||
+    save.bestGhost !== null || save.dailyGhost !== null || save.sprintGhost !== null;
   save.unlockedVehicles = VEHICLE_ORDER.filter(
     (id) => save.unlockedVehicles.includes(id) || save.best >= VEHICLES[id].unlockBest,
   );
@@ -388,6 +436,8 @@ function resetOldRecords(save: GameSave, report: SaveReport): void {
   save.bestGhost = null;
   save.dailyBest = 0;
   save.dailyGhost = null;
+  save.sprintBestMs = 0;
+  save.sprintGhost = null;
   // The first-completion reward is still once per UTC date.
 }
 

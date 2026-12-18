@@ -17,9 +17,9 @@ export interface UpgradeLevels {
   fuel: number;
 }
 
-export type RunMode = "standard" | "daily" | "challenge";
+export type RunMode = "standard" | "daily" | "sprint" | "challenge";
 
-export type GhostMode = "standard" | "daily";
+export type GhostMode = "standard" | "daily" | "sprint";
 
 export type GhostKind = "pb" | "rival";
 
@@ -93,6 +93,11 @@ export interface GameSave {
   dailyBest: number;
   dailyFirstClaimed: boolean;
   dailyGhost: GhostRecord | null;
+  sprintDate: string;
+  /** Fastest 800m sprint finish today in milliseconds (0 = not finished today). */
+  sprintBestMs: number;
+  sprintFirstClaimed: boolean;
+  sprintGhost: GhostRecord | null;
   missions: MissionState[];
   completedMissions: number;
   /** Id of the newest pit-bulletin entry the player has opened. */
@@ -424,9 +429,13 @@ export interface HudSnapshot {
   combo: number;
   cameraWidth: number;
   baseCameraWidth: number;
+  /** Active sprint race clock in ms when running an 800m time-attack. */
+  sprintTimeMs?: number;
+  /** Target sprint distance in metres (0 for endless runs). */
+  sprintTargetDistance?: number;
 }
 
-export type RunEndReason = "fuel" | "crash";
+export type RunEndReason = "fuel" | "crash" | "finish";
 
 /* ---------- pit bulletin / changelog ---------- */
 export type NoticeCategory = "update" | "bulletin";
@@ -468,6 +477,18 @@ export interface RunResult {
   bounty: number;
   /** True when the run already spent its single ridge-rescue on a rollover. */
   rescueUsed: boolean;
+  /** Sprint finish time in ms (only set when reason === "finish"). */
+  finishMs?: number;
+  /** Today's best sprint finish time in ms (0 when none). */
+  bestMs?: number;
+  /** Rival target finish time in ms for sprint challenges. */
+  rivalMs?: number;
+  /** Target sprint distance when running a sprint or sprint challenge. */
+  sprintDistance?: number;
+  sprintRecord?: boolean;
+  /** 1-based pack standing when racing >=2 rival ghosts. */
+  packRank?: number;
+  packTotal?: number;
 }
 
 export type GameState = "intro" | "playing" | "paused" | "over";

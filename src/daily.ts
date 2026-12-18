@@ -5,6 +5,8 @@ import {
   DAILY_FIRST_MIN_DISTANCE,
   DAILY_RECORD_BOUNTY,
   DAILY_RECORD_MIN_DISTANCE,
+  SPRINT_DAILY_BOUNTY,
+  SPRINT_RECORD_BOUNTY,
   VEHICLE_ORDER,
 } from "./constants";
 import type { GameSave, TerrainVersion, UpgradeLevels, VehicleId } from "./types";
@@ -49,6 +51,11 @@ export function dailySeedFor(dateKey: string): number {
   return hash === 0 ? 1 : hash;
 }
 
+/** Separate daily deterministic seed for the 800m sprint time-attack board. */
+export function sprintSeedFor(dateKey: string): number {
+  return dailySeedFor(`sprint:${dateKey}`);
+}
+
 /** The official daily machine: the seed itself picks one of the three rigs. */
 export function dailyVehicleFor(seed: number): VehicleId {
   const index = (seed >>> 0) % VEHICLE_ORDER.length;
@@ -74,12 +81,23 @@ export function refreshDaily(
   today: string = utcDateKey(),
 ): boolean {
   const validToday = isDateKey(today) ? today : utcDateKey();
-  if (save.dailyDate === validToday) return false;
-  save.dailyDate = validToday;
-  save.dailyBest = 0;
-  save.dailyFirstClaimed = false;
-  save.dailyGhost = null;
-  return true;
+  let changed = false;
+  if (save.dailyDate !== validToday) {
+    save.dailyDate = validToday;
+    save.dailyBest = 0;
+    save.dailyFirstClaimed = false;
+    save.dailyGhost = null;
+    changed = true;
+  }
+  if (save.sprintDate !== validToday) {
+    const hadSprintDate = save.sprintDate !== "";
+    save.sprintDate = validToday;
+    save.sprintBestMs = 0;
+    save.sprintFirstClaimed = false;
+    save.sprintGhost = null;
+    if (hadSprintDate) changed = true;
+  }
+  return changed;
 }
 
 export function seedHex(seed: number): string {
@@ -127,4 +145,43 @@ export function settleDaily(
   if (dailyRecord) save.dailyBest = dist;
 
   return { dailyRecord, firstClaim, bounty };
+}
+
+export interface SprintSettlement {
+  sprintRecord: boolean;
+  firstClaim: boolean;
+  bounty: number;
+}
+
+/**
+ * Settle a completed 800m sprint time-attack against today's board. Lower
+ * finish time wins; first daily finish pays SPRINT_DAILY_BOUNTY and beating
+ * an existing record pays SPRINT_RECORD_BOUNTY.
+ */
+export function settleSprint(
+  save: GameSave,
+  runDateKey: string | undefined,
+  finishMs: number,
+): SprintSettlement {
+  if (!runDateKey || save.sprintDate !== runDateKey) {
+    return { sprintRecord: false, firstClaim: false, bounty: 0 };
+  }
+  const ms = Number.isFinite(finishMs) ? Math.max(100, Math.round(finishMs)) : 0;
+  if (ms <= 0) return { sprintRecord: false, firstClaim: false, bounty: 0 };
+  const prevBest = Number.isFinite(save.sprintBestMs) && save.sprintBestMs > 0
+    ? Math.round(save.sprintBestMs)
+    : 0;
+  const sprintRecord = prevBest === 0 || ms < prevBest;
+  let firstClaim = false;
+  let bounty = 0;
+  if (!save.sprintFirstClaimed) {
+    save.sprintFirstClaimed = true;
+    firstClaim = true;
+    bounty += SPRINT_DAILY_BOUNTY;
+  }
+  if (prevBest > 0 && ms < prevBest) {
+    bounty += SPRINT_RECORD_BOUNTY;
+  }
+  if (sprintRecord) save.sprintBestMs = ms;
+  return { sprintRecord, firstClaim, bounty };
 }

@@ -13,7 +13,7 @@ import type {
   RenderContext,
   VehicleConfig,
 } from "../types";
-import { clamp, roundRect, TAU, withAlpha } from "../utils";
+import { clamp, formatRaceTime, roundRect, TAU, withAlpha } from "../utils";
 
 export interface GhostScreenPos {
   sx: number;
@@ -257,12 +257,14 @@ export class VehicleRenderer {
     record: GhostRecord,
     kind: GhostKind,
     playerDistance: number,
+    accentColor?: string,
+    tagLabel?: string,
   ): GhostScreenPos {
     const { ctx, width: W, height: H, view, time } = rc;
     const sx = this.toScreenX(rc, pose.x);
     const sy = this.toScreenY(rc, pose.y);
     const s = view.scale;
-    const color = kind === "pb" ? "#89d8c8" : "#f0b15e";
+    const color = accentColor ?? (kind === "pb" ? "#89d8c8" : "#f0b15e");
     const alpha = pose.finished
       ? GHOST_FINISHED_ALPHA * (0.86 + Math.sin(time * 2.3) * 0.14)
       : GHOST_ALPHA;
@@ -390,8 +392,12 @@ export class VehicleRenderer {
 
     const progress = ghostProgress(record, pose);
     const delta = Math.round(playerDistance - progress);
-    const label = kind === "pb" ? "PB" : "RIVAL";
-    const mainText = `${label} · ${record.distance}m`;
+    const label = tagLabel ?? (kind === "pb" ? "PB" : "RIVAL");
+    const targetTag =
+      record.mode === "sprint" && record.duration
+        ? formatRaceTime(record.duration * 1000)
+        : `${record.distance}m`;
+    const mainText = `${label} · ${targetTag}`;
     const deltaText = `${delta >= 0 ? "+" : ""}${delta}m`;
     const mainFont = `${Math.max(9, Math.min(13, s * 0.36))}px "IBM Plex Mono", monospace`;
     const deltaFont = `${Math.max(9, Math.min(13, s * 0.36))}px "IBM Plex Mono", monospace`;
@@ -441,6 +447,9 @@ export class VehicleRenderer {
     worldX: number,
     kind: GhostKind,
     distance: number,
+    accentColor?: string,
+    tagLabel?: string,
+    timeMs?: number,
   ): void {
     const { ctx, width: W, view, time } = rc;
     const sx = this.toScreenX(rc, worldX);
@@ -448,8 +457,8 @@ export class VehicleRenderer {
     const s = view.scale;
     const baseY = this.toScreenY(rc, heightAt(worldX));
     const height = 2.45 * s;
-    const color = kind === "pb" ? "#89d8c8" : "#f0b15e";
-    const label = kind === "pb" ? "PB" : "RIVAL";
+    const color = accentColor ?? (kind === "pb" ? "#89d8c8" : "#f0b15e");
+    const label = tagLabel ?? (kind === "pb" ? "PB" : "RIVAL");
     const pulse = 0.72 + Math.sin(time * 2.4) * 0.2;
 
     ctx.save();
@@ -494,7 +503,7 @@ export class VehicleRenderer {
     ctx.font = `600 ${Math.max(9, Math.min(13, s * 0.36))}px "IBM Plex Mono", monospace`;
     ctx.fillStyle = withAlpha(color, 0.88);
     ctx.fillText(
-      `${label} ${distance}m`,
+      timeMs && timeMs > 0 ? `${label} ${formatRaceTime(timeMs)}` : `${label} ${distance}m`,
       sx + s * 0.5,
       baseY - height - Math.max(8, s * 0.3),
     );
