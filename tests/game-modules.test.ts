@@ -1,0 +1,81 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  CURRENT_TERRAIN_VERSION,
+  SPRINT_DISTANCE,
+  START_X,
+} from "../src/constants.ts";
+import { dailySeedFor, dailyVehicleFor, refreshDaily, sprintSeedFor } from "../src/daily.ts";
+import {
+  buildActiveGhosts,
+  buildHudSnapshot,
+  createRunSession,
+  resetRunSession,
+  resolveRunConfig,
+} from "../src/game/RunState.ts";
+import { GhostRecorder } from "../src/ghost/GhostSystem.ts";
+import { defaultSave } from "../src/storage.ts";
+
+test("RunState resolves configs, builds multi-ghost entries, and snapshots sprint HUD cleanly", () => {
+  const save = defaultSave();
+  refreshDaily(save, "2026-12-18");
+
+  const std = resolveRunConfig(save, "standard");
+  assert.equal(std.seed, 0);
+  assert.equal(std.recordMode, "standard");
+  assert.equal(std.sprintDistance, 0);
+
+  const daily = resolveRunConfig(save, "daily");
+  assert.equal(daily.seed, dailySeedFor("2026-12-18"));
+  assert.equal(daily.vehicleId, dailyVehicleFor(daily.seed));
+  assert.equal(daily.upgrades.engine, 5);
+
+  const sprint = resolveRunConfig(save, "sprint");
+  assert.equal(sprint.seed, sprintSeedFor("2026-12-18"));
+  assert.equal(sprint.sprintDistance, SPRINT_DISTANCE);
+  assert.equal(sprint.recordMode, "sprint");
+
+  const rec = new GhostRecorder();
+  rec.reset({
+    mode: "standard",
+    seed: 0,
+    terrainVersion: CURRENT_TERRAIN_VERSION,
+    vehicleId: "rally",
+  });
+  rec.tick(0.15, START_X + 10, 0, 0);
+  const fullGhost = rec.finish(10, START_X + 10, 0, 0)!;
+  const targetGhost = { ...fullGhost, distance: 500, frames: [], targetOnly: true };
+
+  const packCfg = resolveRunConfig(save, "challenge", [fullGhost, targetGhost]);
+  const entries = buildActiveGhosts(packCfg);
+  assert.equal(entries.length, 2);
+  assert.equal(entries[0]!.tag, "R1");
+  assert.ok(entries[0]!.playback !== null);
+  assert.equal(entries[1]!.tag, "R2");
+  assert.equal(entries[1]!.playback, null);
+  assert.notEqual(entries[0]!.color, entries[1]!.color);
+
+  const session = createRunSession(82);
+  session.distance = 320;
+  session.runTime = 18.42;
+  const hudSnap = buildHudSnapshot({
+    session,
+    save,
+    runMode: "sprint",
+    runConfig: sprint,
+    fuelCapacity: 82,
+    speed: 14,
+    state: "playing",
+    crashed: false,
+    viewportWidth: 1280,
+    cameraScale: 36,
+  });
+  assert.equal(hudSnap.sprintTargetDistance, SPRINT_DISTANCE);
+  assert.equal(hudSnap.sprintTimeMs, 18420);
+
+  resetRunSession(session, 94, true, entries);
+  assert.equal(session.fuel, 94);
+  assert.equal(session.distance, 0);
+  assert.equal(session.runCustomTuned, true);
+  assert.equal(session.activeGhosts.length, 2);
+});

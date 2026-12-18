@@ -1,0 +1,211 @@
+import { GHOST_RADAR_RANGE, START_X, VEHICLES } from "../constants";
+import { biomePaletteAt, stageInfoAt } from "../physics/biomes";
+import { AtmosphereRenderer } from "../render/AtmosphereRenderer";
+import { HomeShowcase } from "../render/HomeShowcase";
+import { ItemRenderer } from "../render/ItemRenderer";
+import { JumpFxRenderer } from "../render/JumpFxRenderer";
+import { MountainRenderer } from "../render/MountainRenderer";
+import { ParticleSystem } from "../render/ParticleSystem";
+import type { RenderQualityProfile } from "../render/RenderQuality";
+import { SkyRenderer } from "../render/SkyRenderer";
+import { TerrainRenderer } from "../render/TerrainRenderer";
+import { TrackRenderer } from "../render/TrackRenderer";
+import { VehicleRenderer, type GhostScreenPos } from "../render/VehicleRenderer";
+import type {
+  CarState,
+  GameState,
+  Item,
+  JumpState,
+  RenderContext,
+  VehicleConfig,
+  ViewState,
+} from "../types";
+import type { ActiveGhostEntry } from "./RunState";
+
+export interface WorldRenderParams {
+  ctx: CanvasRenderingContext2D;
+  dpr: number;
+  width: number;
+  height: number;
+  time: number;
+  state: GameState;
+  view: ViewState;
+  sceneryDistance: number;
+  distance: number;
+  freshRoute: boolean;
+  quality: RenderQualityProfile;
+  vehicle: VehicleConfig;
+  renderCar: CarState;
+  items: Item[];
+  sprintDistance: number;
+  activeGhosts: readonly ActiveGhostEntry[];
+  jump: JumpState;
+  reducedMotion: boolean;
+  nitroActive: boolean;
+}
+
+/**
+ * Owns all procedural Canvas 2D layer renderers and composes one frame in
+ * back-to-front order (sky, mountains, terrain, hazards, markers, sprint arch,
+ * pickups, multi-ghost pack, vehicle, particles, weather, radar, film grain).
+ */
+export class WorldRenderer {
+  private readonly sky = new SkyRenderer();
+  private readonly mountains = new MountainRenderer();
+  private readonly terrain = new TerrainRenderer();
+  private readonly itemRenderer = new ItemRenderer();
+  private readonly vehicleRenderer = new VehicleRenderer();
+  private readonly jumpFx = new JumpFxRenderer();
+  private readonly atmosphere = new AtmosphereRenderer();
+  readonly showcase = new HomeShowcase();
+  readonly track = new TrackRenderer();
+  readonly particles = new ParticleSystem();
+
+  init(ctx: CanvasRenderingContext2D): void {
+    this.atmosphere.init(ctx);
+  }
+
+  drawItemKey(canvas: HTMLCanvasElement): void {
+    this.itemRenderer.drawKey(canvas);
+  }
+
+  clearTransient(): void {
+    this.particles.clear();
+    this.track.clear();
+  }
+
+  render(params: WorldRenderParams): void {
+    const {
+      ctx,
+      dpr,
+      width,
+      height,
+      time,
+      state,
+      view,
+      sceneryDistance,
+      distance,
+      freshRoute,
+      quality,
+      vehicle,
+      renderCar,
+      items,
+      sprintDistance,
+      activeGhosts,
+      jump,
+      reducedMotion,
+      nitroActive,
+    } = params;
+
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "low";
+
+    const stage = stageInfoAt(sceneryDistance);
+    const palette = biomePaletteAt(sceneryDistance);
+    const baseContext: RenderContext = {
+      ctx,
+      width,
+      height,
+      view,
+      time,
+      stage,
+      palette,
+      still: freshRoute,
+      quality,
+    };
+    const rc =
+      state === "intro"
+        ? this.showcase.compose(baseContext, vehicle)
+        : baseContext;
+    const displayedCar = state === "intro" ? this.showcase.car : renderCar;
+
+    this.sky.draw(rc);
+    this.mountains.draw(rc, rc.view.x, () => this.atmosphere.drawPass(rc));
+    this.terrain.draw(rc);
+    this.track.draw(rc);
+    this.terrain.drawVents(rc);
+
+    if (state !== "intro") {
+      this.terrain.drawMarkers(rc);
+      if (sprintDistance > 0) {
+        this.terrain.drawSprintFinish(rc, sprintDistance);
+      }
+      this.itemRenderer.draw(rc, items);
+    }
+
+    let radarTarget: {
+      screen: GhostScreenPos;
+      entry: ActiveGhostEntry;
+    } | null = null;
+    if (state !== "intro" && activeGhosts.length > 0) {
+      for (const entry of activeGhosts) {
+        const sprintMs =
+          entry.record.mode === "sprint" && entry.record.duration
+            ? Math.round(entry.record.duration * 1000)
+            : undefined;
+        this.vehicleRenderer.drawGhostMarker(
+          rc,
+          START_X + entry.record.distance,
+          entry.kind,
+          entry.record.distance,
+          entry.color,
+          entry.tag,
+          sprintMs,
+        );
+        if (entry.playback && entry.pose) {
+          const screen = this.vehicleRenderer.drawGhost(
+            rc,
+            VEHICLES[entry.record.vehicleId],
+            entry.pose,
+            entry.record,
+            entry.kind,
+            distance,
+            entry.color,
+            entry.tag,
+          );
+          if (
+            screen.offscreen &&
+            Math.abs(entry.delta) <= GHOST_RADAR_RANGE &&
+            (!radarTarget ||
+              Math.abs(entry.delta) < Math.abs(radarTarget.entry.delta))
+          ) {
+            radarTarget = { screen, entry };
+          }
+        }
+      }
+    }
+
+    if (state === "intro" && !reducedMotion) {
+      this.particles.drawIdle(rc, displayedCar, vehicle);
+    }
+    this.particles.draw(rc, false);
+    if (state === "playing" || state === "paused") {
+      if (!reducedMotion) this.track.drawWake(rc);
+      this.jumpFx.drawLandingLine(rc, renderCar, jump, vehicle);
+      this.jumpFx.drawMagnetAura(rc, renderCar, jump);
+    }
+    this.vehicleRenderer.draw(rc, displayedCar, vehicle);
+    this.particles.draw(rc, true);
+    this.atmosphere.drawMotes(rc);
+    if (state === "playing" && !reducedMotion) {
+      this.atmosphere.drawMotion(rc, renderCar.vx, nitroActive);
+    }
+    if (state === "playing" || state === "paused") {
+      if (!reducedMotion) this.jumpFx.drawFlash(rc, renderCar, jump);
+      this.jumpFx.drawCallout(rc, renderCar, jump);
+    }
+    if (state === "playing" && radarTarget) {
+      this.jumpFx.drawGhostRadar(
+        rc,
+        radarTarget.screen.sx,
+        radarTarget.screen.sy,
+        radarTarget.entry.delta,
+        radarTarget.entry.kind,
+        radarTarget.entry.color,
+        radarTarget.entry.tag,
+      );
+    }
+    this.atmosphere.drawGrain(rc);
+  }
+}

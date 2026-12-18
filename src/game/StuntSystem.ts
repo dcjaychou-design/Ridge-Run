@@ -1,0 +1,419 @@
+import type { AudioController } from "../audio/AudioController";
+import {
+  FLIP_REWARD,
+  FLIP_TOLERANCE,
+  FUEL_PICKUP_AMOUNT,
+  JUMP_STAGES,
+  LOW_FUEL_RATIO,
+  MAGNET_DURATION,
+  MAGNET_MAX_TIME,
+  MAX_LINEAR_SPEED,
+  MAX_NITRO_TIME,
+  MAX_VERTICAL_SPEED,
+  NITRO_FLIP_TIME,
+  NITRO_MAX_SPEED,
+  NITRO_PERFECT_TIME,
+  NITRO_PICKUP_TIME,
+  PERFECT_ANGLE,
+  PERFECT_MAX_COMBO,
+  PERFECT_MIN_AIR,
+  REFUEL_NOTICE_RATIO,
+  WHEELIE_ANGLE,
+  WHEELIE_INTERVAL,
+  WHEELIE_MIN_SPEED,
+  WHEELIE_REWARD,
+  WHEELIE_START,
+} from "../constants";
+import { updateWorldItems } from "../items";
+import { fuelAfterLanding } from "../physics/fuel";
+import { pitchError } from "../physics/landing";
+import { heightAt, slopeAt } from "../physics/terrain";
+import type { ParticleSystem } from "../render/ParticleSystem";
+import { persistSave } from "../storage";
+import type {
+  CarState,
+  GameSave,
+  ImpactMode,
+  Item,
+  JumpTier,
+  VehicleStats,
+} from "../types";
+import type { HudController } from "../ui/HudController";
+import { clamp, TAU } from "../utils";
+import type { RunSession } from "./RunState";
+
+export interface StuntDeps {
+  save: GameSave;
+  session: RunSession;
+  car: CarState;
+  getStats: () => VehicleStats;
+  audio: AudioController;
+  hud: HudController;
+  particles: ParticleSystem;
+  addShake: (amount: number) => void;
+}
+
+/**
+ * Handles airborne jump tiers, flips, perfect landings, wheelie balance,
+ * item pickups, and synchronized HUD/audio/particle feedback.
+ */
+export class StuntSystem {
+  private readonly deps: StuntDeps;
+
+  constructor(deps: StuntDeps) {
+    this.deps = deps;
+  }
+
+  setFrameFx(
+    mode: ImpactMode,
+    tier: number,
+    color: string,
+    pulse: number,
+  ): void {
+    const { frameFx } = this.deps.session;
+    frameFx.mode = mode;
+    frameFx.airborne = mode === "air";
+    frameFx.tier = tier;
+    frameFx.color = color;
+    frameFx.pulse = pulse;
+    this.deps.hud.syncImpactFrame(frameFx);
+  }
+
+  grantCoins(amount: number): void {
+    if (amount <= 0) return;
+    const { save, session, hud } = this.deps;
+    session.runCoins += amount;
+    save.coins += amount;
+    persistSave(save);
+    hud.bumpCoins();
+  }
+
+  beginJump(): void {
+    const { session } = this.deps;
+    const { jump } = session;
+    jump.airborne = true;
+    jump.duration = 0;
+    jump.tier = 0;
+    jump.airRotation = 0;
+    jump.flipsCompleted = 0;
+    jump.wheelieTime = 0;
+    jump.wheelieTick = 0;
+    jump.landing = 0;
+    session.takeoffAnnounced = false;
+  }
+
+  announceTakeoff(): void {
+    const { session, car, particles, audio } = this.deps;
+    const { jump } = session;
+    session.takeoffAnnounced = true;
+    jump.calloutTime = 0;
+    jump.stuntTitle = "";
+    jump.stuntSubtitle = "";
+    jump.flash = 0.12;
+    jump.flashColor = "#f0b15e";
+    this.setFrameFx("air", 0, "#f0b15e", 0.48);
+    particles.spawnDust(car.x - 0.8, heightAt(car.x - 0.8), -1, car.vx);
+    particles.spawnDust(car.x + 0.8, heightAt(car.x + 0.8), 1, car.vx);
+    audio.takeoff();
+  }
+
+  triggerJumpTier(tier: JumpTier): void {
+    const { session, car, particles, audio, addShake } = this.deps;
+    const { jump } = session;
+    const stage = JUMP_STAGES[tier - 1]!;
+    const scale = tier === 3 ? 1.6 : tier === 2 ? 1.25 : 1;
+    jump.tier = tier;
+    jump.flash = 0.25 + tier * 0.12;
+    jump.flashColor = stage.color;
+    jump.calloutTime = 1.05;
+    jump.calloutTier = tier;
+    jump.calloutReward = 0;
+    jump.stuntTitle = "";
+    jump.stuntSubtitle = "";
+    this.setFrameFx("air", tier, stage.color, 0.58);
+    if (tier > 1) {
+      addShake(0.12 * scale);
+      particles.spawnJumpBurst(car.x, car.y, tier - 1, stage.color);
+    }
+    audio.jump(tier);
+  }
+
+  triggerFlip(totalFlips: number): void {
+    const { session, car, particles, audio, addShake } = this.deps;
+    const { jump } = session;
+    jump.flash = 0.24;
+    jump.flashColor = "#ffe9a8";
+    this.setFrameFx("air", Math.min(3, totalFlips + 1) as JumpTier, "#ffe9a8", 0.68);
+    addShake(0.34);
+    particles.spawnShockwave(car.x, car.y, "#ffe9a8", 3.8 + totalFlips * 1.4);
+    particles.spawnJumpBurst(
+      car.x,
+      car.y,
+      Math.min(3, totalFlips + 1),
+      "#ffe9a8",
+    );
+    audio.flip();
+  }
+
+  finishJump(throttle: boolean, impactSpeed: number): void {
+    const { session, car, particles, audio, addShake, getStats } = this.deps;
+    const { jump } = session;
+    const stats = getStats();
+    const tier = jump.tier;
+    const stage = tier ? JUMP_STAGES[(tier - 1) as number]! : null;
+    const baseColor = stage ? stage.color : "#f0b15e";
+    const duration = jump.duration;
+    const airRotation = jump.airRotation;
+    const flips = Math.floor((Math.abs(airRotation) + FLIP_TOLERANCE) / TAU);
+    const announced = session.takeoffAnnounced;
+    session.takeoffAnnounced = false;
+
+    if (!announced && !tier && flips === 0 && duration < PERFECT_MIN_AIR) {
+      jump.airborne = false;
+      jump.duration = 0;
+      jump.tier = 0;
+      jump.airRotation = 0;
+      jump.flipsCompleted = 0;
+      jump.wheelieTime = 0;
+      jump.wheelieTick = 0;
+      return;
+    }
+
+    jump.airborne = false;
+    jump.landing = tier ? 0.86 : 0.34;
+    jump.landingTier = tier;
+    jump.flash = tier ? 0.24 : 0.1;
+    jump.calloutTime = tier ? 1.2 : 0;
+    jump.calloutTier = tier;
+    jump.wheelieTime = 0;
+    jump.wheelieTick = 0;
+
+    let reward = 0;
+    let flashColor = baseColor;
+    let perfectLanded = false;
+    let recovered = 0;
+
+    if (stage) reward += stage.reward;
+
+    if (!car.crashed) {
+      const jumpScore = tier * 2;
+      if (jumpScore > session.highestStuntScore) {
+        session.highestStuntScore = jumpScore;
+        session.highestStunt = stage ? stage.title : "";
+      }
+
+      if (flips > 0) {
+        const flipReward = FLIP_REWARD * flips;
+        reward += flipReward;
+        session.runFlips += flips;
+        jump.nitroTime = Math.min(
+          MAX_NITRO_TIME,
+          jump.nitroTime + NITRO_FLIP_TIME,
+        );
+        const direction = airRotation > 0 ? "前空翻" : "后空翻";
+        const stuntScore = flips * 8 + tier;
+        if (stuntScore > session.highestStuntScore) {
+          session.highestStuntScore = stuntScore;
+          session.highestStunt = `${direction} ×${flips}`;
+        }
+        jump.stuntTitle = `${direction} ×${flips}`;
+        jump.calloutTime = 1.25;
+        jump.calloutTier = Math.max(1, tier) as JumpTier;
+        audio.nitro();
+        particles.spawnShockwave(car.x, car.y, "#ffe9a8", 4.8 + flips * 1.4);
+      }
+
+      const slope = slopeAt(car.x);
+      const slopeAngle = Math.atan(slope);
+      const angleDiff = Math.abs(pitchError(car.angle, slopeAngle));
+      if (duration >= PERFECT_MIN_AIR) {
+        if (angleDiff < PERFECT_ANGLE) {
+          perfectLanded = true;
+          jump.perfectCombo = Math.min(
+            PERFECT_MAX_COMBO,
+            jump.perfectCombo + 1,
+          );
+          session.perfectLandings += 1;
+          session.bestCombo = Math.max(session.bestCombo, jump.perfectCombo);
+          const perfectReward = 5 * jump.perfectCombo;
+          reward += perfectReward;
+          jump.nitroTime = Math.min(
+            MAX_NITRO_TIME,
+            jump.nitroTime + NITRO_PERFECT_TIME,
+          );
+          const norm = 1 / Math.sqrt(1 + slope * slope);
+          if (session.fuel > 0) {
+            const speedCap = throttle
+              ? Math.max(NITRO_MAX_SPEED, car.vx)
+              : Math.max(MAX_LINEAR_SPEED, car.vx);
+            car.vx = Math.min(speedCap, car.vx + norm * 1.2);
+            car.vy = clamp(
+              car.vy + slope * norm * 1.2,
+              -MAX_VERTICAL_SPEED,
+              MAX_VERTICAL_SPEED,
+            );
+          }
+          const nextFuel = fuelAfterLanding(
+            session.fuel,
+            stats.fuelCapacity,
+            jump.perfectCombo,
+          );
+          recovered = nextFuel - session.fuel;
+          session.fuel = nextFuel;
+          if (session.fuel / stats.fuelCapacity > LOW_FUEL_RATIO) {
+            session.lowFuelWarned = false;
+          }
+          jump.stuntTitle =
+            (jump.stuntTitle ? `${jump.stuntTitle} · ` : "") +
+            `完美落地 ×${jump.perfectCombo}`;
+          jump.calloutTime = 1.25;
+          jump.calloutTier = Math.max(1, tier) as JumpTier;
+          flashColor = "#89d8c8";
+          particles.spawnShockwave(
+            car.x,
+            heightAt(car.x) - 0.04,
+            "#89d8c8",
+            4.4 + jump.perfectCombo * 0.9,
+          );
+          audio.nitro();
+        } else {
+          jump.perfectCombo = 0;
+        }
+      }
+    }
+
+    jump.flashColor = flashColor;
+    jump.calloutReward = reward;
+    this.setFrameFx(
+      "impact",
+      tier,
+      flashColor,
+      tier === 3 ? 1.3 : tier === 2 ? 1.05 : tier === 1 ? 0.72 : 0.34,
+    );
+    if (!perfectLanded) {
+      particles.spawnShockwave(
+        car.x,
+        heightAt(car.x) - 0.04,
+        flashColor,
+        tier ? 4 + tier * 2.2 : 2.6,
+      );
+    }
+    particles.spawnLandingBurst(car.x, heightAt(car.x), tier, flashColor);
+    addShake(clamp(impactSpeed * 0.09, 0.12, 0.95) * (perfectLanded ? 0.64 : 1));
+    audio.landing(tier, impactSpeed);
+
+    if (reward > 0) {
+      this.grantCoins(reward);
+      particles.spawnCoinReward(car.x, car.y - 0.7, Math.min(20, reward));
+      audio.coinPickup(session.runCoins);
+      const bonus = [`+${reward} 金币`];
+      if (perfectLanded || flips) bonus.push("氮气充能");
+      if (recovered >= 0.05) bonus.push(`燃油 +${Number(recovered.toFixed(1))}`);
+      jump.stuntSubtitle = bonus.join("  ·  ");
+    }
+
+    jump.duration = 0;
+    jump.tier = 0;
+    jump.airRotation = 0;
+    jump.flipsCompleted = 0;
+  }
+
+  collectItem(item: Item): void {
+    const { save, session, audio, particles, hud, addShake, getStats } = this.deps;
+    const stats = getStats();
+    const { jump } = session;
+    item.alive = false;
+    if (item.type === "coin") {
+      session.runCoins++;
+      session.coinsCollected++;
+      save.coins++;
+      persistSave(save);
+      audio.coinPickup(session.runCoins);
+      particles.spawnPickup(item.x, item.y, "#f4c76d");
+      hud.bumpCoins();
+      return;
+    }
+    if (item.type === "fuel") {
+      const before = session.fuel;
+      session.fuel = Math.min(stats.fuelCapacity, session.fuel + FUEL_PICKUP_AMOUNT);
+      session.emptyTimer = 0;
+      session.emptySlowTimer = 0;
+      session.emptyWarned = false;
+      session.lowFuelWarned = false;
+      audio.fuelPickup();
+      particles.spawnPickup(item.x, item.y, "#ffd08a");
+      if (before / stats.fuelCapacity <= REFUEL_NOTICE_RATIO) {
+        hud.showToast(`燃油 +${Math.round(session.fuel - before)}`, "继续向山脊深处");
+      }
+      return;
+    }
+    if (item.type === "nitro") {
+      jump.nitroTime = Math.min(
+        MAX_NITRO_TIME,
+        jump.nitroTime + NITRO_PICKUP_TIME,
+      );
+      audio.nitro();
+      particles.spawnPickup(item.x, item.y, "#89d8c8");
+      particles.spawnShockwave(item.x, item.y, "#89d8c8", 2.6);
+      addShake(0.18);
+      hud.showToast("涡轮充能", `接地踩油门释放 · NITRO ${jump.nitroTime.toFixed(1)}s`);
+      return;
+    }
+    jump.magnetTime = Math.min(
+      MAGNET_MAX_TIME,
+      jump.magnetTime + MAGNET_DURATION,
+    );
+    audio.magnet();
+    particles.spawnPickup(item.x, item.y, "#f0b15e");
+    particles.spawnShockwave(item.x, item.y, "#f0b15e", 3.2);
+    addShake(0.22);
+    hud.showToast("磁铁信标", `引力场展开 · ${MAGNET_DURATION.toFixed(0)}s`);
+  }
+
+  updateItems(dt: number): void {
+    const { session, car } = this.deps;
+    updateWorldItems(
+      session.items,
+      car,
+      session.jump.magnetTime > 0 && !car.crashed,
+      dt,
+      (item) => this.collectItem(item),
+    );
+  }
+
+  /** Front wheel up, rear wheel down, nose held above the local slope. */
+  updateWheelie(dt: number): void {
+    const { session, car, particles, audio, hud } = this.deps;
+    const { jump } = session;
+    const frontContact = car.contact[car.contact.length - 1] === true;
+    const rearContact = car.contact[0] === true;
+    const slopeAngle = Math.atan(slopeAt(car.x));
+    const pitch = slopeAngle - car.angle;
+    const balancing =
+      !car.crashed &&
+      !jump.airborne &&
+      car.contactCount > 0 &&
+      car.vx > WHEELIE_MIN_SPEED &&
+      !frontContact &&
+      rearContact &&
+      pitch > WHEELIE_ANGLE;
+
+    if (!balancing) {
+      jump.wheelieTime = 0;
+      jump.wheelieTick = 0;
+      return;
+    }
+
+    jump.wheelieTime += dt;
+    session.wheelieSteps++;
+    if (jump.wheelieTime < WHEELIE_START) return;
+    jump.wheelieTick += dt;
+    if (jump.wheelieTick < WHEELIE_INTERVAL) return;
+    jump.wheelieTick -= WHEELIE_INTERVAL;
+    this.grantCoins(WHEELIE_REWARD);
+    const rear = car.wheelWorld[0]!;
+    particles.spawnWheelieSpark(rear.x, heightAt(rear.x));
+    audio.coinPickup(session.runCoins);
+    hud.showToast(`单轮平衡 +${WHEELIE_REWARD}`, "后轮着地摩擦火花", "low");
+  }
+}

@@ -1,0 +1,362 @@
+import { CAMERA_WIDTH_STEP } from "../constants";
+import type { GameState, RunMode } from "../types";
+import { byId } from "../ui/dom";
+
+const RESTART_CONFIRM_WINDOW_MS = 1400;
+
+export interface InputCallbacks {
+  getState: () => GameState;
+  isGarageOpen: () => boolean;
+  closeGarage: () => void;
+  cycleGarage: (delta: -1 | 1) => void;
+  isTitleOpen: () => boolean;
+  closeTitle: () => void;
+  isNoticeOpen: () => boolean;
+  closeNotice: () => void;
+  openNotice: () => void;
+  isChallengeOpen: () => boolean;
+  closeChallenge: () => void;
+  isPosterOpen: () => boolean;
+  closePoster: () => void;
+  toggleTuning: () => void;
+  startRun: (mode?: RunMode) => void;
+  pauseGame: () => void;
+  resumeGame: () => void;
+  goHome: () => void;
+  openGarage: () => void;
+  ensureAudio: () => void;
+  toggleMuted: () => void;
+  toggleFullscreen: () => void;
+  stepCameraWidth: (delta: number) => void;
+  showRestartConfirm: () => void;
+}
+
+export function isFormControl(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable) return true;
+  return (
+    target.tagName === "INPUT" ||
+    target.tagName === "TEXTAREA" ||
+    target.tagName === "SELECT"
+  );
+}
+
+/**
+ * Coordinates keyboard shortcuts, form-control / overlay focus guards,
+ * 1.4s double-tap restart protection, and multi-touch pointer pedals.
+ */
+export class InputController {
+  private readonly keys: Record<string, boolean> = Object.create(null) as Record<
+    string,
+    boolean
+  >;
+  private readonly touch = { gas: false, brake: false };
+  private readonly pedalPointers = {
+    gas: new Set<number>(),
+    brake: new Set<number>(),
+  };
+  private restartArmedAt: number | null = null;
+  private readonly cb: InputCallbacks;
+
+  constructor(callbacks: InputCallbacks) {
+    this.cb = callbacks;
+  }
+
+  readGas(): boolean {
+    return !!(
+      this.keys["ArrowRight"] ||
+      this.keys["KeyD"] ||
+      this.keys["Space"] ||
+      this.touch.gas
+    );
+  }
+
+  readBrake(): boolean {
+    return !!(this.keys["ArrowLeft"] || this.keys["KeyA"] || this.touch.brake);
+  }
+
+  disarmRestart(): void {
+    this.restartArmedAt = null;
+  }
+
+  clearPressed(): void {
+    this.touch.gas = false;
+    this.touch.brake = false;
+    this.pedalPointers.gas.clear();
+    this.pedalPointers.brake.clear();
+    for (const key of Object.keys(this.keys)) this.keys[key] = false;
+    byId("gasBtn").classList.remove("is-pressed");
+    byId("brakeBtn").classList.remove("is-pressed");
+  }
+
+  attach(): void {
+    window.addEventListener("keydown", (event) => this.handleKeyDown(event), {
+      passive: false,
+    });
+    window.addEventListener("keyup", (event) => this.handleKeyUp(event));
+    window.addEventListener("blur", () => this.clearPressed());
+    this.bindPedal(byId("gasBtn"), "gas");
+    this.bindPedal(byId("brakeBtn"), "brake");
+  }
+
+  private syncPedalKeys(code: string): void {
+    if (this.cb.getState() !== "playing") return;
+    if (["ArrowRight", "KeyD", "Space"].includes(code)) {
+      byId("gasBtn").classList.toggle("is-pressed", this.readGas());
+    }
+    if (["ArrowLeft", "KeyA"].includes(code)) {
+      byId("brakeBtn").classList.toggle("is-pressed", this.readBrake());
+    }
+  }
+
+  private handleKeyDown(event: KeyboardEvent): void {
+    const code = event.code;
+    const target = event.target instanceof HTMLElement ? event.target : null;
+    const targetTag = target?.tagName;
+    const activatesButton =
+      code === "Enter" || code === "NumpadEnter" || code === "Space";
+    if (event.repeat) {
+      if (targetTag === "BUTTON" && activatesButton) event.preventDefault();
+      return;
+    }
+
+    if (this.cb.isGarageOpen()) {
+      if (code === "Escape" || code === "KeyG") {
+        event.preventDefault();
+        this.cb.closeGarage();
+      } else if (code === "ArrowLeft") {
+        event.preventDefault();
+        this.cb.cycleGarage(-1);
+      } else if (code === "ArrowRight") {
+        event.preventDefault();
+        this.cb.cycleGarage(1);
+      }
+      return;
+    }
+
+    if (code === "Tab") return;
+
+    if (this.cb.isTitleOpen()) {
+      if (code === "Escape") {
+        event.preventDefault();
+        this.cb.closeTitle();
+      }
+      return;
+    }
+
+    if (this.cb.isNoticeOpen()) {
+      const focusOnTab =
+        document.activeElement instanceof HTMLElement &&
+        document.activeElement.classList.contains("notice-tab");
+      if (code === "Escape") {
+        event.preventDefault();
+        this.cb.closeNotice();
+      } else if (
+        (code === "Enter" || code === "NumpadEnter") &&
+        !focusOnTab
+      ) {
+        event.preventDefault();
+        this.cb.closeNotice();
+      }
+      return;
+    }
+
+    const challengeOpen = this.cb.isChallengeOpen();
+    const posterOpen = this.cb.isPosterOpen();
+    if (challengeOpen || posterOpen) {
+      if (code === "Escape") {
+        event.preventDefault();
+        if (posterOpen) this.cb.closePoster();
+        else this.cb.closeChallenge();
+      }
+      return;
+    }
+
+    if (targetTag === "SUMMARY" && activatesButton) return;
+
+    const state = this.cb.getState();
+    if (isFormControl(event.target)) {
+      if (code === "Escape") {
+        if (state === "paused") {
+          event.preventDefault();
+          this.cb.resumeGame();
+        } else if (event.target instanceof HTMLElement) {
+          event.target.blur();
+        }
+      }
+      return;
+    }
+
+    if (code === "Backquote") {
+      event.preventDefault();
+      this.cb.toggleTuning();
+      return;
+    }
+
+    if (code === "KeyN" && state === "intro") {
+      event.preventDefault();
+      this.cb.openNotice();
+      return;
+    }
+
+    if (
+      state === "intro" &&
+      ["Enter", "Space", "KeyD", "ArrowRight"].includes(code)
+    ) {
+      if (
+        (targetTag === "BUTTON" && activatesButton) ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey
+      ) {
+        return;
+      }
+      event.preventDefault();
+      this.cb.startRun("standard");
+      if (code !== "Enter") {
+        this.keys[code] = true;
+        this.syncPedalKeys(code);
+      }
+      return;
+    }
+    if (code === "Enter" && state === "over" && targetTag !== "BUTTON") {
+      event.preventDefault();
+      this.cb.startRun();
+      return;
+    }
+    if (code === "Enter" && state === "paused" && targetTag !== "BUTTON") {
+      event.preventDefault();
+      this.cb.resumeGame();
+      return;
+    }
+    if (code === "KeyM") {
+      event.preventDefault();
+      this.cb.ensureAudio();
+      this.cb.toggleMuted();
+      return;
+    }
+    if (code === "KeyF") {
+      event.preventDefault();
+      this.cb.toggleFullscreen();
+      return;
+    }
+    if (state === "intro" || state === "playing" || state === "paused") {
+      if (code === "BracketLeft" || code === "Minus") {
+        event.preventDefault();
+        this.cb.stepCameraWidth(-CAMERA_WIDTH_STEP);
+        return;
+      }
+      if (code === "BracketRight" || code === "Equal") {
+        event.preventDefault();
+        this.cb.stepCameraWidth(CAMERA_WIDTH_STEP);
+        return;
+      }
+    }
+    if (code === "KeyP" || code === "Escape") {
+      if (state === "playing") {
+        event.preventDefault();
+        this.cb.pauseGame();
+      } else if (state === "paused") {
+        event.preventDefault();
+        this.cb.resumeGame();
+      }
+      return;
+    }
+    if (code === "KeyR") {
+      if (state === "paused" || state === "over") {
+        event.preventDefault();
+        this.cb.startRun();
+      } else if (state === "playing") {
+        event.preventDefault();
+        const now = performance.now();
+        if (
+          this.restartArmedAt !== null &&
+          now - this.restartArmedAt <= RESTART_CONFIRM_WINDOW_MS
+        ) {
+          this.restartArmedAt = null;
+          this.cb.startRun();
+        } else {
+          this.restartArmedAt = now;
+          this.cb.showRestartConfirm();
+        }
+      }
+      return;
+    }
+    if (code === "KeyH" && (state === "paused" || state === "over")) {
+      event.preventDefault();
+      this.cb.goHome();
+      return;
+    }
+    if (code === "KeyG" && (state === "intro" || state === "over")) {
+      event.preventDefault();
+      this.cb.openGarage();
+      return;
+    }
+    if (state === "playing" && targetTag === "BUTTON" && activatesButton) {
+      if (target?.closest(".hud-tools")) return;
+      if (code !== "Space") {
+        event.preventDefault();
+        return;
+      }
+    }
+    if (
+      state !== "playing" &&
+      targetTag === "BUTTON" &&
+      (code === "Space" || code === "Enter")
+    ) {
+      return;
+    }
+    if (
+      ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Space"].includes(code)
+    ) {
+      event.preventDefault();
+    }
+    this.keys[code] = true;
+    this.syncPedalKeys(code);
+  }
+
+  private handleKeyUp(event: KeyboardEvent): void {
+    this.keys[event.code] = false;
+    this.syncPedalKeys(event.code);
+  }
+
+  private bindPedal(button: HTMLElement, name: "gas" | "brake"): void {
+    const active = this.pedalPointers[name];
+    const press = (event: PointerEvent): void => {
+      event.preventDefault();
+      this.cb.ensureAudio();
+      active.add(event.pointerId);
+      this.touch[name] = true;
+      button.classList.add("is-pressed");
+      try {
+        button.setPointerCapture(event.pointerId);
+      } catch (_) {
+        /* pointer capture is best-effort */
+      }
+    };
+    const release = (event?: PointerEvent): void => {
+      if (event && event.pointerId != null) {
+        active.delete(event.pointerId);
+        try {
+          button.releasePointerCapture(event.pointerId);
+        } catch (_) {
+          /* already released */
+        }
+      } else {
+        active.clear();
+      }
+      if (active.size === 0) {
+        this.touch[name] = false;
+        button.classList.toggle(
+          "is-pressed",
+          name === "gas" ? this.readGas() : this.readBrake(),
+        );
+      }
+    };
+    button.addEventListener("pointerdown", press);
+    button.addEventListener("pointerup", release);
+    button.addEventListener("pointercancel", release);
+    button.addEventListener("lostpointercapture", release);
+    button.addEventListener("contextmenu", (event) => event.preventDefault());
+  }
+}

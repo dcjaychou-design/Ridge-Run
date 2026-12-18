@@ -1,0 +1,375 @@
+import { effectiveCameraWidth } from "../camera";
+import {
+  CURRENT_TERRAIN_VERSION,
+  SPRINT_DISTANCE,
+  VEHICLES,
+} from "../constants";
+import {
+  dailySeedFor,
+  dailyTerrainVersionFor,
+  dailyVehicleFor,
+  fairUpgrades,
+  sprintSeedFor,
+} from "../daily";
+import { rivalColorAt, rivalTagAt } from "../ghost/GhostPack";
+import {
+  GhostPlayback,
+  ghostTerrainVersion,
+  type GhostPose,
+} from "../ghost/GhostSystem";
+import { stageInfoAt } from "../physics/biomes";
+import type {
+  FrameFxState,
+  GameSave,
+  GameState,
+  GhostKind,
+  GhostMode,
+  GhostRecord,
+  HudSnapshot,
+  Item,
+  JumpState,
+  RunMode,
+  TerrainVersion,
+  UpgradeLevels,
+  VehicleId,
+} from "../types";
+
+export interface RunConfig {
+  seed: number;
+  terrainVersion: TerrainVersion;
+  vehicleId: VehicleId;
+  upgrades: UpgradeLevels;
+  ghosts: GhostRecord[];
+  ghostKind: GhostKind;
+  recordMode: GhostMode;
+  sprintDistance: number;
+  dateKey?: string;
+  modeLabel: string;
+}
+
+export interface ActiveGhostEntry {
+  record: GhostRecord;
+  kind: GhostKind;
+  color: string;
+  tag: string;
+  playback: GhostPlayback | null;
+  pose: GhostPose | null;
+  delta: number;
+  overtaken: boolean;
+}
+
+export interface RunSession {
+  fuel: number;
+  runCoins: number;
+  distance: number;
+  runTime: number;
+  emptyTimer: number;
+  emptySlowTimer: number;
+  emptyWarned: boolean;
+  lowFuelWarned: boolean;
+  rescueUsed: boolean;
+  takeoffAnnounced: boolean;
+  stuckTimer: number;
+  tippedTimer: number;
+  exhaustTimer: number;
+  nitroExhaustTimer: number;
+  hasTouchedGround: boolean;
+  chunkCursor: number;
+  items: Item[];
+  lastStageGlobal: number;
+  runFlips: number;
+  perfectLandings: number;
+  wheelieSteps: number;
+  coinsCollected: number;
+  bestCombo: number;
+  highestStunt: string;
+  highestStuntScore: number;
+  missionEarnings: number;
+  missionSyncClock: number;
+  runCustomTuned: boolean;
+  activeGhosts: ActiveGhostEntry[];
+  jump: JumpState;
+  frameFx: FrameFxState;
+}
+
+export function createInitialJumpState(): JumpState {
+  return {
+    airborne: false,
+    duration: 0,
+    tier: 0,
+    flash: 0,
+    flashColor: "#f0b15e",
+    landing: 0,
+    landingTier: 0,
+    calloutTime: 0,
+    calloutTier: 0,
+    calloutReward: 0,
+    airRotation: 0,
+    flipsCompleted: 0,
+    wheelieTime: 0,
+    wheelieTick: 0,
+    perfectCombo: 0,
+    nitroTime: 0,
+    magnetTime: 0,
+    stuntTitle: "",
+    stuntSubtitle: "",
+  };
+}
+
+export function resetJumpState(jump: JumpState): void {
+  jump.airborne = false;
+  jump.duration = 0;
+  jump.tier = 0;
+  jump.flash = 0;
+  jump.flashColor = "#f0b15e";
+  jump.landing = 0;
+  jump.landingTier = 0;
+  jump.calloutTime = 0;
+  jump.calloutTier = 0;
+  jump.calloutReward = 0;
+  jump.airRotation = 0;
+  jump.flipsCompleted = 0;
+  jump.wheelieTime = 0;
+  jump.wheelieTick = 0;
+  jump.perfectCombo = 0;
+  jump.nitroTime = 0;
+  jump.magnetTime = 0;
+  jump.stuntTitle = "";
+  jump.stuntSubtitle = "";
+}
+
+export function createInitialFrameFx(): FrameFxState {
+  return {
+    mode: "off",
+    airborne: false,
+    tier: 0,
+    color: "#f0b15e",
+    pulse: 0,
+  };
+}
+
+export function resetFrameFx(frameFx: FrameFxState): void {
+  frameFx.mode = "off";
+  frameFx.airborne = false;
+  frameFx.tier = 0;
+  frameFx.color = "#f0b15e";
+  frameFx.pulse = 0;
+}
+
+export function createRunSession(fuelCapacity: number): RunSession {
+  return {
+    fuel: fuelCapacity,
+    runCoins: 0,
+    distance: 0,
+    runTime: 0,
+    emptyTimer: 0,
+    emptySlowTimer: 0,
+    emptyWarned: false,
+    lowFuelWarned: false,
+    rescueUsed: false,
+    takeoffAnnounced: false,
+    stuckTimer: 0,
+    tippedTimer: 0,
+    exhaustTimer: 0,
+    nitroExhaustTimer: 0,
+    hasTouchedGround: false,
+    chunkCursor: 0,
+    items: [],
+    lastStageGlobal: 0,
+    runFlips: 0,
+    perfectLandings: 0,
+    wheelieSteps: 0,
+    coinsCollected: 0,
+    bestCombo: 0,
+    highestStunt: "",
+    highestStuntScore: 0,
+    missionEarnings: 0,
+    missionSyncClock: 0,
+    runCustomTuned: false,
+    activeGhosts: [],
+    jump: createInitialJumpState(),
+    frameFx: createInitialFrameFx(),
+  };
+}
+
+export function resetRunSession(
+  session: RunSession,
+  fuelCapacity: number,
+  customTuned: boolean,
+  activeGhosts: ActiveGhostEntry[],
+): void {
+  session.fuel = fuelCapacity;
+  session.runCoins = 0;
+  session.distance = 0;
+  session.runTime = 0;
+  session.emptyTimer = 0;
+  session.emptySlowTimer = 0;
+  session.emptyWarned = false;
+  session.lowFuelWarned = false;
+  session.rescueUsed = false;
+  session.takeoffAnnounced = false;
+  session.stuckTimer = 0;
+  session.tippedTimer = 0;
+  session.exhaustTimer = 0;
+  session.nitroExhaustTimer = 0;
+  session.hasTouchedGround = false;
+  session.chunkCursor = 0;
+  session.items = [];
+  session.lastStageGlobal = 0;
+  session.runFlips = 0;
+  session.perfectLandings = 0;
+  session.wheelieSteps = 0;
+  session.coinsCollected = 0;
+  session.bestCombo = 0;
+  session.highestStunt = "";
+  session.highestStuntScore = 0;
+  session.missionEarnings = 0;
+  session.missionSyncClock = 0;
+  session.runCustomTuned = customTuned;
+  session.activeGhosts = activeGhosts;
+  resetJumpState(session.jump);
+  resetFrameFx(session.frameFx);
+}
+
+/** Resolves track seed, vehicle spec, ghost roster, and label for a run mode. */
+export function resolveRunConfig(
+  save: GameSave,
+  mode: RunMode,
+  rivals?: readonly GhostRecord[],
+): RunConfig {
+  if (mode === "daily") {
+    const dateKey = save.dailyDate;
+    const seed = dailySeedFor(dateKey);
+    const vehicleId = dailyVehicleFor(seed);
+    const config = VEHICLES[vehicleId];
+    return {
+      seed,
+      terrainVersion: dailyTerrainVersionFor(dateKey),
+      vehicleId,
+      upgrades: fairUpgrades(),
+      ghosts: save.dailyGhost ? [save.dailyGhost] : [],
+      ghostKind: "pb",
+      recordMode: "daily",
+      sprintDistance: 0,
+      dateKey,
+      modeLabel: `每日试炼 · #${config.number} ${config.name}`,
+    };
+  }
+  if (mode === "sprint") {
+    const dateKey = save.sprintDate || save.dailyDate;
+    const seed = sprintSeedFor(dateKey);
+    const vehicleId = dailyVehicleFor(seed);
+    const config = VEHICLES[vehicleId];
+    return {
+      seed,
+      terrainVersion: dailyTerrainVersionFor(dateKey),
+      vehicleId,
+      upgrades: fairUpgrades(),
+      ghosts: save.sprintGhost ? [save.sprintGhost] : [],
+      ghostKind: "pb",
+      recordMode: "sprint",
+      sprintDistance: SPRINT_DISTANCE,
+      dateKey,
+      modeLabel: `800m冲刺 · #${config.number} ${config.name}`,
+    };
+  }
+  if (mode === "challenge" && rivals && rivals.length > 0) {
+    const primary = rivals[0]!;
+    const sprint = primary.mode === "sprint";
+    const daily = primary.mode === "daily";
+    const fair = daily || sprint;
+    const vehicleId = fair
+      ? dailyVehicleFor(primary.seed)
+      : save.selectedVehicle;
+    const config = VEHICLES[vehicleId];
+    const packSuffix = rivals.length > 1 ? ` · ${rivals.length}人混战` : "";
+    const targetTag = sprint
+      ? `${SPRINT_DISTANCE}m冲刺`
+      : `${primary.distance}m`;
+    return {
+      seed: primary.seed,
+      terrainVersion: ghostTerrainVersion(primary),
+      vehicleId,
+      upgrades: fair ? fairUpgrades() : save.upgrades[vehicleId],
+      ghosts: [...rivals],
+      ghostKind: "rival",
+      recordMode: primary.mode,
+      sprintDistance: sprint ? SPRINT_DISTANCE : 0,
+      dateKey: fair ? primary.dateKey : undefined,
+      modeLabel: `战书${packSuffix} · #${config.number} · ${fair ? "公平Lv.5" : "自备车辆"} ${targetTag}`,
+    };
+  }
+  return {
+    seed: 0,
+    terrainVersion: CURRENT_TERRAIN_VERSION,
+    vehicleId: save.selectedVehicle,
+    upgrades: save.upgrades[save.selectedVehicle],
+    ghosts: save.bestGhost ? [save.bestGhost] : [],
+    ghostKind: "pb",
+    recordMode: "standard",
+    sprintDistance: 0,
+    modeLabel: "",
+  };
+}
+
+export function buildActiveGhosts(runConfig: RunConfig): ActiveGhostEntry[] {
+  const total = runConfig.ghosts.length;
+  return runConfig.ghosts.map((record, index) => {
+    const isPb = runConfig.ghostKind === "pb";
+    const hasFrames = !record.targetOnly && record.frames.length >= 3;
+    const playback = hasFrames ? new GhostPlayback(record) : null;
+    return {
+      record,
+      kind: runConfig.ghostKind,
+      color: isPb ? "#89d8c8" : rivalColorAt(index),
+      tag: isPb ? "PB" : rivalTagAt(index, total),
+      playback: playback && playback.ready ? playback : null,
+      pose: null,
+      delta: 0,
+      overtaken: false,
+    };
+  });
+}
+
+export function buildHudSnapshot(params: {
+  session: RunSession;
+  save: GameSave;
+  runMode: RunMode;
+  runConfig: RunConfig;
+  fuelCapacity: number;
+  speed: number;
+  state: GameState;
+  crashed: boolean;
+  viewportWidth: number;
+  cameraScale: number;
+}): HudSnapshot {
+  const { session, save, runMode, runConfig } = params;
+  const stage = stageInfoAt(session.distance);
+  return {
+    distance: session.distance,
+    best: runMode === "daily" ? save.dailyBest : save.best,
+    coins: save.coins,
+    runCoins: session.runCoins,
+    fuel: session.fuel,
+    fuelCapacity: params.fuelCapacity,
+    speed: params.speed,
+    playing: params.state === "playing",
+    crashed: params.crashed,
+    stageLabel: stage.stageLabel,
+    stageName: stage.name,
+    stageAccent: stage.accent,
+    nitro: session.jump.nitroTime,
+    magnet: session.jump.magnetTime,
+    combo: session.jump.perfectCombo,
+    cameraWidth: effectiveCameraWidth(
+      params.viewportWidth,
+      params.cameraScale,
+      save.cameraWidth,
+    ),
+    baseCameraWidth: save.cameraWidth,
+    sprintTimeMs:
+      runConfig.sprintDistance > 0 ? Math.round(session.runTime * 1000) : undefined,
+    sprintTargetDistance:
+      runConfig.sprintDistance > 0 ? runConfig.sprintDistance : undefined,
+  };
+}
