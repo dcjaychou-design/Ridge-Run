@@ -5,7 +5,7 @@ import {
   NITRO_SPAWN_CHANCE,
   START_X,
 } from "./constants";
-import { getWorldSeed, heightAt } from "./physics/terrain";
+import { getWorldSeed, heightAt, segmentKindAt } from "./physics/terrain";
 import type { CarState, Item } from "./types";
 import { mulberry32, TAU } from "./utils";
 
@@ -37,10 +37,12 @@ export function generateChunkItems(chunk: number, items: Item[]): void {
     const start = baseX + 10 + rng() * 11;
     coinStart = start;
     coinEnd = start + (count - 1) * 3.15;
+    const segKind = segmentKindAt(start + (count - 1) * 1.5);
+    const airBonus = segKind === "launch" || segKind === "summitGap" ? 0.55 : 0;
     const lift = 1.08 + rng() * 0.5;
     for (let i = 0; i < count; i++) {
       const x = start + i * 3.15;
-      const arc = Math.sin((i / Math.max(1, count - 1)) * Math.PI) * 1.55;
+      const arc = Math.sin((i / Math.max(1, count - 1)) * Math.PI) * (1.55 + airBonus);
       items.push({
         type: "coin",
         x,

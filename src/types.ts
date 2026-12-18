@@ -24,15 +24,17 @@ export type GhostMode = "standard" | "daily";
 export type GhostKind = "pb" | "rival";
 
 /**
- * Ridge profile revisions. Each revision is a distinct, frozen track formula so
- * saved ghosts, daily boards and shared codes keep replaying on the
- * exact terrain they were recorded on.
- *   1 = original (loop boost dropped at every seam)
- *   2 = smooth loop seams (`2026-11-23` daily cutover)
- *   3 = wider, flatter crests (`2026-11-24` daily cutover)
- *   4 = balanced alpine crests with progressive loops (`2026-12-12` daily cutover)
+ * Current modular set-piece ridge revision (v5).
  */
-export type TerrainVersion = 1 | 2 | 3 | 4;
+export type TerrainVersion = 5;
+
+export type TerrainSegmentKind =
+  | "rolling"
+  | "launch"
+  | "whoops"
+  | "climb"
+  | "basin"
+  | "summitGap";
 
 /**
  * A compressed run replay. `frames` stores `[x, y, angle]` triplets: the

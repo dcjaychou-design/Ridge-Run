@@ -93,15 +93,15 @@ export const SAVE_KEY = "ridge-run-v2";
 export const LEGACY_SAVE_KEY = "ridge-run-v1";
 export const SAVE_BACKUP_KEY = "ridge-run-v2-backup";
 export const LEGACY_BACKUP_KEY = "ridge-run-v1-backup";
-export const RULESET_BACKUP_KEY = "ridge-run-v2-ruleset-3-backup";
+export const RULESET_BACKUP_KEY = "ridge-run-v2-ruleset-4-backup";
 export const MAX_UPGRADE_LEVEL = 10;
 export const MAX_SAVE_INT = 100_000_000;
 /**
- * Bump when a balance change invalidates old distances. Loading a save written
- * under an older ruleset clears best distances and saved ghosts exactly once,
- * while coins, garage upgrades and vehicle unlocks are kept.
+ * Bump when a balance or terrain overhaul invalidates old distances. Loading a
+ * save written under an older ruleset clears best distances and saved ghosts
+ * once (after backing up the raw save), while keeping coins, upgrades & unlocks.
  */
-export const CURRENT_RULESET = 3;
+export const CURRENT_RULESET = 4;
 
 /* ---------- stunt scoring ---------- */
 export const JUMP_STAGES = [
@@ -169,41 +169,14 @@ export const MISSION_SLOTS = 3;
 export const STAGE_LENGTH = 500;
 export const BIOME_PERIOD = 2000;
 export const BIOME_TRANSITION = 45;
-export const LEGACY_TERRAIN_VERSION = 1;
-/** Second revision: smooth loop seams, original crest wavelengths. */
-export const SMOOTH_TERRAIN_VERSION = 2;
-/** Third revision: wider, shallower crests from v3.0.0. */
-export const PLANTED_TERRAIN_VERSION = 3;
-/** Fourth revision: balanced alpine crests with lively jumps and smooth progression. */
-export const DYNAMIC_TERRAIN_VERSION = 4;
-export const CURRENT_TERRAIN_VERSION = DYNAMIC_TERRAIN_VERSION;
+export const CURRENT_TERRAIN_VERSION: TerrainVersion = 5;
+/** Length of each modular set-piece terrain block in world metres. */
+export const TERRAIN_SEGMENT_LENGTH = 56;
 /** Distance into the ridge where the profile first leaves the launch apron. */
 export const TERRAIN_RAMP_START = 7;
-/**
- * Frozen: v1 and v2 were identical up to the second loop seam, which is why the
- * first route change ever shipped could project old ghosts frame-by-frame.
- */
-export const FIRST_TERRAIN_CHANGE_DISTANCE = BIOME_PERIOD * 2;
-/**
- * v1 and v2 differ after the second loop boundary. v3 and v4 change the waves
- * immediately after the launch apron, so cross-revision ghosts project from 7 m.
- */
-export function firstTerrainChangeDistance(
-  from: TerrainVersion,
-  to: TerrainVersion,
-): number {
-  if (from === to) return Number.POSITIVE_INFINITY;
-  const legacyPair =
-    from <= SMOOTH_TERRAIN_VERSION && to <= SMOOTH_TERRAIN_VERSION;
-  return legacyPair ? FIRST_TERRAIN_CHANGE_DISTANCE : TERRAIN_RAMP_START;
-}
 export const TERRAIN_LOOP_BOOST_STEP = 0.12;
-/** Frozen v3 amplification ceiling (first reached after 14,000 m). */
-export const TERRAIN_LOOP_BOOST_CAP = 0.75;
-/** v4 amplification ceiling (first reached after 12,000 m). */
-export const TERRAIN_LOOP_BOOST_CAP_V4 = 0.66;
-/** Frozen v1/v2 amplification ceiling, kept verbatim for ghost replay fidelity. */
-export const TERRAIN_LOOP_BOOST_CAP_V2 = 0.42;
+/** Multi-loop amplification ceiling (approached smoothly past 12,000 m). */
+export const TERRAIN_LOOP_BOOST_CAP = 0.65;
 export const TERRAIN_LOOP_BOOST_RAMP = 140;
 export const ICE_GRIP = 0.52;
 export const MUD_GRIP = 0.78;

@@ -4,18 +4,21 @@ import {
   BIOME_PERIOD,
   CHUNK,
   CURRENT_TERRAIN_VERSION,
-  FIRST_TERRAIN_CHANGE_DISTANCE,
   FUEL_CHUNK_INTERVAL,
-  LEGACY_TERRAIN_VERSION,
-  PLANTED_TERRAIN_VERSION,
-  SMOOTH_TERRAIN_VERSION,
   STAGE_LENGTH,
   START_X,
-  TERRAIN_LOOP_BOOST_RAMP,
+  TERRAIN_SEGMENT_LENGTH,
 } from "../src/constants.ts";
 import { generateChunkItems } from "../src/items.ts";
-import { stageInfoAt } from "../src/physics/biomes.ts";
-import { createTerrainSampler, getWorldSeed, getWorldTerrainVersion, heightAt, setWorldSeed } from "../src/physics/terrain.ts";
+import { stageInfoAt, visiblePatches, visibleVents } from "../src/physics/biomes.ts";
+import {
+  createTerrainSampler,
+  getWorldSeed,
+  getWorldTerrainVersion,
+  heightAt,
+  segmentKindAt,
+  setWorldSeed,
+} from "../src/physics/terrain.ts";
 import type { Item } from "../src/types.ts";
 
 test("chunk items avoid overlap and space fuel evenly after launch", () => {
@@ -77,39 +80,75 @@ test("stageInfoAt formats multi-loop global stage numbers continuously", () => {
   assert.equal(s10.stageLabel, "STAGE 10");
 });
 
-
-test("v2, v3, and v4 join successive loops without height or slope jumps", () => {
-  const epsilon = 0.0001;
+test("modular set-piece terrain is C1-continuous across segment and loop boundaries", () => {
+  const epsilon = 0.0005;
   for (const seed of [0, 1234, 987654321]) {
-    const legacy = createTerrainSampler(seed, LEGACY_TERRAIN_VERSION);
-    const smooth = createTerrainSampler(seed, SMOOTH_TERRAIN_VERSION);
-    const planted = createTerrainSampler(seed, PLANTED_TERRAIN_VERSION);
-    const dynamic = createTerrainSampler(seed, CURRENT_TERRAIN_VERSION);
+    const route = createTerrainSampler(seed, CURRENT_TERRAIN_VERSION);
+    // Verify segment boundaries across the first 40 blocks (> 2.2 km)
+    for (let seg = 1; seg <= 40; seg++) {
+      const seam = START_X + seg * TERRAIN_SEGMENT_LENGTH;
+      const dh = Math.abs(route.heightAt(seam + epsilon) - route.heightAt(seam - epsilon));
+      const ds = Math.abs(route.slopeAt(seam + epsilon) - route.slopeAt(seam - epsilon));
+      assert.ok(dh < 0.002, `height discontinuity at seg ${seg} (seed ${seed}): ${dh}`);
+      assert.ok(ds < 0.01, `slope discontinuity at seg ${seg} (seed ${seed}): ${ds}`);
+    }
+    // Verify multi-loop 2000m boundaries up to 20 km
     for (let loop = 1; loop <= 10; loop++) {
       const seam = START_X + loop * BIOME_PERIOD;
-      for (const route of [smooth, planted, dynamic]) {
-        assert.ok(Math.abs(route.heightAt(seam + epsilon) - route.heightAt(seam - epsilon)) < 0.001);
-        assert.ok(Math.abs(route.slopeAt(seam + epsilon) - route.slopeAt(seam - epsilon)) < 0.001);
-      }
-      const afterRamp = seam + TERRAIN_LOOP_BOOST_RAMP;
-      assert.ok(Math.abs(smooth.heightAt(afterRamp) - legacy.heightAt(afterRamp)) < 1e-12);
-    }
-    for (let distance = 0; distance < FIRST_TERRAIN_CHANGE_DISTANCE; distance += 17) {
-      assert.equal(smooth.heightAt(START_X + distance), legacy.heightAt(START_X + distance));
+      const dh = Math.abs(route.heightAt(seam + epsilon) - route.heightAt(seam - epsilon));
+      const ds = Math.abs(route.slopeAt(seam + epsilon) - route.slopeAt(seam - epsilon));
+      assert.ok(dh < 0.002, `loop ${loop} height jump: ${dh}`);
+      assert.ok(ds < 0.01, `loop ${loop} slope jump: ${ds}`);
     }
   }
 });
 
-test("isolated old-route sampler preserves known heights and leaves live world selection alone", () => {
-  const firstSeam = START_X + FIRST_TERRAIN_CHANGE_DISTANCE;
+test("each biome exhibits its signature modular set-pieces and hazards", () => {
+  try {
+    setWorldSeed(0);
+    // Red Canyon (1000..1500m) features canyon basins and mud patches
+    const canyonKinds = new Set<string>();
+    for (let d = 1000; d < 1500; d += TERRAIN_SEGMENT_LENGTH) {
+      canyonKinds.add(segmentKindAt(START_X + d + 10));
+    }
+    assert.ok(canyonKinds.has("basin"), "Red Canyon should generate basin set-pieces");
+    assert.ok(
+      visiblePatches(START_X + 1000, START_X + 1500).filter((p) => p.kind === "mud").length >= 3,
+      "Red Canyon should contain multiple mud basins",
+    );
+
+    // Glacier Ridge (500..1000m) contains multiple ice stretches
+    assert.ok(
+      visiblePatches(START_X + 500, START_X + 1000).filter((p) => p.kind === "ice").length >= 3,
+      "Glacier Ridge should contain multiple ice patches",
+    );
+
+    // Night Summit (1500..2000m) features summitGap valleys and updraft vents
+    const summitKinds = new Set<string>();
+    for (let d = 1500; d < 2000; d += TERRAIN_SEGMENT_LENGTH) {
+      summitKinds.add(segmentKindAt(START_X + d + 10));
+    }
+    assert.ok(summitKinds.has("summitGap"), "Night Summit should generate summitGap valleys");
+    assert.ok(
+      visibleVents(START_X + 1500, START_X + 2000).length >= 2,
+      "Night Summit should spawn thermal updraft vents",
+    );
+  } finally {
+    setWorldSeed(0);
+  }
+});
+
+test("isolated terrain sampler leaves live world seed untouched", () => {
   try {
     setWorldSeed(1234, CURRENT_TERRAIN_VERSION);
-    const before = heightAt(firstSeam);
-    const historical = createTerrainSampler(0, LEGACY_TERRAIN_VERSION);
-    assert.ok(Math.abs(historical.heightAt(firstSeam - 0.0001) - -6.89533) < 0.00001);
-    assert.ok(Math.abs(historical.heightAt(firstSeam + 0.0001) - -6.26845) < 0.00001);
+    const probe = START_X + 420;
+    const before = heightAt(probe);
+    const standard = createTerrainSampler(0, CURRENT_TERRAIN_VERSION);
+    assert.notEqual(standard.heightAt(probe), before);
     assert.equal(getWorldSeed(), 1234);
     assert.equal(getWorldTerrainVersion(), CURRENT_TERRAIN_VERSION);
-    assert.equal(heightAt(firstSeam), before);
-  } finally { setWorldSeed(0); }
+    assert.equal(heightAt(probe), before);
+  } finally {
+    setWorldSeed(0);
+  }
 });

@@ -6,12 +6,9 @@ import {
   CURRENT_TERRAIN_VERSION,
   DAILY_RECORD_BOUNTY,
   GOAL_STEP,
-  LEGACY_TERRAIN_VERSION,
   MAX_LINEAR_SPEED,
-  PLANTED_TERRAIN_VERSION,
   RESCUE_FUEL_COST,
   SAVE_KEY,
-  SMOOTH_TERRAIN_VERSION,
   START_X,
   deriveVehicleStats,
 } from "../src/constants.ts";
@@ -262,7 +259,7 @@ test("game entry coalesces end and restart frames, keeps UTC entry dates and rou
     h.node("nextStageBtn").click();
     h.node("dailyBtn").click();
     assert.match(h.node("stageChip").textContent, /STAGE 01/);
-    assert.equal(getWorldTerrainVersion(), LEGACY_TERRAIN_VERSION);
+    assert.equal(getWorldTerrainVersion(), CURRENT_TERRAIN_VERSION);
     assert.equal(h.tick().paints, 1);
     for (let i = 0; i < 20; i++) h.tick();
     const firstRunDistance = h.node("distanceValue").textContent;
@@ -301,7 +298,7 @@ test("game entry coalesces end and restart frames, keeps UTC entry dates and rou
     // The daily board keeps riding the route it was seeded with; the v3 ridge
     // only takes over the daily slot from the next UTC boundary onward, so a
     // board that already has entries is never re-cut mid-day.
-    assert.equal(getWorldTerrainVersion(), SMOOTH_TERRAIN_VERSION);
+    assert.equal(getWorldTerrainVersion(), CURRENT_TERRAIN_VERSION);
 
     const mute = h.node("muteBtn");
     mute.focus();
@@ -374,12 +371,12 @@ test("game entry coalesces end and restart frames, keeps UTC entry dates and rou
     h.location.hash = `#challenge=${encodeGhostCode(recorder.finish(4, START_X + 4, -0.8, 0)!)}`;
     h.window.dispatch("hashchange");
     h.node("challengeStartBtn").click();
-    assert.equal(getWorldTerrainVersion(), LEGACY_TERRAIN_VERSION);
+    assert.equal(getWorldTerrainVersion(), CURRENT_TERRAIN_VERSION);
     h.location.hash = "";
     h.window.dispatch("hashchange");
     h.key("Escape", h.body);
     h.node("pauseRestartBtn").click();
-    assert.equal(getWorldTerrainVersion(), LEGACY_TERRAIN_VERSION);
+    assert.equal(getWorldTerrainVersion(), CURRENT_TERRAIN_VERSION);
     assert.match(h.node("modeChip").textContent, /战书/);
 
     h.tick();
@@ -428,7 +425,7 @@ test("game entry coalesces end and restart frames, keeps UTC entry dates and rou
     h.node("homeBtn").click();
     h.advanceClock(24 * 60 * 60 * 1000);
     h.node("dailyBtn").click();
-    assert.equal(getWorldTerrainVersion(), PLANTED_TERRAIN_VERSION);
+    assert.equal(getWorldTerrainVersion(), CURRENT_TERRAIN_VERSION);
     verifyRescue(deriveVehicleStats({ engine: 5, suspension: 5, tires: 5, fuel: 5 }).fuelCapacity);
     h.node("homeBtn").click();
     h.advanceClock(18 * 24 * 60 * 60 * 1000);

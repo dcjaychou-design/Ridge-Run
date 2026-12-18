@@ -87,7 +87,6 @@ import { fuelAfterLanding, fuelBurnRate } from "./physics/fuel";
 import { pitchError } from "./physics/landing";
 import { canRescue, recoveryPosition } from "./physics/recovery";
 import {
-  createTerrainSampler,
   heightAt,
   slopeAt,
   setWorldSeed,
@@ -942,18 +941,7 @@ function resetRun(): void {
     : null;
   ghostPlayback = null;
   if (activeGhost) {
-    const record = activeGhost.record;
-    const projectToCurrentRoute = activeGhost.kind === "pb" &&
-      ghostTerrainVersion(record) !== runConfig.terrainVersion;
-    const playbackTerrain = projectToCurrentRoute
-      ? createTerrainSampler(runConfig.seed, runConfig.terrainVersion)
-      : undefined;
-    ghostPlayback = new GhostPlayback(
-      record,
-      playbackTerrain
-        ? { terrain: playbackTerrain, version: runConfig.terrainVersion }
-        : undefined,
-    );
+    ghostPlayback = new GhostPlayback(activeGhost.record);
   }
   ghostRecorder.reset({
     mode: runConfig.recordMode,

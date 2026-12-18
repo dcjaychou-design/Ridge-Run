@@ -4,6 +4,7 @@ import {
   MUD_GRIP,
   STAGE_LENGTH,
   START_X,
+  TERRAIN_SEGMENT_LENGTH,
   TIRE_PENALTY_OFFSET,
 } from "../constants";
 import type {
@@ -15,7 +16,7 @@ import type {
   UpdraftVent,
 } from "../types";
 import { clamp, lerp, mixHex, mulberry32, smoothstep, TAU } from "../utils";
-import { getWorldSeed, heightAt, onWorldSeedChange } from "./terrain";
+import { getWorldSeed, heightAt, onWorldSeedChange, segmentKindAt } from "./terrain";
 
 interface BiomeDefinition {
   id: BiomeId;
@@ -423,27 +424,43 @@ function profileForStage(stage: number): StageProfile {
     const ice = local === 1;
     const seed = getWorldSeed();
     const rng = mulberry32((((stage + 13) * 0x9e3779b1) ^ seed) >>> 0);
-    const count = 3;
-    const minLen = ice ? 18 : 14;
-    const maxLen = ice ? 32 : 24;
+    const count = 4;
+    const minLen = ice ? 22 : 18;
+    const maxLen = ice ? 36 : 26;
     const valleys = ice ? [] : valleyCenters(stage);
+    const preferred: number[] = [];
+    if (!ice) {
+      const firstSeg = Math.floor((base - START_X) / TERRAIN_SEGMENT_LENGTH);
+      const lastSeg = Math.floor((base + STAGE_LENGTH - START_X) / TERRAIN_SEGMENT_LENGTH);
+      for (let seg = firstSeg; seg <= lastSeg; seg++) {
+        const center = START_X + (seg + 0.5) * TERRAIN_SEGMENT_LENGTH;
+        if (center > base + 24 && center < base + STAGE_LENGTH - 24 && segmentKindAt(center) === "basin") {
+          preferred.push(center);
+        }
+      }
+      for (const v of valleys) {
+        if (preferred.every((p) => Math.abs(p - v) > 42)) preferred.push(v);
+      }
+    }
     const slot = STAGE_LENGTH / count;
 
     for (let i = 0; i < count; i++) {
       const len = minLen + rng() * (maxLen - minLen);
       let start: number;
-      if (!ice && valleys[i] !== undefined) {
-        start = valleys[i]! - len * 0.5 + (rng() - 0.5) * 24;
+      if (!ice && preferred[i] !== undefined) {
+        start = preferred[i]! - len * 0.5 + (rng() - 0.5) * 10;
       } else {
-        start = base + 26 + i * slot + rng() * Math.max(8, slot - len - 52);
+        start = base + 20 + i * slot + rng() * Math.max(8, slot - len - 36);
       }
-      start = clamp(start, base + 20, base + STAGE_LENGTH - len - 20);
-      profile.patches.push({
-        kind: ice ? "ice" : "mud",
-        start,
-        end: start + len,
-        stage,
-      });
+      start = clamp(start, base + 18, base + STAGE_LENGTH - len - 18);
+      if (profile.patches.every((p) => start > p.end + 8 || start + len < p.start - 8)) {
+        profile.patches.push({
+          kind: ice ? "ice" : "mud",
+          start,
+          end: start + len,
+          stage,
+        });
+      }
     }
     profile.patches.sort((a, b) => a.start - b.start);
   }
@@ -452,12 +469,20 @@ function profileForStage(stage: number): StageProfile {
     const seed = getWorldSeed();
     const rng = mulberry32((((stage + 29) * 0x85ebca6b) ^ seed) >>> 0);
     const valleys = valleyCenters(stage);
-    for (let i = 0; i < 2; i++) {
-      profile.vents.push({
-        x: valleys[i] ?? base + 170 + i * 170,
-        width: 8 + rng() * 4,
-        phase: rng() * TAU,
-      });
+    const gapCenters: number[] = [];
+    for (let x = base + 36; x < base + STAGE_LENGTH - 36; x += 56) {
+      if (segmentKindAt(x) === "summitGap") gapCenters.push(x);
+    }
+    const anchors = gapCenters.length >= 3 ? gapCenters : [...gapCenters, ...valleys];
+    for (let i = 0; i < 3; i++) {
+      const center = anchors[i] ?? base + 110 + i * 140;
+      if (profile.vents.every((v) => Math.abs(v.x - center) > 36)) {
+        profile.vents.push({
+          x: center,
+          width: 10 + rng() * 4,
+          phase: rng() * TAU,
+        });
+      }
     }
   }
 

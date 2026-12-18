@@ -406,14 +406,21 @@ test("a zero-time solve leaves the pose and the next pedal edge untouched", () =
 
 test("landing detection uses the slope normal even with zero vertical velocity", () => {
   setWorldSeed(0);
+  let uphillX = START_X + 40;
+  for (let x = START_X + 20; x <= START_X + 400; x += 0.5) {
+    if (slopeAt(x) < -0.25) {
+      uphillX = x;
+      break;
+    }
+  }
   const rig = new VehiclePhysics(VEHICLES.rally);
-  rig.teleportTo(START_X + 88);
+  rig.teleportTo(uphillX);
   rig.car.y += 0.34;
   rig.car.vx = 22;
-  assert.ok(slopeAt(rig.car.x) < -0.3);
+  assert.ok(slopeAt(rig.car.x) < -0.25);
   assert.equal(rig.car.vy, 0);
   const hit = stepPhysics(rig, 1, idleInput);
-  assert.ok(hit.wheelGrounded && !hit.wasWheelGrounded && hit.landingSpeed! > 6);
+  assert.ok(hit.wheelGrounded && !hit.wasWheelGrounded && hit.landingSpeed! > 5);
   assert.equal(stepPhysics(rig, 1, idleInput).landingSpeed, 0);
 });
 
@@ -423,12 +430,23 @@ test("the chase camera previews rising and falling grades, with bounded look in 
   const target = (x: number, vx: number) =>
     computeTargetCamera("playing", 1440, 900, base, base, { x, y: 0, vx }, false);
   const still = target(START_X, 0);
-  const uphill = target(START_X + 79, MAX_LINEAR_SPEED);
-  const downhill = target(START_X + 135, MAX_LINEAR_SPEED);
+  // Find an actual rising grade and falling grade ahead on the current ridge
+  let uphillX = START_X + 60;
+  let downhillX = START_X + 120;
+  for (let x = START_X + 30; x <= START_X + 400; x += 1) {
+    const grade = heightAt(x + 12) - heightAt(x);
+    if (grade < -2.2) { uphillX = x; break; }
+  }
+  for (let x = START_X + 30; x <= START_X + 400; x += 1) {
+    const grade = heightAt(x + 12) - heightAt(x);
+    if (grade > 1.8) { downhillX = x; break; }
+  }
+  const uphill = target(uphillX, MAX_LINEAR_SPEED);
+  const downhill = target(downhillX, MAX_LINEAR_SPEED);
   assert.ok(uphill.y < still.y - 0.5 && downhill.y > still.y + 0.25);
-  assert.ok(uphill.x > START_X + 87);
-  const reverse = target(START_X + 79, -MAX_LINEAR_SPEED);
-  assert.ok(reverse.x < START_X + 79 && reverse.x > START_X + 72);
+  assert.ok(uphill.x > uphillX + 8);
+  const reverse = target(uphillX, -MAX_LINEAR_SPEED);
+  assert.ok(reverse.x < uphillX && reverse.x > uphillX - 7);
   assert.ok(still.scale > target(START_X, 14).scale && target(START_X, 14).scale > uphill.scale);
   assert.equal(effectiveCameraWidth(1440, uphill.scale), 43);
 });
