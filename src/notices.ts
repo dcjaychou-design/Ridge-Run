@@ -14,13 +14,27 @@ import type { NoticeEntry } from "./types";
 
 export const NOTICES: NoticeEntry[] = [
   {
+    id: "update-v5.0.0",
+    category: "update",
+    version: "v5.0.0",
+    date: "2026-12-18",
+    title: "模块山脊、800m 冲刺与好友混战",
+    summary: "全新模块地形与渐进改装手感上线，新增 800m 限时冲刺、最多 4 人同屏幽灵混战、手机全屏流畅优化与战报扫码应战。",
+    pinned: true,
+    items: [
+      { tag: "NEW", tone: "new", text: "800m 冲刺与四人混战：新增独立每日 800m 限时冲刺拱门赛，战书队列支持同时载入最多 4 名好友幽灵同屏角逐名次。" },
+      { tag: "TUNE", tone: "tune", text: "模块地形与改装跨度：用平滑模块段重塑四季坡型，调低原厂起步速度并拉大满改增幅，旧纪录备份清零一次、金币与车库完整保留。" },
+      { tag: "NEW", tone: "new", text: "战报二维码与实时调参：战术海报右下角直接印制微信可扫的挑战二维码；设置面板新增实时手感调参抽屉，随时试驾微调。" },
+      { tag: "TUNE", tone: "tune", text: "手机流畅与全屏横屏：新增高/均衡/极速自适应画质档位与全屏横屏按钮，适配浏览器安全视口并优化竖屏前方视野。" },
+    ],
+  },
+  {
     id: "update-v4.0.0",
     category: "update",
     version: "v4.0.0",
     date: "2026-12-14",
     title: "破晓拉力：追着晨光飞过山脊",
     summary: "开上全新涂装的 07 号车，听轮胎离地时忽然安静下来的那一瞬。想跑得更远？试着把下一次落地连起来。",
-    pinned: true,
     items: [
       { tag: "NEW", tone: "new", text: "山脊巡游：首页可切换四段风景，看看雪线、缆车与极光。比赛依然从第一赛段出发。" },
       { tag: "TUNE", tone: "tune", text: "驾驶手感：带着油门越过坡顶，悬挂蓄力回弹，飞跃后松油门、轻点刹车压车头。镜头会提前看向落坡。" },

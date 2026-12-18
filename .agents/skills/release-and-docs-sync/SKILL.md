@@ -73,7 +73,7 @@ Keep the top-to-bottom progression clean:
 3. **Quick Start (`## 快速开始`)**: Play link -> Controls table -> `npm install / dev / test / build / preview` + `base: "./"` / CI deploy note.
 4. **Latest Release (`## 最新动态 · vX.Y.Z（YYYY-MM-DD）`)**: ONLY the current version's 3–5 highlights directly visible. Older versions (`v2.0.0` .. previous) MUST stay collapsed inside `<details><summary>...</summary>...</details>`.
 5. **Gameplay Mechanics & Balance (`## 游戏机制与数值规则`)**: Clean tables + short bullets for vehicle/recovery physics, stunts & nitro, 4 biomes + multi-loop `STAGE 05+`, items, garage unlock/upgrades, 3-tier contracts, and camera FOV.
-6. **Ghost, Daily Trial, Challenge & Poster (`## 幽灵竞速、每日试炼与战书`)**: Recording/compression, `RR2.`, daily vs standard fairness, `1200×630` PNG poster metadata.
+6. **Ghost, Sprint, Pack Challenge & Poster (`## 幽灵竞速、800m 冲刺与好友混战`)**: Recording/compression, `RR2.` + `RRQ.` QR codes, daily/sprint fairness, up to 4-rival pack racing, and `1200×630` QR poster.
 7. **In-Game Bulletin (`## 山脊公报（内建公告系统）`)**: Explains `src/notices.ts` unread indicator, categories, keyboard focus, and maintenance without touching runtime behavior.
 8. **Engineering Architecture, Performance & Persistence (`## 工程结构与技术架构`)**: Exact directory tree matching actual files, caching & power optimization summary, `2026-11-16` Chromium controlled benchmark table (`c910728` vs `c888359`), and `ridge-run-v2` save/recovery schema.
 9. **Contributing & License (`## 参与贡献与开源协议`)**: Issue/PR flow, `npm test && npm run build` check, pointer to `AGENTS.md` / `.agents/skills/`, and MIT license link.
@@ -82,7 +82,7 @@ Keep the top-to-bottom progression clean:
 1. **No Run-On Nested-Parenthesis Prose**: Move numeric formulas, cooldowns, and multi-condition rules into compact Markdown tables or short key-value bullets (keep prose sentences crisp, not 150-char nested clauses).
 2. **Source-Truth Check Before Writing Any Number or Path**:
    - Inspect live files before writing or editing stats, curves, biome limits, mission targets/rewards, keybindings, or file trees:
-     - Vehicle mass/wheels/unlocks & upgrade formulas -> verify `src/constants.ts` verbatim (e.g., linear fuel burn `1 - (L - 1) * 0.04`, `#07` & `#12` are `双轮`, `#88` is `三轴六轮`).
+     - Vehicle mass/wheels/unlocks & upgrade formulas -> verify `src/constants.ts` verbatim (e.g., linear fuel efficiency `1 - (L - 1) * FUEL_EFFICIENCY_PER_LEVEL`, `#07` is `四轮双轴`, `#12` is `双轮`, `#88` is `三轴六轮`).
      - Mission tiers/rewards -> verify `src/missions.ts`.
      - Item chunk cadence -> verify `src/items.ts`.
      - Biome surfaces/loops -> verify `src/physics/biomes.ts` & `src/physics/terrain.ts`.

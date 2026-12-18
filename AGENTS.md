@@ -29,13 +29,13 @@ Never blindly translate a user prompt into code without evaluating root cause, s
 
 | Subsystem | Core Modules to Inspect | Associated Tests |
 | --- | --- | --- |
-| Physics & Camera | `src/constants.ts`, `src/physics/VehiclePhysics.ts`, `src/physics/terrain.ts`, `src/camera.ts` | `tests/physics-camera.test.ts` |
+| Physics, Tuning & Camera | `src/constants.ts`, `src/physics/VehiclePhysics.ts`, `src/physics/terrain.ts`, `src/physics/tuning.ts`, `src/camera.ts` | `tests/physics-camera.test.ts`, `tests/balance.test.ts`, `tests/landing.test.ts` |
 | Biomes, Items & Loops | `src/physics/biomes.ts`, `src/items.ts`, `src/constants.ts` | `tests/items-biomes.test.ts` |
-| Ghost, Daily & Challenges | `src/ghost/GhostSystem.ts`, `src/daily.ts`, `src/ui/ChallengeController.ts`, `src/ui/PosterGenerator.ts` | `tests/ghost.test.ts`, `tests/daily-missions.test.ts` |
+| Ghost, Sprint, Packs & Poster QR | `src/ghost/GhostSystem.ts`, `src/ghost/GhostPack.ts`, `src/daily.ts`, `src/ui/ChallengeController.ts`, `src/ui/PosterGenerator.ts`, `src/ui/QrCode.ts` | `tests/ghost.test.ts`, `tests/qrcode.test.ts`, `tests/sprint-pack.test.ts`, `tests/daily-missions.test.ts` |
 | Contracts / Missions | `src/missions.ts`, `src/ui/MissionBoard.ts` | `tests/daily-missions.test.ts`, `tests/ui-performance.test.ts` |
 | Persistence & Recovery | `src/storage.ts`, `src/daily.ts` | `tests/storage.test.ts` |
-| Rendering, Cache & Loop | `src/main.ts`, `src/render/*.ts`, `src/audio/AudioController.ts` | `tests/render-cache.test.ts`, `tests/strata-cache.test.ts`, `tests/showcase.test.ts` |
-| HUD, Modals & Responsive CSS | `index.html`, `src/style.css`, `src/polish.css`, `src/ui/*.ts` | `tests/ui-performance.test.ts` |
+| Game Loop, Render & Audio | `src/main.ts`, `src/game/*.ts`, `src/render/*.ts`, `src/audio/AudioController.ts` | `tests/game-modules.test.ts`, `tests/run-lifecycle.test.ts`, `tests/render-cache.test.ts`, `tests/strata-cache.test.ts`, `tests/showcase.test.ts`, `tests/audio.test.ts` |
+| HUD, Modals, Viewport & CSS | `index.html`, `src/style.css`, `src/polish.css`, `src/ui/*.ts` | `tests/ui-performance.test.ts`, `tests/render-cache.test.ts` |
 | Releases, Notices & Docs | `package.json`, `index.html`, `src/notices.ts`, `README.md` | `tests/docs-sync.test.ts` |
 
 - **Evidence-Based Reporting**: Only cite file paths, symbols, constants, formulas, or command outputs you directly inspected in the current session. Only claim tests/builds pass if executed **after your final edit** with zero failures or skipped assertions.
