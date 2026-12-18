@@ -54,6 +54,8 @@ export interface GhostRecord {
   stride?: number;
   /** Recorded run duration in seconds so end-time playback matches finish exactly. */
   duration?: number;
+  /** True for lightweight QR target challenges (`RRQ.`) carrying target metadata without ghost playback frames. */
+  targetOnly?: boolean;
 }
 
 export type MissionKind =

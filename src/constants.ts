@@ -149,6 +149,7 @@ export const GHOST_DISTANCE_OVERSHOOT = 5;
 export const MAX_GHOST_SHARE_STRIDE_V1 = 255;
 export const MAX_GHOST_STRIDE = 65535;
 export const GHOST_CODE_PREFIX = "RR2.";
+export const QR_CHALLENGE_PREFIX = "RRQ.";
 export const GHOST_ALPHA = 0.32;
 export const GHOST_FINISHED_ALPHA = 0.22;
 export const GHOST_RADAR_RANGE = 120;

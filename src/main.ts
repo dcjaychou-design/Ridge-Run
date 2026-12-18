@@ -1032,8 +1032,9 @@ function resetRun(): void {
     ? { record: runConfig.ghost, kind: runConfig.ghostKind }
     : null;
   ghostPlayback = null;
-  if (activeGhost) {
-    ghostPlayback = new GhostPlayback(activeGhost.record);
+  if (activeGhost && !activeGhost.record.targetOnly && activeGhost.record.frames.length >= 3) {
+    const playback = new GhostPlayback(activeGhost.record);
+    ghostPlayback = playback.ready ? playback : null;
   }
   ghostRecorder.reset({
     mode: runConfig.recordMode,
@@ -1249,6 +1250,7 @@ function endRun(reason: RunEndReason): void {
   const bountyTotal = missionEarnings + endBounty;
   const summary: RunSummary = {
     mode,
+    recordMode: runConfig.recordMode,
     modeLabel: runConfig.modeLabel || "STANDARD RUN",
     vehicleId: runConfig.vehicleId,
     distance: finalDistance,
@@ -1417,10 +1419,15 @@ function updateWheelie(dt: number): void {
 }
 
 function updateGhost(): void {
-  if (!activeGhost || !ghostPlayback) return;
-  const pose = ghostPlayback.sample(runTime);
-  ghostPose = pose;
-  ghostDelta = distance - ghostProgress(activeGhost.record, pose);
+  if (!activeGhost) return;
+  if (ghostPlayback) {
+    const pose = ghostPlayback.sample(runTime);
+    ghostPose = pose;
+    ghostDelta = distance - ghostProgress(activeGhost.record, pose);
+  } else {
+    ghostPose = null;
+    ghostDelta = distance - activeGhost.record.distance;
+  }
   if (
     !ghostOvertaken &&
     activeGhost.record.distance >= GHOST_MIN_OVERTAKE &&
@@ -1762,21 +1769,23 @@ function render(time: number): void {
   }
 
   let ghostScreen: GhostScreenPos | null = null;
-  if (state !== "intro" && activeGhost && ghostPlayback && ghostPose) {
+  if (state !== "intro" && activeGhost) {
     vehicleRenderer.drawGhostMarker(
       rc,
       START_X + activeGhost.record.distance,
       activeGhost.kind,
       activeGhost.record.distance,
     );
-    ghostScreen = vehicleRenderer.drawGhost(
-      rc,
-      VEHICLES[activeGhost.record.vehicleId],
-      ghostPose,
-      activeGhost.record,
-      activeGhost.kind,
-      distance,
-    );
+    if (ghostPlayback && ghostPose) {
+      ghostScreen = vehicleRenderer.drawGhost(
+        rc,
+        VEHICLES[activeGhost.record.vehicleId],
+        ghostPose,
+        activeGhost.record,
+        activeGhost.kind,
+        distance,
+      );
+    }
   }
 
   if (state === "intro" && !reducedMotionQuery?.matches) {

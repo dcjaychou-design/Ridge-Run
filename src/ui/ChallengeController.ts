@@ -5,15 +5,17 @@ import {
   challengeFromHash,
   decodeChallengeCode,
   encodeGhostCode,
+  encodeTargetChallengeCode,
 } from "../ghost/GhostSystem";
-import type { GameSave, GhostRecord, RunMode, TerrainVersion, VehicleId } from "../types";
+import type { GameSave, GhostMode, GhostRecord, RunMode, TerrainVersion, VehicleId } from "../types";
 import { byId } from "./dom";
 import type { HudController } from "./HudController";
 import type { Overlays } from "./Overlays";
-import { extractChallengeFromPng, PosterGenerator } from "./PosterGenerator";
+import { PosterGenerator } from "./PosterGenerator";
 
 export interface RunSummary {
   mode: RunMode;
+  recordMode: GhostMode;
   modeLabel: string;
   vehicleId: VehicleId;
   distance: number;
@@ -48,7 +50,7 @@ function challengeLink(code: string): string {
 function hasChallengeHash(hash: string): boolean {
   if (!hash || hash === "#") return false;
   const raw = hash.replace(/^#/, "");
-  if (raw.startsWith("RR2.")) return true;
+  if (raw.startsWith("RR2.") || raw.startsWith("RRQ.")) return true;
   try {
     return new URLSearchParams(raw).has("challenge");
   } catch (_) {
@@ -86,12 +88,6 @@ export class ChallengeController {
   private readonly challengeBannerMeta = byId("challengeBannerMeta");
   private readonly challengeInput = byId<HTMLTextAreaElement>("challengeInput");
   private readonly challengeStatus = byId("challengeStatus");
-  private readonly challengePngBtn = document.getElementById(
-    "challengePngBtn",
-  ) as HTMLButtonElement | null;
-  private readonly challengePngInput = document.getElementById(
-    "challengePngInput",
-  ) as HTMLInputElement | null;
   private readonly posterCodeOutput = document.getElementById(
     "posterCodeOutput",
   ) as HTMLInputElement | null;
@@ -118,18 +114,6 @@ export class ChallengeController {
         this.loadFromInput();
       }
     });
-
-    if (this.challengePngBtn && this.challengePngInput) {
-      this.challengePngBtn.addEventListener("click", () => {
-        this.deps.audio.ensure();
-        this.challengePngInput!.value = "";
-        this.challengePngInput!.click();
-      });
-      this.challengePngInput.addEventListener("change", () => {
-        const file = this.challengePngInput?.files?.[0];
-        if (file) void this.loadFromPngFile(file);
-      });
-    }
 
     if (this.posterCodeOutput) {
       this.posterCodeOutput.addEventListener("click", () => {
@@ -201,19 +185,21 @@ export class ChallengeController {
 
     if (this.loaded) {
       const daily = this.loaded.mode === "daily";
+      const targetOnly = Boolean(this.loaded.targetOnly || this.loaded.frames.length < 3);
       const ruleVehicle = daily
         ? dailyVehicleFor(this.loaded.seed)
         : this.loaded.vehicleId;
       const config = VEHICLES[ruleVehicle];
+      const kindTag = targetOnly ? "扫码目标" : "幽灵战书";
       this.challengeBanner.hidden = false;
       this.challengeBannerTarget.textContent = `目标 ${this.loaded.distance}m`;
       this.challengeBannerMeta.textContent = daily
-        ? `每日战书 · 官方同车 #${config.number} ${config.name} · Lv.5 公平 · SEED ${seedHex(this.loaded.seed)}`
-        : `常规战书 · 同地形自备车库 · 对手 #${config.number} ${config.name} · SEED ${seedHex(this.loaded.seed)}`;
-      this.challengeBtnMeta.textContent = `已载入${daily ? "每日" : "常规"}战书 · 目标 ${this.loaded.distance}m`;
+        ? `每日${kindTag} · 官方同车 #${config.number} ${config.name} · Lv.5 公平 · SEED ${seedHex(this.loaded.seed)}`
+        : `常规${kindTag} · 同地形自备车库 · 对手 #${config.number} ${config.name} · SEED ${seedHex(this.loaded.seed)}`;
+      this.challengeBtnMeta.textContent = `已载入${daily ? "每日" : "常规"}${kindTag} · 目标 ${this.loaded.distance}m`;
     } else {
       this.challengeBanner.hidden = true;
-      this.challengeBtnMeta.textContent = "粘贴挑战码 / 导入战报 PNG";
+      this.challengeBtnMeta.textContent = "粘贴战书码 / 扫描海报二维码";
     }
   }
 
@@ -225,7 +211,7 @@ export class ChallengeController {
       : "";
     this.challengeStatus.dataset.tone = "";
     this.challengeStatus.textContent = this.loaded
-      ? `当前已载入战书 · 目标 ${this.loaded.distance}m。粘贴新代码或导入战报 PNG 可替换。`
+      ? `当前已载入战书 · 目标 ${this.loaded.distance}m。粘贴新挑战码可替换。`
       : "";
     overlays.showChallenge();
   }
@@ -237,7 +223,7 @@ export class ChallengeController {
       audio.deny();
       this.challengeStatus.dataset.tone = "error";
       this.challengeStatus.textContent =
-        "挑战码损坏或格式不正确。请确认以 RR2. 开头，并完整复制。";
+        "挑战码损坏或格式不正确。请确认以 RR2. 或 RRQ. 开头，并完整复制。";
       return;
     }
     this.acceptChallenge(record);
@@ -246,33 +232,6 @@ export class ChallengeController {
     audio.select();
     overlays.hideChallenge();
     hud.showToast("战书已加载", `目标 ${record.distance}m · 点击应战发车`);
-  }
-
-  async loadFromPngFile(file: File): Promise<void> {
-    const { audio, overlays, hud } = this.deps;
-    try {
-      const buffer = await file.arrayBuffer();
-      const extracted = extractChallengeFromPng(new Uint8Array(buffer));
-      const record = extracted ? decodeChallengeCode(extracted) : null;
-      if (!extracted || !record) {
-        audio.deny();
-        this.challengeStatus.dataset.tone = "error";
-        this.challengeStatus.textContent =
-          "未在该 PNG 中检测到有效的山脊战报挑战码（需使用游戏导出的战报 PNG）。";
-        return;
-      }
-      this.challengeInput.value = extracted;
-      this.acceptChallenge(record);
-      this.challengeStatus.dataset.tone = "ok";
-      this.challengeStatus.textContent = `战报 PNG 解析成功 · 目标 ${record.distance}m，已载入首页。`;
-      audio.select();
-      overlays.hideChallenge();
-      hud.showToast("战报战书已导入", `目标 ${record.distance}m · 点击应战发车`);
-    } catch (_) {
-      audio.deny();
-      this.challengeStatus.dataset.tone = "error";
-      this.challengeStatus.textContent = "读取 PNG 文件失败，请重试或直接粘贴挑战码。";
-    }
   }
 
   clearLoadedChallenge(): void {
@@ -317,6 +276,14 @@ export class ChallengeController {
     }
     overlays.showPoster();
     try {
+      const qrCode = encodeTargetChallengeCode({
+        mode: summary.recordMode,
+        vehicleId: summary.vehicleId,
+        distance: summary.distance,
+        dateKey: summary.dateKey,
+      });
+      const offline = location.protocol === "file:";
+      const qrPayload = qrCode ? (offline ? qrCode : challengeLink(qrCode)) : "";
       await this.posterGenerator.render({
         vehicleId: summary.vehicleId,
         distance: summary.distance,
@@ -334,6 +301,8 @@ export class ChallengeController {
         bounty: summary.bounty,
         stageCount: summary.stageCount,
         challengeCode: summary.challengeCode,
+        qrCode,
+        qrPayload,
         generatedLabel: utcDateKey(),
       });
       this.posterReady = true;
@@ -354,7 +323,7 @@ export class ChallengeController {
     try {
       this.posterGenerator.download(this.summary.distance);
       hud.showToast(
-        "PNG 已生成（内嵌完整战书）",
+        "战报海报已保存（含扫码二维码）",
         `ridge-run-${this.summary.distance}m.png`,
       );
     } catch (_) {

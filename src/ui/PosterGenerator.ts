@@ -9,6 +9,7 @@ import { VehicleRenderer } from "../render/VehicleRenderer";
 import type { BiomePalette, RunMode, StageInfo, TerrainVersion, VehicleId } from "../types";
 import { clamp, hash, mixHex, roundRect, withAlpha } from "../utils";
 import { byId } from "./dom";
+import { drawQrCode, encodeQrMatrix } from "./QrCode";
 
 const POSTER_WIDTH = 1200;
 const POSTER_HEIGHT = 630;
@@ -16,174 +17,6 @@ const PAPER = "#fff6dc";
 const AMBER = "#f0b15e";
 const SIGNAL = "#ff5528";
 const ICE = "#89d8c8";
-const PNG_SIGNATURE = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
-export const POSTER_TEXT_KEYWORD = "ridge-run-challenge";
-
-const CRC32_TABLE = (() => {
-  const table = new Uint32Array(256);
-  for (let i = 0; i < 256; i++) {
-    let c = i;
-    for (let k = 0; k < 8; k++) {
-      c = (c & 1) !== 0 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-    }
-    table[i] = c >>> 0;
-  }
-  return table;
-})();
-
-function crc32(bytes: Uint8Array, start = 0, end = bytes.length): number {
-  let crc = 0xffffffff;
-  for (let i = start; i < end; i++) {
-    crc = CRC32_TABLE[(crc ^ bytes[i]!) & 0xff]! ^ (crc >>> 8);
-  }
-  return (crc ^ 0xffffffff) >>> 0;
-}
-
-function writeUint32BE(target: Uint8Array, offset: number, value: number): void {
-  target[offset] = (value >>> 24) & 0xff;
-  target[offset + 1] = (value >>> 16) & 0xff;
-  target[offset + 2] = (value >>> 8) & 0xff;
-  target[offset + 3] = value & 0xff;
-}
-
-function readUint32BE(source: Uint8Array, offset: number): number {
-  return (
-    ((source[offset]! << 24) |
-      (source[offset + 1]! << 16) |
-      (source[offset + 2]! << 8) |
-      source[offset + 3]!) >>>
-    0
-  );
-}
-
-function hasPngSignature(bytes: Uint8Array): boolean {
-  if (bytes.length < PNG_SIGNATURE.length) return false;
-  for (let i = 0; i < PNG_SIGNATURE.length; i++) {
-    if (bytes[i] !== PNG_SIGNATURE[i]) return false;
-  }
-  return true;
-}
-
-/**
- * Embeds the full `RR2.` challenge code inside a PNG `tEXt` metadata chunk
- * right before `IEND`, keeping the image valid for all viewers while allowing
- * direct challenge import from a saved tactical poster PNG.
- */
-export function embedChallengeInPng(
-  pngBytes: Uint8Array,
-  challengeCode: string,
-): Uint8Array {
-  const trimmed = challengeCode.trim();
-  if (!trimmed || !hasPngSignature(pngBytes)) return pngBytes;
-
-  let iendOffset = -1;
-  let offset = 8;
-  while (offset + 12 <= pngBytes.length) {
-    const length = readUint32BE(pngBytes, offset);
-    const next = offset + 12 + length;
-    if (next > pngBytes.length) break;
-    if (
-      pngBytes[offset + 4] === 0x49 && // I
-      pngBytes[offset + 5] === 0x45 && // E
-      pngBytes[offset + 6] === 0x4e && // N
-      pngBytes[offset + 7] === 0x44 // D
-    ) {
-      iendOffset = offset;
-      break;
-    }
-    offset = next;
-  }
-  if (iendOffset < 0) return pngBytes;
-
-  const encoder = new TextEncoder();
-  const keyBytes = encoder.encode(POSTER_TEXT_KEYWORD);
-  const valBytes = encoder.encode(trimmed);
-  const dataLen = keyBytes.length + 1 + valBytes.length;
-  const chunkLen = 12 + dataLen;
-  const chunk = new Uint8Array(chunkLen);
-
-  writeUint32BE(chunk, 0, dataLen);
-  chunk[4] = 0x74; // t
-  chunk[5] = 0x45; // E
-  chunk[6] = 0x58; // X
-  chunk[7] = 0x74; // t
-  chunk.set(keyBytes, 8);
-  chunk[8 + keyBytes.length] = 0;
-  chunk.set(valBytes, 8 + keyBytes.length + 1);
-  const crc = crc32(chunk, 4, 8 + dataLen);
-  writeUint32BE(chunk, 8 + dataLen, crc);
-
-  const out = new Uint8Array(pngBytes.length + chunkLen);
-  out.set(pngBytes.subarray(0, iendOffset), 0);
-  out.set(chunk, iendOffset);
-  out.set(pngBytes.subarray(iendOffset), iendOffset + chunkLen);
-  return out;
-}
-
-/** Extracts an embedded `RR2.` challenge code from a tactical poster PNG. */
-export function extractChallengeFromPng(pngBytes: Uint8Array): string | null {
-  if (!hasPngSignature(pngBytes)) return null;
-  const decoder = new TextDecoder();
-  let offset = 8;
-  while (offset + 12 <= pngBytes.length) {
-    const length = readUint32BE(pngBytes, offset);
-    const dataStart = offset + 8;
-    const dataEnd = dataStart + length;
-    const next = dataEnd + 4;
-    if (next > pngBytes.length) return null;
-
-    const isText =
-      pngBytes[offset + 4] === 0x74 &&
-      pngBytes[offset + 5] === 0x45 &&
-      pngBytes[offset + 6] === 0x58 &&
-      pngBytes[offset + 7] === 0x74;
-    if (isText && length > POSTER_TEXT_KEYWORD.length + 1) {
-      let sep = -1;
-      for (let i = dataStart; i < dataEnd; i++) {
-        if (pngBytes[i] === 0) {
-          sep = i;
-          break;
-        }
-      }
-      if (sep > dataStart) {
-        const key = decoder.decode(pngBytes.subarray(dataStart, sep));
-        if (key === POSTER_TEXT_KEYWORD) {
-          const val = decoder.decode(pngBytes.subarray(sep + 1, dataEnd)).trim();
-          return val || null;
-        }
-      }
-    }
-
-    const isIend =
-      pngBytes[offset + 4] === 0x49 &&
-      pngBytes[offset + 5] === 0x45 &&
-      pngBytes[offset + 6] === 0x4e &&
-      pngBytes[offset + 7] === 0x44;
-    if (isIend) break;
-    offset = next;
-  }
-  return null;
-}
-
-function embedChallengeInDataUrl(dataUrl: string, challengeCode: string): string {
-  const prefix = "data:image/png;base64,";
-  if (!challengeCode || !dataUrl.startsWith(prefix)) return dataUrl;
-  try {
-    const raw = atob(dataUrl.slice(prefix.length));
-    const bytes = new Uint8Array(raw.length);
-    for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
-    const out = embedChallengeInPng(bytes, challengeCode);
-    let binary = "";
-    const step = 0x8000;
-    for (let i = 0; i < out.length; i += step) {
-      binary += String.fromCharCode(...out.subarray(i, i + step));
-    }
-    return `${prefix}${btoa(binary)}`;
-  } catch (_) {
-    return dataUrl;
-  }
-}
-
 const DISPLAY = '"Barlow Condensed","Arial Narrow",sans-serif';
 const MONO = '"IBM Plex Mono","SFMono-Regular",monospace';
 const SANS = '"Noto Sans SC","PingFang SC",sans-serif';
@@ -205,12 +38,16 @@ export interface PosterData {
   bounty: number;
   stageCount: number;
   challengeCode: string;
+  /** Lightweight `RRQ.` code displayed in footer / encoded when offline. */
+  qrCode?: string;
+  /** Full share URL (or bare `RRQ.` code offline) encoded into the poster QR. */
+  qrPayload?: string;
   generatedLabel: string;
 }
 
 function digestCode(code: string): string {
   if (!code) return "NO CODE";
-  return code.length <= 20 ? code : `${code.slice(0, 12)}…${code.slice(-4)}`;
+  return code.length <= 24 ? code : `${code.slice(0, 14)}…${code.slice(-4)}`;
 }
 
 const POSTER_TERRAIN_RELIEF = 14;
@@ -261,8 +98,7 @@ export class PosterGenerator {
 
   download(distance: number): void {
     const link = document.createElement("a");
-    const rawUrl = this.canvas.toDataURL("image/png");
-    link.href = embedChallengeInDataUrl(rawUrl, this.currentCode);
+    link.href = this.canvas.toDataURL("image/png");
     link.download = `ridge-run-${Math.max(0, Math.floor(distance))}m.png`;
     document.body.appendChild(link);
     link.click();
@@ -293,6 +129,8 @@ export class PosterGenerator {
     this.drawStages(ctx, data, stage);
     this.drawFooter(ctx, data);
     this.drawFilm(ctx);
+    // Draw QR card last so vignette & film grain never speckle the quiet zone.
+    this.drawQrCard(ctx, data);
     ctx.restore();
   }
 
@@ -661,7 +499,7 @@ export class PosterGenerator {
     );
     this.text(
       ctx,
-      "在山脊冲刺中导入这张战报，挑战我的幽灵",
+      "微信扫码挑战同地形目标 · 复制战书链接可同屏竞速幽灵",
       600,
       602,
       `500 11px ${MONO}, ${SANS}`,
@@ -671,7 +509,7 @@ export class PosterGenerator {
 
     this.text(
       ctx,
-      digestCode(data.challengeCode),
+      digestCode(data.qrCode || data.challengeCode),
       1138,
       584,
       `600 10px ${MONO}`,
@@ -680,13 +518,51 @@ export class PosterGenerator {
     );
     this.text(
       ctx,
-      "PNG 内嵌完整战书 · CHALLENGE",
+      data.qrPayload ? "QR TARGET · 扫码直达应战" : "CHALLENGE CODE",
       1138,
       602,
       `500 8px ${MONO}, ${SANS}`,
-      withAlpha(PAPER, 0.36),
+      withAlpha(PAPER, 0.42),
       "right",
     );
+  }
+
+  /** Renders a crisp high-contrast QR badge above the right footer. */
+  private drawQrCard(ctx: CanvasRenderingContext2D, data: PosterData): void {
+    const payload = (data.qrPayload || data.qrCode || "").trim();
+    if (!payload) return;
+    const matrix = encodeQrMatrix(payload);
+    if (!matrix) return;
+
+    const cardW = 166;
+    const qrBox = 166;
+    const captionH = 26;
+    const x = POSTER_WIDTH - cardW - 34;
+    const y = 552 - qrBox - captionH - 14;
+
+    ctx.save();
+    // Subtle drop shadow + clean frame separating QR from terrain behind it.
+    ctx.fillStyle = "rgba(4, 12, 22, 0.88)";
+    roundRect(ctx, x - 4, y - 4, cardW + 8, qrBox + captionH + 8, 6);
+    ctx.fill();
+    ctx.strokeStyle = withAlpha(AMBER, 0.65);
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    drawQrCode(ctx, matrix, x, y, qrBox, "#08141c", "#ffffff");
+
+    ctx.fillStyle = "#081624";
+    ctx.fillRect(x, y + qrBox, cardW, captionH);
+    this.text(
+      ctx,
+      "扫码应战 · SCAN",
+      x + cardW * 0.5,
+      y + qrBox + 17,
+      `600 11px ${MONO}, ${SANS}`,
+      AMBER,
+      "center",
+    );
+    ctx.restore();
   }
 
   private drawFilm(ctx: CanvasRenderingContext2D): void {

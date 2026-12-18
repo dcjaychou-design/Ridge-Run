@@ -15,15 +15,13 @@ import {
   GhostRecorder,
   challengeFromHash,
   decodeChallengeCode,
+  decodeTargetChallengeCode,
   encodeChallengeCode,
+  encodeTargetChallengeCode,
   ghostProgress,
   ghostTerrainVersion,
   sanitizeGhostRecord,
 } from "../src/ghost/GhostSystem.ts";
-import {
-  embedChallengeInPng,
-  extractChallengeFromPng,
-} from "../src/ui/PosterGenerator.ts";
 import type { GhostRecord } from "../src/types.ts";
 
 function buildWireFixture(options: {
@@ -290,24 +288,47 @@ test("rejects corrupt, truncated, mismatched, and implausible challenge codes", 
   assert.ok(sampleStep > 0);
 });
 
-test("poster PNG tEXt chunk embeds and extracts full challenge code losslessly", () => {
-  // Minimal valid PNG skeleton: signature + 13-byte IHDR + 0-byte IEND
-  const minimalPng = new Uint8Array([
-    137, 80, 78, 71, 13, 10, 26, 10,
-    0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0, 144, 119, 83, 222,
-    0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
-  ]);
-  const recorder = new GhostRecorder();
-  recorder.reset({ mode: "standard", seed: 0, vehicleId: "rally", terrainVersion: CURRENT_TERRAIN_VERSION });
-  recorder.tick(0.15, START_X, 0, 0);
-  recorder.tick(0.15, START_X + 4, -0.8, 0);
-  const code = encodeChallengeCode(recorder.finish(4, START_X + 4, -0.8, 0)!);
-  const embedded = embedChallengeInPng(minimalPng, code);
-  assert.ok(embedded.length > minimalPng.length);
-  assert.equal(extractChallengeFromPng(embedded), code);
-  assert.equal(decodeChallengeCode(extractChallengeFromPng(embedded)!)?.terrainVersion, CURRENT_TERRAIN_VERSION);
-  assert.equal(extractChallengeFromPng(minimalPng), null);
-  assert.equal(extractChallengeFromPng(new Uint8Array([1, 2, 3, 4])), null);
+test("lightweight RRQ. target challenge codes round-trip via hash and stay distinct from full ghosts", () => {
+  const stdCode = encodeTargetChallengeCode({
+    mode: "standard",
+    vehicleId: "moto",
+    distance: 642,
+  });
+  assert.equal(stdCode, "RRQ.s.moto.642");
+  const stdDecoded = decodeChallengeCode(stdCode);
+  assert.ok(stdDecoded);
+  assert.equal(stdDecoded.mode, "standard");
+  assert.equal(stdDecoded.seed, 0);
+  assert.equal(stdDecoded.vehicleId, "moto");
+  assert.equal(stdDecoded.distance, 642);
+  assert.equal(stdDecoded.targetOnly, true);
+  assert.equal(stdDecoded.frames.length, 0);
+  assert.equal(encodeChallengeCode(stdDecoded), stdCode);
+  // Target-only challenges must never be persisted as local PB ghosts.
+  assert.equal(sanitizeGhostRecord(stdDecoded), null);
+
+  const dateKey = "2026-12-18";
+  const dailyCode = encodeTargetChallengeCode({
+    mode: "daily",
+    vehicleId: "rally",
+    distance: 1120,
+    dateKey,
+  });
+  assert.equal(dailyCode, "RRQ.d.2026-12-18.1120");
+  const fromUrl = challengeFromHash(`#challenge=${encodeURIComponent(dailyCode)}`);
+  assert.ok(fromUrl);
+  assert.equal(fromUrl.mode, "daily");
+  assert.equal(fromUrl.dateKey, dateKey);
+  assert.equal(fromUrl.seed, dailySeedFor(dateKey));
+  assert.equal(fromUrl.vehicleId, dailyVehicleFor(fromUrl.seed));
+  assert.equal(fromUrl.distance, 1120);
+  assert.equal(fromUrl.targetOnly, true);
+
+  // Reject malformed RRQ payloads.
+  assert.equal(decodeTargetChallengeCode("RRQ.s.unknown.500"), null);
+  assert.equal(decodeTargetChallengeCode("RRQ.d.2026-99-99.500"), null);
+  assert.equal(decodeTargetChallengeCode("RRQ.s.rally.0"), null);
+  assert.equal(decodeTargetChallengeCode(`RRQ.s.rally.${MAX_GHOST_DISTANCE + 1}`), null);
 });
 
 test("thinning a long ghost preserves its peak-distance frame even after reversing or rescue", () => {

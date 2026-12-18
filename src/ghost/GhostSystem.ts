@@ -7,6 +7,7 @@ import {
   GHOST_SHARE_MAX_FRAMES,
   MAX_GHOST_DISTANCE,
   MAX_GHOST_STRIDE,
+  QR_CHALLENGE_PREFIX,
   START_X,
   VEHICLE_ORDER,
 } from "../constants";
@@ -498,8 +499,88 @@ function encodeBinary(record: GhostRecord, maxFrames: number): string {
   return toBase64Url(Uint8Array.from(bytes));
 }
 
-/** Serialise a record into a shareable `RR2.` code, thinned to 240 frames. */
+/** Serialise a lightweight target-only QR challenge code (`RRQ.`). */
+export function encodeTargetChallengeCode(spec: {
+  mode: GhostMode;
+  vehicleId: VehicleId;
+  distance: number;
+  dateKey?: string;
+}): string {
+  const dist = Math.floor(spec.distance);
+  if (!Number.isFinite(dist) || dist < 1 || dist > MAX_GHOST_DISTANCE) return "";
+  if (spec.mode === "daily") {
+    if (!isDateKey(spec.dateKey)) return "";
+    return `${QR_CHALLENGE_PREFIX}d.${spec.dateKey}.${dist}`;
+  }
+  if (!VEHICLE_ORDER.includes(spec.vehicleId)) return "";
+  return `${QR_CHALLENGE_PREFIX}s.${spec.vehicleId}.${dist}`;
+}
+
+/** Pull the first `RRQ.…` token out of a code, hash or full URL. */
+export function extractTargetChallengeCode(input: string): string | null {
+  if (typeof input !== "string" || input.length === 0) return null;
+  let text = input.trim();
+  try {
+    text = decodeURIComponent(text);
+  } catch (_) {
+    /* keep raw text when not percent-encoded */
+  }
+  const start = text.indexOf(QR_CHALLENGE_PREFIX);
+  if (start < 0) return null;
+  const rest = text.slice(start + QR_CHALLENGE_PREFIX.length);
+  const match = /^[A-Za-z0-9._-]+/.exec(rest);
+  if (!match) return null;
+  return `${QR_CHALLENGE_PREFIX}${match[0]}`;
+}
+
+/** Decode a lightweight QR target challenge (`RRQ.`) into a target-only GhostRecord. */
+export function decodeTargetChallengeCode(input: string): GhostRecord | null {
+  const token = extractTargetChallengeCode(input);
+  if (!token) return null;
+  const parts = token.slice(QR_CHALLENGE_PREFIX.length).split(".");
+  if (parts.length !== 3) return null;
+  const [kind, second, third] = parts;
+  if (!/^\d+$/.test(third!)) return null;
+  const distance = Number(third);
+  if (!Number.isInteger(distance) || distance < 1 || distance > MAX_GHOST_DISTANCE) {
+    return null;
+  }
+  if (kind === "d") {
+    if (!isDateKey(second)) return null;
+    const seed = dailySeedFor(second);
+    return {
+      version: 1,
+      mode: "daily",
+      seed,
+      terrainVersion: CURRENT_TERRAIN_VERSION,
+      dateKey: second,
+      vehicleId: dailyVehicleFor(seed),
+      distance,
+      frames: [],
+      targetOnly: true,
+    };
+  }
+  if (kind === "s") {
+    if (!VEHICLE_ORDER.includes(second as VehicleId)) return null;
+    return {
+      version: 1,
+      mode: "standard",
+      seed: 0,
+      terrainVersion: CURRENT_TERRAIN_VERSION,
+      vehicleId: second as VehicleId,
+      distance,
+      frames: [],
+      targetOnly: true,
+    };
+  }
+  return null;
+}
+
+/** Serialise a record into a shareable `RR2.` ghost code (or `RRQ.` if target-only). */
 export function encodeChallengeCode(record: GhostRecord): string {
+  if (record.targetOnly || record.frames.length < 3) {
+    return encodeTargetChallengeCode(record);
+  }
   const payload = encodeBinary(record, GHOST_SHARE_MAX_FRAMES);
   return payload ? `${GHOST_CODE_PREFIX}${payload}` : "";
 }
@@ -523,10 +604,12 @@ export function extractGhostCode(input: string): string | null {
   return `${GHOST_CODE_PREFIX}${match[0]}`;
 }
 
-/** Validate and decode a challenge code. Any malformed input returns null. */
+/** Validate and decode a challenge code (`RR2.` full ghost or `RRQ.` QR target). */
 export function decodeChallengeCode(input: string): GhostRecord | null {
   try {
-    return decodeChallengeCodeInner(input);
+    const full = decodeChallengeCodeInner(input);
+    if (full) return full;
+    return decodeTargetChallengeCode(input);
   } catch (_) {
     // Untrusted strings must never be able to throw out of the decoder.
     return null;
