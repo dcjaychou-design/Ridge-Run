@@ -226,7 +226,7 @@ export class AtmosphereRenderer {
       ctx.fillRect(0, 0, W, H);
       ctx.restore();
     }
-    if (!this.noisePattern) return;
+    if (!this.noisePattern || rc.quality?.filmGrain === false) return;
     ctx.save();
     ctx.globalAlpha = 0.088;
     ctx.fillStyle = this.noisePattern;

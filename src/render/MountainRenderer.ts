@@ -26,9 +26,10 @@ export class MountainRenderer {
     // reusable layers share a 64 MB pixel budget at normal viewport sizes.
     const logicalWidth = Math.ceil(W + 768);
     const transform = ctx.getTransform();
+    const pixelBudget = rc.quality?.mountainPixelBudget ?? 4_000_000;
     const rasterScale = Math.max(0.125, Math.floor(Math.min(
       2, Math.hypot(transform.a, transform.b),
-      Math.sqrt(4_000_000 / (logicalWidth * H)),
+      Math.sqrt(pixelBudget / (logicalWidth * H)),
     ) * 8) / 8);
     if (this.paletteRef !== p) {
       this.paletteRef = p;

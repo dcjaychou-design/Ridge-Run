@@ -73,11 +73,16 @@ export interface MissionState {
   done: boolean;
 }
 
+export type RenderQualityTier = "high" | "balanced" | "lite";
+
+export type RenderQualitySetting = "auto" | RenderQualityTier;
+
 export interface GameSave {
   best: number;
   coins: number;
   muted: boolean;
   cameraWidth: number;
+  graphicsQuality?: RenderQualitySetting;
   selectedVehicle: VehicleId;
   unlockedVehicles: VehicleId[];
   upgrades: Record<VehicleId, UpgradeLevels>;
@@ -261,6 +266,17 @@ export interface RenderContext {
   showcase?: boolean;
   /** A still has no following frame in which to refresh stale scenery. */
   still?: boolean;
+  /** Optional mobile/adaptive render quality budget. */
+  quality?: {
+    tier: RenderQualityTier;
+    mountainPixelBudget: number;
+    filmGrain: boolean;
+    groundGrain: boolean;
+    rockStep: number;
+    rockShadows: boolean;
+    gravelEnabled: boolean;
+    grassSpacing: number;
+  };
 }
 
 export type ItemType = "coin" | "fuel" | "nitro" | "magnet";

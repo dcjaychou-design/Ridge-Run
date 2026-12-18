@@ -20,7 +20,7 @@ export const CAMERA_WIDTH_STEP = 2;
 export const CAMERA_WIDTH_PRESETS = [32, 36, 41, 46] as const;
 export const CAMERA_SPEED_PULLBACK = 0.16;
 export const CAMERA_NITRO_PULLBACK = 0.06;
-export const CAMERA_PORTRAIT_MAGNIFICATION = 1.75;
+export const CAMERA_PORTRAIT_MAGNIFICATION = 1.32;
 
 export const GRAVITY = 9.8;
 /** Reference cruise speed (24 m/s ≈ 86 km/h) used by camera zoom scaling. */

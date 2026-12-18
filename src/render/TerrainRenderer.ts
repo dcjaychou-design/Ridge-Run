@@ -68,31 +68,45 @@ export class TerrainRenderer {
     }
     ctx.restore();
     // Embedded, bevelled rock fragments with stable world coordinates.
+    const q = rc.quality;
+    const rockStep = q?.rockStep ?? 1;
+    const rockShadows = q?.rockShadows ?? true;
     const first = Math.floor(view.x - W / view.scale / 2) - 2;
     const end = Math.ceil(view.x + W / view.scale / 2) + 2;
     const rockDark = mixHex(p.rockColor, p.groundBottom, 0.3);
     const rockLight = mixHex(p.rockColor, p.strataColor, 0.18);
-    ctx.strokeStyle = withAlpha(p.groundBottom, 0.25);
-    ctx.lineWidth = 0.7;
-    for (let i = first; i <= end; i++) {
+    const shadowCoords: number[] = [];
+    for (let i = first; i <= end; i += rockStep) {
       for (let j = 0; j < 5; j++) {
-        const q = hash(i * 7.9 + j * 31);
-        if (q < 0.35) continue;
-        const wx = i + q;
+        const qh = hash(i * 7.9 + j * 31);
+        if (qh < 0.35) continue;
+        const wx = i + qh;
         const x = this.toScreenX(rc, wx);
-        const y = this.toScreenY(rc, roadY(wx)) + (0.5 + j * 1.6 + q) * view.scale;
+        const y = this.toScreenY(rc, roadY(wx)) + (0.5 + j * 1.6 + qh) * view.scale;
         if (y > H + 30) continue;
-        const r = view.scale * (0.055 + q * 0.16);
+        const r = view.scale * (0.055 + qh * 0.16);
         stone(ctx, x, y, r, rockDark, rockLight, i + j * 91);
-        ctx.beginPath(); ctx.moveTo(x, y + 1); ctx.lineTo(x - r * 0.4, y + r * 2.8); ctx.stroke();
+        if (rockShadows) shadowCoords.push(x, y + 1, x - r * 0.4, y + r * 2.8);
       }
     }
-    if (!this.grain) this.grain = this.makeGrain(ctx);
-    if (this.grain) {
-      const matrix = new DOMMatrix().translate(W * 0.5 - view.x * view.scale, H * 0.5 - view.y * view.scale);
-      this.grain.setTransform(matrix);
-      ctx.fillStyle = this.grain; ctx.globalAlpha = 0.44;
-      ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1;
+    if (shadowCoords.length > 0) {
+      ctx.strokeStyle = withAlpha(p.groundBottom, 0.25);
+      ctx.lineWidth = 0.7;
+      ctx.beginPath();
+      for (let k = 0; k < shadowCoords.length; k += 4) {
+        ctx.moveTo(shadowCoords[k]!, shadowCoords[k + 1]!);
+        ctx.lineTo(shadowCoords[k + 2]!, shadowCoords[k + 3]!);
+      }
+      ctx.stroke();
+    }
+    if (q?.groundGrain ?? true) {
+      if (!this.grain) this.grain = this.makeGrain(ctx);
+      if (this.grain) {
+        const matrix = new DOMMatrix().translate(W * 0.5 - view.x * view.scale, H * 0.5 - view.y * view.scale);
+        this.grain.setTransform(matrix);
+        ctx.fillStyle = this.grain; ctx.globalAlpha = 0.44;
+        ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1;
+      }
     }
     ctx.restore();
 
@@ -127,22 +141,36 @@ export class TerrainRenderer {
     }
     trace(0); ctx.strokeStyle = withAlpha(p.rimSoft, 0.57); ctx.lineWidth = 1.35; ctx.stroke();
     // Broken gravel and splintered edges give the driving surface a sense of speed.
-    const gravel = mixHex(p.groundUpper, p.groundTop, 0.35);
-    for (let i = first * 6; i < end * 6; i++) {
-      const q = hash(i + 4.9), wx = (i + q) / 6;
-      const px = this.toScreenX(rc, wx), py = this.toScreenY(rc, roadY(wx));
-      const span = view.scale * (0.06 + q * 0.18);
-      const depth = py + view.scale * (0.11 + 0.28 * hash(i * 4.3));
-      const dy = (roadY(wx + 0.12) - roadY(wx)) * view.scale;
-      ctx.fillStyle = i % 4 === 1 ? p.rim : gravel;
-      ctx.globalAlpha = 0.34 + 0.36 * q;
-      ctx.beginPath(); ctx.moveTo(px, depth); ctx.lineTo(px + span, depth + dy);
-      ctx.lineTo(px + span * 0.54, depth + span * 0.18 + dy / 2); ctx.fill();
-      if (q < 0.63) continue;
-      ctx.fillStyle = gravel; ctx.globalAlpha = 0.5;
-      ctx.beginPath(); ctx.moveTo(px - span * 1.7, py + view.scale * 0.33);
-      ctx.lineTo(px + span, py + view.scale * 0.34 + dy);
-      ctx.lineTo(px - span * 0.13, py + view.scale * (0.37 + hash(i * 1.4) * 0.16)); ctx.fill();
+    // Batch into two passes (rim flecks + gravel chips) instead of hundreds of per-chip fills.
+    if (q?.gravelEnabled ?? true) {
+      const gravel = mixHex(p.groundUpper, p.groundTop, 0.35);
+      const stride = q?.tier === "balanced" ? 2 : 1;
+      for (let pass = 0; pass < 2; pass++) {
+        ctx.beginPath();
+        for (let i = first * 6; i < end * 6; i += stride) {
+          const isRim = (i & 3) === 1;
+          if ((pass === 0) !== isRim) continue;
+          const qh = hash(i + 4.9), wx = (i + qh) / 6;
+          const px = this.toScreenX(rc, wx), py = this.toScreenY(rc, roadY(wx));
+          const span = view.scale * (0.06 + qh * 0.18);
+          const depth = py + view.scale * (0.11 + 0.28 * hash(i * 4.3));
+          const dy = (roadY(wx + 0.12) - roadY(wx)) * view.scale;
+          ctx.moveTo(px, depth);
+          ctx.lineTo(px + span, depth + dy);
+          ctx.lineTo(px + span * 0.54, depth + span * 0.18 + dy / 2);
+          ctx.closePath();
+          if (pass === 1 && qh >= 0.63) {
+            ctx.moveTo(px - span * 1.7, py + view.scale * 0.33);
+            ctx.lineTo(px + span, py + view.scale * 0.34 + dy);
+            ctx.lineTo(px - span * 0.13, py + view.scale * (0.37 + hash(i * 1.4) * 0.16));
+            ctx.closePath();
+          }
+        }
+        ctx.fillStyle = pass === 0 ? p.rim : gravel;
+        ctx.globalAlpha = pass === 0 ? 0.54 : 0.46;
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
     }
     ctx.restore();
     this.drawHazards(rc);
@@ -271,34 +299,64 @@ export class TerrainRenderer {
 
   private drawGrass(rc: RenderContext): void {
     const { ctx, width: W, view, palette: p, time } = rc;
-    const spacing = rc.showcase ? 0.063 : 0.28;
+    const spacing = rc.showcase ? 0.063 : (rc.quality?.grassSpacing ?? 0.28);
     const first = Math.floor((view.x - W / view.scale / 2 - 1) / spacing);
     const end = Math.ceil((view.x + W / view.scale / 2 + 1) / spacing);
     const pebbleWeight = p.detailMix.snow + p.detailMix.rock;
     const grassWeight = p.detailMix.pine + p.detailMix.aurora;
     const blossomWeight = p.detailMix.pine;
     ctx.save();
-    for (let i = first; i <= end; i++) {
-      const q = hash(i * 4.7), wx = i * spacing;
-      const x = this.toScreenX(rc, wx), y = this.toScreenY(rc, roadY(wx));
-      if (pebbleWeight > 0.02 && q > 0.8) {
-        ctx.globalAlpha = pebbleWeight;
-        stone(ctx, x, y + 2, view.scale * (0.04 + q * 0.07),
-          p.rockColor, p.rimSoft, i);
+    if (pebbleWeight > 0.02) {
+      ctx.globalAlpha = pebbleWeight;
+      for (let i = first; i <= end; i++) {
+        const q = hash(i * 4.7);
+        if (q <= 0.8) continue;
+        const wx = i * spacing;
+        const x = this.toScreenX(rc, wx), y = this.toScreenY(rc, roadY(wx));
+        stone(ctx, x, y + 2, view.scale * (0.04 + q * 0.07), p.rockColor, p.rimSoft, i);
       }
-      if (grassWeight <= 0.02) continue;
-      const h = view.scale * (0.025 + q * q * 0.19) * (rc.showcase ? 0.78 + 0.5 * Math.sin(i * 0.25) : 1);
-      const sway = Math.sin(time * 1.7 + wx * 2) * h * 0.18;
+    }
+    if (grassWeight > 0.02) {
+      // Bucket grass blades into 2 tonal batches (shaded + rim-lit) so an entire
+      // hillside costs 2 stroke calls instead of ~160 individual paths.
+      const tones = [mixHex(p.groundTop, p.rim, 0.22), mixHex(p.groundTop, p.rim, 0.58)];
       ctx.globalAlpha = grassWeight;
-      ctx.strokeStyle = mixHex(p.groundTop, p.rim, q * 0.75);
       ctx.lineWidth = Math.max(0.65, view.scale * 0.017);
-      ctx.beginPath(); ctx.moveTo(x, y + 1);
-      ctx.quadraticCurveTo(x - h * 0.3, y - h * 0.7, x + sway, y - h);
-      ctx.moveTo(x + 2, y + 1); ctx.lineTo(x + h * 0.4 + sway, y - h * 0.6); ctx.stroke();
-      if (q > 0.94 && blossomWeight > 0.02) {
+      for (let bucket = 0; bucket < 2; bucket++) {
+        ctx.beginPath();
+        for (let i = first; i <= end; i++) {
+          const q = hash(i * 4.7);
+          if ((q >= 0.5 ? 1 : 0) !== bucket) continue;
+          const wx = i * spacing;
+          const x = this.toScreenX(rc, wx), y = this.toScreenY(rc, roadY(wx));
+          const h = view.scale * (0.025 + q * q * 0.19) * (rc.showcase ? 0.78 + 0.5 * Math.sin(i * 0.25) : 1);
+          const sway = Math.sin(time * 1.7 + wx * 2) * h * 0.18;
+          ctx.moveTo(x, y + 1);
+          ctx.quadraticCurveTo(x - h * 0.3, y - h * 0.7, x + sway, y - h);
+          ctx.moveTo(x + 2, y + 1);
+          ctx.lineTo(x + h * 0.4 + sway, y - h * 0.6);
+        }
+        ctx.strokeStyle = tones[bucket]!;
+        ctx.stroke();
+      }
+      if (blossomWeight > 0.02) {
+        const r = Math.max(1, view.scale * 0.025);
         ctx.globalAlpha = blossomWeight;
-        ctx.fillStyle = i % 2 ? "#f2d99c" : "#d4c8cb";
-        ctx.beginPath(); ctx.arc(x + sway, y - h, Math.max(1, view.scale * 0.025), 0, TAU); ctx.fill();
+        for (let tint = 0; tint < 2; tint++) {
+          ctx.beginPath();
+          for (let i = first; i <= end; i++) {
+            const q = hash(i * 4.7);
+            if (q <= 0.94 || ((i & 1) !== tint)) continue;
+            const wx = i * spacing;
+            const x = this.toScreenX(rc, wx), y = this.toScreenY(rc, roadY(wx));
+            const h = view.scale * (0.025 + q * q * 0.19) * (rc.showcase ? 0.78 + 0.5 * Math.sin(i * 0.25) : 1);
+            const sway = Math.sin(time * 1.7 + wx * 2) * h * 0.18;
+            ctx.moveTo(x + sway + r, y - h);
+            ctx.arc(x + sway, y - h, r, 0, TAU);
+          }
+          ctx.fillStyle = tint ? "#f2d99c" : "#d4c8cb";
+          ctx.fill();
+        }
       }
     }
     ctx.restore();

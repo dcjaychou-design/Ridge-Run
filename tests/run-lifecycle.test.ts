@@ -105,7 +105,7 @@ function browserFixture() {
     setAttribute(key: string, value: string) { this.values.set(key, value); }
     removeAttribute(key: string) { this.values.delete(key); }
     closest(selector: string) {
-      if (selector === ".hud-tools") return ["muteBtn", "fovBtn", "pauseBtn"].includes(this.id) ? this : null;
+      if (selector === ".hud-tools") return ["muteBtn", "fovBtn", "hudFullscreenBtn", "pauseBtn"].includes(this.id) ? this : null;
       return (this.classes.has("is-hidden") || this.inert) ? this : null;
     }
     querySelector() { return new Element(); }

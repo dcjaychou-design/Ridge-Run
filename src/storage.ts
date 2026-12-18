@@ -20,6 +20,7 @@ import {
   defaultMissions,
   rollMissions,
 } from "./missions";
+import { isRenderQualitySetting } from "./render/RenderQuality";
 import type {
   GameSave,
   MissionKind,
@@ -56,6 +57,7 @@ export function defaultSave(): GameSave {
     coins: 0,
     muted: false,
     cameraWidth: DEFAULT_CAMERA_WIDTH,
+    graphicsQuality: "auto",
     selectedVehicle: "rally",
     unlockedVehicles: ["rally"],
     upgrades: {
@@ -263,6 +265,13 @@ function normalize(source: Record<string, unknown>, repaired: string[]): GameSav
     parsedCam !== null && parsedCam > 0
       ? clamp(Math.round(parsedCam), MIN_CAMERA_WIDTH, MAX_CAMERA_WIDTH)
       : DEFAULT_CAMERA_WIDTH;
+
+  if (source.graphicsQuality !== undefined && !isRenderQualitySetting(source.graphicsQuality)) {
+    repaired.push("graphicsQuality");
+  }
+  save.graphicsQuality = isRenderQualitySetting(source.graphicsQuality)
+    ? source.graphicsQuality
+    : "auto";
 
   const unlocked = new Set<VehicleId>(["rally"]);
   if (source.unlockedVehicles !== undefined && !Array.isArray(source.unlockedVehicles)) {

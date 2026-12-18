@@ -2,8 +2,12 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#122138">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="mobile-web-app-capable" content="yes">
+<link rel="apple-touch-icon" href="./icon.svg">
 <meta name="description" content="纯前端无尽爬坡竞速游戏：在晨雾松林、高寒冰川、赤岩峡谷与极夜山巅间冲刺，支持 PB / 好友幽灵同屏竞速、每日试炼、战书挑战与 1200×630 战术战报。">
 <meta property="og:type" content="website">
 <meta property="og:locale" content="zh_CN">
@@ -51,6 +55,11 @@
             <circle cx="12" cy="12" r="2.6"/>
           </svg>
           <span id="hudFovValue">36m</span>
+        </button>
+        <button class="icon-btn" id="hudFullscreenBtn" type="button" aria-label="全屏" title="全屏 / 横屏 (F)" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>
+          </svg>
         </button>
         <button class="icon-btn" id="muteBtn" type="button" aria-label="静音" aria-pressed="false">
           <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -119,6 +128,9 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17h16l-2-4V9a6 6 0 0 0-12 0v4zM10 20a2.4 2.4 0 0 0 4 0M12 2V1"/></svg>
           <span class="notice-dot" id="noticeDot" hidden></span>
         </button>
+        <button class="tool" id="homeFullscreenBtn" type="button" aria-label="全屏横屏" title="全屏 / 横屏 (F)" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+        </button>
         <button class="tool" id="homeMuteBtn" type="button" aria-label="静音" title="声音 (M)" aria-pressed="false">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l5-4v14l-5-4H3Z"/><path class="waves" d="M15.5 8.6a5 5 0 0 1 0 6.8M18.4 5.5a9 9 0 0 1 0 13"/><path class="mute-slash" d="m16 10 5 5m0-5-5 5"/></svg>
         </button>
@@ -146,6 +158,7 @@
         <small id="dailyBtnMeta" class="hint"></small>
       </button>
       <p class="save-status save-status--home" id="homeSaveStatus" role="status" hidden></p>
+      <p class="portrait-tip" id="portraitTip" hidden>横持手机或点右上角全屏可获宽屏视野</p>
     </div>
         <div class="challenge-banner" id="challengeBanner" hidden>
           <span class="challenge-banner-mark" aria-hidden="true"></span>
@@ -214,6 +227,7 @@
         </div>
 
         <button class="btn-ghost" id="settingsMuteBtn" type="button">声音：开</button>
+        <button class="btn-ghost" id="settingsQualityBtn" type="button">画质：自动</button>
         <button class="btn-ghost" id="settingsTuningBtn" type="button">实时手感调参台 <kbd>`</kbd></button>
       </section>
     </div>
@@ -271,6 +285,7 @@
         <button class="btn-ghost" id="pauseRestartBtn" type="button">重新开始</button>
         <button class="btn-ghost" id="pauseHomeBtn" type="button">回到主页</button>
         <button class="sound-text btn-ghost" id="pauseMuteBtn" type="button">声音：开</button>
+        <button class="btn-ghost" id="pauseFullscreenBtn" type="button">全屏：关</button>
       </div>
       <div class="modal-mini"><span>P</span><span>继续 / 暂停</span><span>·</span><span>R</span><span>重新开始</span><span>·</span><span>H</span><span>回到主页</span><span>·</span><span>[ / ]</span><span>调节视野</span></div>
     </div>

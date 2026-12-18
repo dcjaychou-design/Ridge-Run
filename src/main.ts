@@ -100,6 +100,13 @@ import { ItemRenderer } from "./render/ItemRenderer";
 import { JumpFxRenderer } from "./render/JumpFxRenderer";
 import { MountainRenderer } from "./render/MountainRenderer";
 import { ParticleSystem } from "./render/ParticleSystem";
+import {
+  AdaptiveQualityMonitor,
+  RENDER_QUALITY_LABELS,
+  nextQualitySetting,
+  resolveQualityProfile,
+  type RenderQualityProfile,
+} from "./render/RenderQuality";
 import { SkyRenderer } from "./render/SkyRenderer";
 import { TerrainRenderer } from "./render/TerrainRenderer";
 import { TrackRenderer } from "./render/TrackRenderer";
@@ -144,6 +151,12 @@ import { MissionBoard } from "./ui/MissionBoard";
 import { NoticeModal } from "./ui/NoticeModal";
 import { TitleScreen } from "./ui/TitleScreen";
 import { TuningPanel } from "./ui/TuningPanel";
+import {
+  applyViewportCss,
+  isFullscreenActive,
+  readViewportMetrics,
+  toggleFullscreenLandscape,
+} from "./ui/ViewportController";
 import { Overlays, onOverlayStackChange } from "./ui/Overlays";
 import { byId } from "./ui/dom";
 import { clamp, lerp, TAU } from "./utils";
@@ -158,6 +171,7 @@ let W = 1;
 let H = 1;
 let DPR = 1;
 let baseScale = 30;
+let isTouchViewport = false;
 let accumulator = 0;
 let lastFrame = 0;
 let elapsed = 0;
@@ -179,6 +193,11 @@ const view: ViewState = { x: START_X, y: 0, scale: 30 };
 const hud = new HudController();
 const overlays = new Overlays();
 const save = loadSave();
+const qualityMonitor = new AdaptiveQualityMonitor();
+let activeQuality: RenderQualityProfile = resolveQualityProfile(
+  save.graphicsQuality ?? "auto",
+  qualityMonitor.tier,
+);
 
 const missionTracker = new MissionTracker(save.missions);
 const missionBoard = new MissionBoard();
@@ -388,10 +407,64 @@ function targetCamera(): CameraState {
   );
 }
 
+function syncQualityUi(): void {
+  const setting = save.graphicsQuality ?? "auto";
+  activeQuality = resolveQualityProfile(setting, qualityMonitor.tier);
+  const btn = document.getElementById("settingsQualityBtn");
+  if (btn) {
+    const suffix = setting === "auto" ? `（${RENDER_QUALITY_LABELS[activeQuality.tier]}）` : "";
+    btn.textContent = `画质：${RENDER_QUALITY_LABELS[setting]}${suffix}`;
+  }
+}
+
+function syncFullscreenUi(): void {
+  const active = isFullscreenActive();
+  for (const id of ["homeFullscreenBtn", "hudFullscreenBtn"] as const) {
+    const btn = document.getElementById(id);
+    if (btn) {
+      btn.setAttribute("aria-pressed", String(active));
+      btn.setAttribute("aria-label", active ? "退出全屏" : "全屏横屏");
+    }
+  }
+  const pauseBtn = document.getElementById("pauseFullscreenBtn");
+  if (pauseBtn) pauseBtn.textContent = active ? "全屏：开" : "全屏：关";
+  byId("app").classList.toggle("is-fullscreen", active);
+}
+
+async function handleToggleFullscreen(): Promise<void> {
+  audio.ensure();
+  const result = await toggleFullscreenLandscape(isTouchViewport);
+  syncFullscreenUi();
+  if (!result.supported) {
+    hud.showToast(
+      "浏览器限制全屏",
+      isTouchViewport
+        ? "请横持手机，或在 Safari 点「分享 → 添加到主屏幕」全屏游玩"
+        : "当前窗口不支持网页全屏",
+    );
+    return;
+  }
+  resize();
+  snapCamera();
+  requestSceneRefresh();
+  if (result.active) {
+    hud.showToast(
+      result.lockedLandscape ? "已进入全屏横屏" : "已进入全屏",
+      "按 F 或 Esc 随时退出",
+      "low",
+    );
+  }
+}
+
 function resize(): void {
-  W = window.innerWidth;
-  H = window.innerHeight;
-  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  const metrics = readViewportMetrics();
+  W = metrics.width;
+  H = metrics.height;
+  isTouchViewport = metrics.touchDevice;
+  applyViewportCss(byId("app"), metrics);
+  const portraitTip = document.getElementById("portraitTip");
+  if (portraitTip) portraitTip.hidden = !(metrics.touchDevice && metrics.portrait);
+  DPR = Math.min(window.devicePixelRatio || 1, activeQuality.maxDpr);
   canvas.width = Math.max(1, Math.floor(W * DPR));
   canvas.height = Math.max(1, Math.floor(H * DPR));
   canvas.style.width = `${W}px`;
@@ -1673,6 +1746,7 @@ function render(time: number): void {
     stage,
     palette,
     still: freshRoute,
+    quality: activeQuality,
   };
   freshRoute = false;
   const rc = state === "intro" ? homeShowcase.compose(baseContext, physics.vehicle) : baseContext;
@@ -1783,19 +1857,25 @@ function frame(now: number): void {
     return;
   }
   if (!lastFrame) lastFrame = now;
-  const dt = clamp((now - lastFrame) / 1000, 0, 0.05);
+  const rawDeltaMs = now - lastFrame;
+  const dt = clamp(rawDeltaMs / 1000, 0, 0.05);
   lastFrame = now;
 
   const animateScene = shouldAnimateScene();
   if (state === "playing") {
+    if ((save.graphicsQuality ?? "auto") === "auto" && qualityMonitor.recordFrame(rawDeltaMs)) {
+      syncQualityUi();
+      resize();
+    }
     accumulator += dt;
     let steps = 0;
-    while (accumulator >= GOAL_STEP && steps < 6 && state === "playing") {
+    const maxSteps = activeQuality.maxSimSteps;
+    while (accumulator >= GOAL_STEP && steps < maxSteps && state === "playing") {
       simulate(GOAL_STEP);
       accumulator -= GOAL_STEP;
       steps++;
     }
-    if (steps === 6) accumulator = 0;
+    if (steps === maxSteps) accumulator = 0;
     hud.update(snapshot());
     if (tuningPanel.isOpen) {
       tuningPanel.updateTelemetry({
@@ -2008,6 +2088,11 @@ function handleKeyDown(event: KeyboardEvent): void {
     audio.toggleMuted();
     return;
   }
+  if (code === "KeyF") {
+    event.preventDefault();
+    void handleToggleFullscreen();
+    return;
+  }
   if (state === "intro" || state === "playing" || state === "paused") {
     if (code === "BracketLeft" || code === "Minus") {
       event.preventDefault();
@@ -2163,6 +2248,8 @@ function notifyStorageError(kind: StorageErrorKind): void {
 
 function boot(): void {
   onStorageError(notifyStorageError);
+  syncQualityUi();
+  syncFullscreenUi();
   resize();
   atmosphereRenderer.init(ctx);
 
@@ -2367,6 +2454,28 @@ byId("pauseFovResetBtn").addEventListener("click", () =>
 );
 byId("garageHomeBtn").addEventListener("click", openGarage);
 byId("resultUpgradeBtn").addEventListener("click", openGarage);
+for (const id of ["homeFullscreenBtn", "hudFullscreenBtn", "pauseFullscreenBtn"] as const) {
+  document.getElementById(id)?.addEventListener("click", (event) => {
+    if ((event as MouseEvent).detail > 0) (event.currentTarget as HTMLElement).blur();
+    void handleToggleFullscreen();
+  });
+}
+document.addEventListener("fullscreenchange", () => {
+  syncFullscreenUi();
+  resize();
+  snapCamera();
+  requestSceneRefresh();
+});
+document.getElementById("settingsQualityBtn")?.addEventListener("click", () => {
+  audio.ensure();
+  audio.select();
+  save.graphicsQuality = nextQualitySetting(save.graphicsQuality ?? "auto");
+  if (save.graphicsQuality === "auto") qualityMonitor.reset();
+  syncQualityUi();
+  resize();
+  persistSave(save, true);
+  requestSceneRefresh();
+});
 document.getElementById("settingsTuningBtn")?.addEventListener("click", () => {
   titleScreen.close();
   tuningPanel.open();
@@ -2381,6 +2490,8 @@ function handleResize(): void {
   requestSceneRefresh();
 }
 window.addEventListener("resize", handleResize);
+window.addEventListener("orientationchange", handleResize);
 window.visualViewport?.addEventListener("resize", handleResize);
+window.visualViewport?.addEventListener("scroll", handleResize);
 
 boot();

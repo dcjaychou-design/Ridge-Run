@@ -4,8 +4,16 @@ import { STAGE_LENGTH } from "../src/constants.ts";
 import { biomePaletteAt, stageInfoAt } from "../src/physics/biomes.ts";
 import { AtmosphereRenderer } from "../src/render/AtmosphereRenderer.ts";
 import { MountainRenderer } from "../src/render/MountainRenderer.ts";
+import {
+  AdaptiveQualityMonitor,
+  QUALITY_PROFILES,
+  nextQualitySetting,
+  resolveQualityProfile,
+} from "../src/render/RenderQuality.ts";
 import { SkyRenderer } from "../src/render/SkyRenderer.ts";
+import { TerrainRenderer } from "../src/render/TerrainRenderer.ts";
 import { VehicleRenderer } from "../src/render/VehicleRenderer.ts";
+import { readViewportMetrics } from "../src/ui/ViewportController.ts";
 import { VEHICLES } from "../src/constants.ts";
 import type { GhostRecord, RenderContext } from "../src/types.ts";
 
@@ -190,6 +198,135 @@ test("SkyRenderer quantizes cloud fades and reuses its canvas without reallocati
     assert.ok(cloudClears > 0 && cloudClears < 20, `expected quantized cloud rebuilds (<20), got ${cloudClears}`);
   } finally {
     globalThis.document = oldDoc;
+  }
+});
+
+test("RenderQuality tiers reduce mobile DPR/overdraw and step down under sustained frame lag", () => {
+  assert.equal(nextQualitySetting("auto"), "high");
+  assert.equal(nextQualitySetting("high"), "balanced");
+  assert.equal(nextQualitySetting("balanced"), "lite");
+  assert.equal(nextQualitySetting("lite"), "auto");
+
+  const high = resolveQualityProfile("high");
+  const balanced = resolveQualityProfile("balanced");
+  const lite = resolveQualityProfile("lite");
+  assert.ok(high.maxDpr > balanced.maxDpr && balanced.maxDpr > lite.maxDpr);
+  assert.equal(high.filmGrain, true);
+  assert.equal(balanced.filmGrain, false);
+  assert.equal(lite.gravelEnabled, false);
+
+  const monitor = new AdaptiveQualityMonitor("high");
+  for (let i = 0; i < 60; i++) assert.equal(monitor.recordFrame(16.6), false);
+  assert.equal(monitor.tier, "high");
+
+  let stepped = false;
+  for (let i = 0; i < 120; i++) {
+    if (monitor.recordFrame(34)) {
+      stepped = true;
+      break;
+    }
+  }
+  assert.equal(stepped, true);
+  assert.equal(monitor.tier, "balanced");
+});
+
+test("TerrainRenderer batches gravel and grass draw calls and skips grain on mobile quality tiers", () => {
+  const oldPath2D = globalThis.Path2D;
+  const oldDomMatrix = (globalThis as { DOMMatrix?: unknown }).DOMMatrix;
+  class StubPath2D {
+    moveTo() {}
+    lineTo() {}
+    closePath() {}
+  }
+  class StubDOMMatrix {
+    translate() { return this; }
+  }
+  globalThis.Path2D = StubPath2D as unknown as typeof Path2D;
+  (globalThis as { DOMMatrix?: unknown }).DOMMatrix = StubDOMMatrix;
+
+  let strokes = 0;
+  let fills = 0;
+  let fullScreenFillRects = 0;
+  const gradient = { addColorStop() {} };
+  const ctx = {
+    globalAlpha: 1,
+    globalCompositeOperation: "source-over",
+    fillStyle: "",
+    strokeStyle: "",
+    lineWidth: 1,
+    lineJoin: "miter",
+    getTransform: () => ({ a: 1, b: 0 }),
+    createLinearGradient: () => gradient,
+    createRadialGradient: () => gradient,
+    createPattern: () => ({ setTransform() {} }),
+    save() {}, restore() {}, clip() {}, translate() {}, scale() {},
+    beginPath() {}, closePath() {}, moveTo() {}, lineTo() {}, quadraticCurveTo() {}, arc() {},
+    setLineDash() {},
+    stroke() { strokes++; },
+    fill() { fills++; },
+    fillRect(_x: number, _y: number, w: number, h: number) {
+      if (w >= 1200 && h >= 700) fullScreenFillRects++;
+    },
+  };
+  try {
+    const terrain = new TerrainRenderer();
+    const rc: RenderContext = {
+      ctx: ctx as unknown as CanvasRenderingContext2D,
+      width: 1280,
+      height: 720,
+      time: 1,
+      view: { x: 120, y: 0, scale: 36 },
+      palette: biomePaletteAt(120),
+      stage: stageInfoAt(120),
+      quality: QUALITY_PROFILES.balanced,
+    };
+    terrain.draw(rc);
+    // Batched grass + gravel keeps strokes & fills dramatically below unbatched (~400+) levels
+    assert.ok(strokes < 110, `expected batched strokes (<110), got ${strokes}`);
+    assert.ok(fills < 200, `expected batched fills (<200), got ${fills}`);
+    assert.equal(fullScreenFillRects, 0, "balanced quality must skip full-screen ground grain pattern fillRect");
+
+    const balancedFills = fills;
+    fills = 0;
+    rc.quality = QUALITY_PROFILES.lite;
+    terrain.draw(rc);
+    assert.ok(fills < balancedFills, `lite quality should cut terrain fills (${fills} < ${balancedFills})`);
+    rc.quality = QUALITY_PROFILES.balanced;
+
+    const atmo = new AtmosphereRenderer();
+    (atmo as unknown as { noisePattern: unknown }).noisePattern = {};
+    fullScreenFillRects = 0;
+    atmo.drawGrain(rc);
+    assert.equal(fullScreenFillRects, 0, "balanced quality must skip full-screen film grain overdraw");
+    rc.quality = QUALITY_PROFILES.high;
+    atmo.drawGrain(rc);
+    assert.equal(fullScreenFillRects, 1, "high quality keeps subtle film grain");
+  } finally {
+    globalThis.Path2D = oldPath2D;
+    (globalThis as { DOMMatrix?: unknown }).DOMMatrix = oldDomMatrix;
+  }
+});
+
+test("ViewportController reads visualViewport bounds over window.innerHeight to avoid mobile chrome overlap", () => {
+  const oldWin = globalThis.window;
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: {
+      innerWidth: 390,
+      innerHeight: 844,
+      visualViewport: { width: 390, height: 712, offsetTop: 18 },
+      matchMedia: () => ({ matches: true }),
+    },
+  });
+  try {
+    const metrics = readViewportMetrics();
+    assert.equal(metrics.width, 390);
+    assert.equal(metrics.height, 712);
+    assert.equal(metrics.offsetTop, 18);
+    assert.equal(metrics.portrait, true);
+    assert.equal(metrics.touchDevice, true);
+  } finally {
+    Object.defineProperty(globalThis, "window", { configurable: true, value: oldWin });
   }
 });
 

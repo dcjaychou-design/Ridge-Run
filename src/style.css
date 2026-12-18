@@ -37,7 +37,7 @@ button:focus-visible{outline:2px solid var(--amber);outline-offset:4px}
 svg{display:block}
 ::selection{background:var(--signal);color:var(--paper)}
 
-#app{position:fixed;inset:0;overflow:hidden;isolation:isolate;background:var(--ink)}
+#app{position:fixed;left:0;top:var(--app-top,0px);width:var(--app-w,100vw);height:var(--app-h,100dvh);overflow:hidden;isolation:isolate;background:var(--ink)}
 #scene{position:absolute;inset:0;display:block;width:100%;height:100%;touch-action:none}
 #app.is-low-fuel::before{
   content:"";position:absolute;inset:0;z-index:5;pointer-events:none;

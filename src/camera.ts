@@ -82,11 +82,11 @@ export function computeTargetCamera(
   // Limit the lead against both lenses during a resize or a zoom change.
   // Anticipate the slope beyond a lip before the car starts descending.
   const width = Math.min(visW, viewportWidth / scale);
-  const look = clamp(renderCar.vx * 0.62, -width * 0.18, width * lerp(0.3, 0.26, portrait));
+  const look = clamp(renderCar.vx * 0.64, -width * 0.18, width * lerp(0.3, 0.27, portrait));
   const grade = heightAt(renderCar.x + look) - heightAt(renderCar.x);
   const rise = grade * 0.32 + (renderCar.vy ?? 0) * 0.085;
   return {
-    x: renderCar.x + look,
+    x: renderCar.x + look + portrait * width * 0.03,
     y: renderCar.y - visH * 0.12 + clamp(rise, -visH * 0.09, visH * 0.14),
     scale,
   };
