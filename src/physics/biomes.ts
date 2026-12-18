@@ -523,7 +523,7 @@ const GROUND_SURFACE: SurfaceState = {
   dragMultiplier: 1,
 };
 
-/** Grip / drag at a world X, with tyre upgrades clawing back up to 45%. */
+/** Grip / drag at a world X, with tyre upgrades clawing back up to 55%. */
 export function surfaceAt(x: number, gripFactor: number): SurfaceState {
   const d = x - START_X;
   if (d < 0) return GROUND_SURFACE;
