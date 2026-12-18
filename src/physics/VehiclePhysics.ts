@@ -7,7 +7,6 @@ import {
   CREST_REBOUND_ACCEL,
   DAMPER,
   DUAL_PEDAL_DAMPING,
-  GRAVITY,
   GROUND_DAMPING,
   LOAD_BIAS,
   LOW_GEAR_GAIN,
@@ -36,6 +35,7 @@ import type {
 import { clamp, lerp, smoothstep } from "../utils";
 import { surfaceAt, updraftAt } from "./biomes";
 import { heightAt, slopeAt } from "./terrain";
+import { getLiveTuning } from "./tuning";
 
 const SPRING_FORCE_CAP = 62000;
 const BODY_FORCE_CAP = 46000;
@@ -288,8 +288,10 @@ export class VehiclePhysics {
       this.reverseMode = true;
     }
 
+    const tuning = getLiveTuning();
+    const gravity = tuning.gravity;
     let ax = 0;
-    let ay = GRAVITY;
+    let ay = gravity;
     let alpha = 0;
     car.contactCount = 0;
 
@@ -333,8 +335,8 @@ export class VehiclePhysics {
         const surface = surfaceAt(wx, stats.gripFactor);
         const compression = Math.min(pen, SUSPENSION_TRAVEL);
         const bump = Math.max(0, pen - SUSPENSION_TRAVEL * 0.55);
-        const spring = SPRING * stats.springFactor * compression + BUMP_STOP * bump;
-        const damping = DAMPER * stats.damperFactor * (vn > 0 ? REBOUND_DAMPING : 1);
+        const spring = SPRING * stats.springFactor * tuning.springMult * compression + BUMP_STOP * bump;
+        const damping = DAMPER * stats.damperFactor * tuning.damperMult * (vn > 0 ? REBOUND_DAMPING : 1);
         const fn = clamp(spring - damping * vn, 0, SPRING_FORCE_CAP);
         support += fn;
         ax += (nx * fn) / config.mass;
@@ -348,6 +350,7 @@ export class VehiclePhysics {
           const driveLimit =
             config.topSpeed *
             stats.topSpeedFactor *
+            tuning.topSpeedMult *
             (boosting ? NITRO_SPEED_MULT : 1);
           const driveGain = clamp(
             (driveLimit * 1.08 - vt) / (driveLimit * 0.43),
@@ -355,10 +358,17 @@ export class VehiclePhysics {
             1,
           );
           const boost = boosting ? NITRO_THRUST : 1;
-          const gear = 1 + LOW_GEAR_GAIN * (1 - smoothstep(6, 21, vt));
+          const gear = 1 + LOW_GEAR_GAIN * (1 - smoothstep(4, 15, vt));
           const loadShare = totalTravel > 0 ? car.wheelCompression[i]! / totalTravel : share;
           const driveShare = share * (1 - LOAD_BIAS) + loadShare * LOAD_BIAS;
-          ft += config.engineBase * stats.engineFactor * driveShare * boost * driveGain * gear;
+          ft +=
+            config.engineBase *
+            stats.engineFactor *
+            tuning.engineMult *
+            driveShare *
+            boost *
+            driveGain *
+            gear;
         }
         if (input.brake) {
           // Reverse gear is engine-driven: a dry tank leaves only the brakes.
@@ -389,7 +399,7 @@ export class VehiclePhysics {
           const stopDecel = dt > 0 ? speed / dt : decel;
           ft -= Math.sign(vt) * config.mass * Math.min(decel, stopDecel) * share;
         }
-        const traction = fn * 1.45 * stats.gripFactor * surface.grip;
+        const traction = fn * 1.32 * stats.gripFactor * surface.grip;
         const slip = throttle && ft > 0 ? Math.max(0, 1 - traction / ft) : 0;
         ft = clamp(ft, -traction, traction);
         ax += (tx * ft) / config.mass;
@@ -462,14 +472,14 @@ export class VehiclePhysics {
     // A sustained compression loads the struts. Under power the unloaded
     // shoulder can then kick the chassis up through the remaining travel.
     // Require a planted approach so a landing cannot feed a second bounce.
-    const load = support / (config.mass * GRAVITY);
+    const load = support / (config.mass * gravity);
     if (!throttle || !wheelGrounded || bodyContact || !wasWheelGrounded || load > 3.5) {
       this.preload = 0;
     } else {
-      const charge = smoothstep(1.25, 2, load) * smoothstep(14, 22, car.vx);
+      const charge = smoothstep(1.25, 2, load) * smoothstep(9.5, 16.5, car.vx);
       this.preload += (charge - this.preload) * (1 - Math.exp(-dt * 6));
       if (load < 1 && this.preload > 0.1) {
-        const speedGain = 1 - 0.85 * smoothstep(23.5, 30, car.vx);
+        const speedGain = 1 - 0.8 * smoothstep(18, 25, car.vx);
         const rebound = CREST_REBOUND_ACCEL * smoothstep(0.1, 0.36, this.preload)
           * (1 - smoothstep(0, 1, load)) * speedGain;
         ax += sinA * rebound;
@@ -488,9 +498,11 @@ export class VehiclePhysics {
         const highJump = smoothstep(0.45, AIR_CONTROL_FULL_HEIGHT, clearance);
         const counter = pitch * car.omega < 0;
         const gain = this.carriedThrottle
-          ? lerp(0.15, 2, highJump)
-          : lerp(AIR_CONTROL_GAIN, 2, counter ? 0 : highJump);
-        const torque = input.canDrive ? config.rotTorque * gain * (counter ? 1.25 : 1) : 0.95;
+          ? lerp(0.15, 1.9, highJump)
+          : lerp(AIR_CONTROL_GAIN, 1.9, counter ? 0 : highJump);
+        const torque = input.canDrive
+          ? config.rotTorque * tuning.airControlMult * gain * (counter ? 1.25 : 1)
+          : 0.95;
         alpha += pitch * torque;
       }
       alpha -= car.omega * (input.gasHeld && input.brakeHeld ? DUAL_PEDAL_DAMPING : AIR_DAMPING);
@@ -502,7 +514,7 @@ export class VehiclePhysics {
     // Night-summit updraft vents only bite while the car is clear of the ridge.
     if (!grounded) {
       const lift = updraftAt(car.x);
-      if (lift > 0) ay -= 3.8 * lift;
+      if (lift > 0) ay -= 4.4 * lift;
     }
 
     // Real aerodynamic drag slows overspeed naturally on ground and in mid-air

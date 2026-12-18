@@ -535,7 +535,7 @@ export function surfaceAt(x: number, gripFactor: number): SurfaceState {
     if (x < patch.start || x > patch.end) continue;
     const base = patch.kind === "ice" ? ICE_GRIP : MUD_GRIP;
     const offset =
-      clamp((gripFactor - 1) / 0.63, 0, 1) * TIRE_PENALTY_OFFSET;
+      clamp((gripFactor - 1) / 0.9, 0, 1) * TIRE_PENALTY_OFFSET;
     return {
       kind: patch.kind,
       grip: base + (1 - base) * offset,

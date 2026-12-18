@@ -11,6 +11,7 @@ import {
 } from "../constants";
 import type { TerrainSegmentKind, TerrainVersion } from "../types";
 import { mulberry32, smoothstep, TAU } from "../utils";
+import { getLiveTuning, onLiveTuningChange } from "./tuning";
 
 /**
  * Modular C1-smooth set-piece ridge generator (v5).
@@ -208,7 +209,7 @@ function heightFor(x: number, seed: number): number {
   const kind = segmentKindFor(seg, seed);
   const featureScale = seg === 0 ? 0.87 : 0.88 + segRandom(seed, seg, 3) * 0.24;
   const base = spine + featureProfile(kind, u) * featureScale;
-  return base * ramp * difficultyFor(d);
+  return base * ramp * difficultyFor(d) * getLiveTuning().terrainScale;
 }
 
 function slopeFor(x: number, seed: number): number {
@@ -261,10 +262,19 @@ export function getWorldTerrainVersion(): TerrainVersion {
   return currentVersion;
 }
 
-/** Lets caches (biome profiles, strata) drop when the seed changes. */
+/** Lets caches (biome profiles, strata) drop when the seed or terrain scale changes. */
 export function onWorldSeedChange(listener: SeedListener): void {
   seedListeners.add(listener);
 }
+
+let lastTerrainScale = 1;
+onLiveTuningChange(() => {
+  const next = getLiveTuning().terrainScale;
+  if (Math.abs(next - lastTerrainScale) > 1e-6) {
+    lastTerrainScale = next;
+    for (const listener of seedListeners) listener();
+  }
+});
 
 export function segmentInfoAt(x: number): TerrainSegmentInfo {
   const index = Math.max(0, Math.floor((x - START_X) / TERRAIN_SEGMENT_LENGTH));

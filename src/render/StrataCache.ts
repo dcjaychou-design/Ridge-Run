@@ -3,6 +3,7 @@ import {
   getWorldTerrainVersion,
   heightAt,
 } from "../physics/terrain";
+import { getLiveTuning } from "../physics/tuning";
 import { fbm } from "./scenery";
 
 const TILE_METRES = 8;
@@ -14,16 +15,23 @@ const MAX_TILES = 24;
 export class StrataCache {
   private seed = -1;
   private terrainVersion = -1;
+  private terrainScale = 1;
   private tiles = new Map<number, Path2D[]>();
   private visible: Path2D[][] = [];
 
   get(left: number, right: number): readonly Path2D[][] {
     const seed = getWorldSeed();
     const terrainVersion = getWorldTerrainVersion();
-    if (seed !== this.seed || terrainVersion !== this.terrainVersion) {
+    const terrainScale = getLiveTuning().terrainScale;
+    if (
+      seed !== this.seed ||
+      terrainVersion !== this.terrainVersion ||
+      Math.abs(terrainScale - this.terrainScale) > 1e-6
+    ) {
       this.tiles.clear();
       this.seed = seed;
       this.terrainVersion = terrainVersion;
+      this.terrainScale = terrainScale;
     }
     const visible = this.visible;
     visible.length = 0;

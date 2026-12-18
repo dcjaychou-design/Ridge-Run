@@ -1,6 +1,7 @@
-import { GRAVITY, PERFECT_ANGLE } from "../constants";
+import { PERFECT_ANGLE } from "../constants";
 import type { CarState } from "../types";
 import { heightAt, slopeAt } from "./terrain";
+import { getLiveTuning } from "./tuning";
 
 export function pitchError(angle: number, target: number): number {
   return Math.atan2(Math.sin(angle - target), Math.cos(angle - target));
@@ -13,8 +14,9 @@ export function landingCue(
   car: Pick<CarState, "x" | "y" | "vx" | "vy" | "angle">,
   rideHeight: number,
 ) {
+  const gravity = getLiveTuning().gravity;
   const clearance = (t: number) => heightAt(car.x + car.vx * t) -
-    (car.y + car.vy * t + GRAVITY * t * t / 2 + rideHeight);
+    (car.y + car.vy * t + gravity * t * t / 2 + rideHeight);
   let previous = 0;
   for (let step = 1; step <= 26; step++) {
     let t = step * 0.06;

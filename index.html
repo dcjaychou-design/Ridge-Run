@@ -214,9 +214,29 @@
         </div>
 
         <button class="btn-ghost" id="settingsMuteBtn" type="button">声音：开</button>
+        <button class="btn-ghost" id="settingsTuningBtn" type="button">实时手感调参台 <kbd>`</kbd></button>
       </section>
     </div>
   </section>
+
+  <aside class="tuning-drawer" id="tuningDrawer" aria-label="实时物理调参台" hidden>
+    <header class="tuning-head">
+      <div>
+        <span class="tuning-kicker">LIVE PHYSICS TUNING</span>
+        <h3>实时手感调参台</h3>
+      </div>
+      <button class="icon-btn" id="tuningCloseBtn" type="button" aria-label="关闭调参台">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+      </button>
+    </header>
+    <p class="tuning-status" id="tuningStatus" data-modified="false">默认标准参数 · 快捷键 ` 随时收起</p>
+    <p class="tuning-telemetry" id="tuningTelemetry">0 km/h · 坡度 0° · 起伏丘陵</p>
+    <div class="tuning-list" id="tuningList"></div>
+    <footer class="tuning-foot">
+      <button class="btn-ghost" id="tuningResetBtn" type="button" disabled>恢复默认</button>
+      <button class="btn-primary" id="tuningCopyBtn" type="button">复制参数 JSON</button>
+    </footer>
+  </aside>
 
   <section class="screen is-hidden" id="pauseOverlay" role="dialog" aria-modal="true" aria-labelledby="pauseTitle" aria-hidden="true" inert>
     <div class="modal" id="pauseSheet">

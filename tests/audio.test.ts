@@ -142,7 +142,7 @@ test("motor follows load, gear hysteresis, air revs and each rig's timbre", (t) 
   }
   assert.equal(ac.sources.length, shift, "speed jitter must not chatter near a shift point");
   ac.currentTime += 0.31;
-  audio.updateEngine(true, false, 6);
+  audio.updateEngine(true, false, threshold * 0.7);
   assert.ok(ac.sources.length > shift, "downshift on deceleration");
   const rates = (["truck", "rally", "moto"] as const).map(id => {
     ac.currentTime += 1;

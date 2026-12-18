@@ -88,9 +88,11 @@ import { pitchError } from "./physics/landing";
 import { canRescue, recoveryPosition } from "./physics/recovery";
 import {
   heightAt,
+  segmentKindAt,
   slopeAt,
   setWorldSeed,
 } from "./physics/terrain";
+import { isLiveTuningModified } from "./physics/tuning";
 import { VehiclePhysics } from "./physics/VehiclePhysics";
 import { AtmosphereRenderer } from "./render/AtmosphereRenderer";
 import { HomeShowcase } from "./render/HomeShowcase";
@@ -141,6 +143,7 @@ import { HudController } from "./ui/HudController";
 import { MissionBoard } from "./ui/MissionBoard";
 import { NoticeModal } from "./ui/NoticeModal";
 import { TitleScreen } from "./ui/TitleScreen";
+import { TuningPanel } from "./ui/TuningPanel";
 import { Overlays, onOverlayStackChange } from "./ui/Overlays";
 import { byId } from "./ui/dom";
 import { clamp, lerp, TAU } from "./utils";
@@ -187,6 +190,20 @@ const audio = new AudioController(save.muted, (muted) => {
 });
 
 const titleScreen = new TitleScreen(audio, requestSceneRefresh, () => missionBoard.sync(save.missions, true));
+
+const tuningPanel = new TuningPanel({
+  getCameraWidth: () => save.cameraWidth,
+  onCopyResult: (ok) => {
+    hud.showToast(
+      ok ? "调参 JSON 已复制" : "复制失败",
+      ok ? "可直接粘贴发给 AI 固化手感参数" : "请检查剪贴板权限",
+    );
+  },
+  onChange: () => {
+    if (state === "playing" && isLiveTuningModified()) runCustomTuned = true;
+    requestSceneRefresh();
+  },
+});
 
 const challengeController = new ChallengeController({
   save,
@@ -274,6 +291,7 @@ let highestStunt = "";
 let highestStuntScore = 0;
 let missionEarnings = 0;
 let missionSyncClock = 0;
+let runCustomTuned = false;
 
 const jump: JumpState = {
   airborne: false,
@@ -933,6 +951,7 @@ function resetRun(): void {
   highestStuntScore = 0;
   missionEarnings = 0;
   missionSyncClock = 0;
+  runCustomTuned = isLiveTuningModified();
   ghostOvertaken = false;
   ghostDelta = 0;
   ghostPose = null;
@@ -1097,29 +1116,34 @@ function endRun(reason: RunEndReason): void {
   let challengeWin = false;
   let endBounty = 0;
 
-  if (mode === "standard") {
-    record = finalDistance > save.best;
-    if (record) save.best = finalDistance;
-  } else if (mode === "daily") {
-    const settlement = settleDaily(save, runConfig.dateKey, finalDistance);
-    dailyRecord = settlement.dailyRecord;
-    endBounty += settlement.bounty;
-    record = dailyRecord;
-  } else if (mode === "challenge" && activeGhost) {
-    challengeWin = finalDistance > activeGhost.record.distance;
-    if (challengeWin) endBounty += CHALLENGE_WIN_BOUNTY;
-    if (standardChallenge) {
+  const customRun = runCustomTuned || isLiveTuningModified();
+  if (!customRun) {
+    if (mode === "standard") {
       record = finalDistance > save.best;
       if (record) save.best = finalDistance;
+    } else if (mode === "daily") {
+      const settlement = settleDaily(save, runConfig.dateKey, finalDistance);
+      dailyRecord = settlement.dailyRecord;
+      endBounty += settlement.bounty;
+      record = dailyRecord;
+    } else if (mode === "challenge" && activeGhost) {
+      challengeWin = finalDistance > activeGhost.record.distance;
+      if (challengeWin) endBounty += CHALLENGE_WIN_BOUNTY;
+      if (standardChallenge) {
+        record = finalDistance > save.best;
+        if (record) save.best = finalDistance;
+      }
     }
   }
 
-  const finishedGhost = ghostRecorder.finish(
-    finalDistance,
-    car.x,
-    car.y,
-    car.angle,
-  );
+  const finishedGhost = customRun
+    ? null
+    : ghostRecorder.finish(
+        finalDistance,
+        car.x,
+        car.y,
+        car.angle,
+      );
   if (finishedGhost) {
     if ((mode === "standard" || standardChallenge) && record) {
       save.bestGhost = finishedGhost;
@@ -1773,6 +1797,14 @@ function frame(now: number): void {
     }
     if (steps === 6) accumulator = 0;
     hud.update(snapshot());
+    if (tuningPanel.isOpen) {
+      tuningPanel.updateTelemetry({
+        speedKmh: Math.abs(car.vx) * 3.6,
+        slopeDeg: (Math.atan(slopeAt(car.x)) * 180) / Math.PI,
+        segmentKind: segmentKindAt(car.x),
+        cameraWidth: effectiveCameraWidth(W, camera.scale, save.cameraWidth),
+      });
+    }
   } else if (animateScene) {
     sceneTime += dt;
     if (state === "over") overSettleTimer = Math.max(0, overSettleTimer - dt);
@@ -1935,6 +1967,12 @@ function handleKeyDown(event: KeyboardEvent): void {
         event.target.blur();
       }
     }
+    return;
+  }
+
+  if (code === "Backquote") {
+    event.preventDefault();
+    tuningPanel.toggle();
     return;
   }
 
@@ -2329,6 +2367,10 @@ byId("pauseFovResetBtn").addEventListener("click", () =>
 );
 byId("garageHomeBtn").addEventListener("click", openGarage);
 byId("resultUpgradeBtn").addEventListener("click", openGarage);
+document.getElementById("settingsTuningBtn")?.addEventListener("click", () => {
+  titleScreen.close();
+  tuningPanel.open();
+});
 
 bindPedal(byId("gasBtn"), "gas");
 bindPedal(byId("brakeBtn"), "brake");

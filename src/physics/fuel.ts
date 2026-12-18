@@ -6,6 +6,7 @@ import {
   FUEL_BURN_REVERSE,
   FUEL_BURN_THROTTLE,
 } from "../constants";
+import { getLiveTuning } from "./tuning";
 
 export interface FuelLoad {
   throttle: boolean;
@@ -26,7 +27,7 @@ export function fuelBurnRate(load: FuelLoad, efficiency: number): number {
   } else if (load.reverse) {
     burn += FUEL_BURN_REVERSE;
   }
-  return burn * Math.max(0.25, efficiency);
+  return burn * Math.max(0.25, efficiency) * getLiveTuning().fuelBurnMult;
 }
 
 /** A streak rewards precision, but a dry engine still needs a real fuel can. */
