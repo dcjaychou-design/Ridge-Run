@@ -72,7 +72,7 @@ import { fuelBurnRate, remainingNitro, requestNitro } from "./physics/fuel";
 import { canRescue, recoveryPosition } from "./physics/recovery";
 import { getWorldMap, segmentKindAt, setWorldSeed, slopeAt } from "./physics/terrain";
 import { stepTrackProps } from "./physics/trackProps";
-import { isLiveTuningModified } from "./physics/tuning";
+import { isLiveTuningModified, onLiveTuningChange } from "./physics/tuning";
 import {
   AdaptiveQualityMonitor,
   RENDER_QUALITY_LABELS,
@@ -202,9 +202,6 @@ const tuningPanel = new TuningPanel({
     );
   },
   onChange: () => {
-    if (state === "playing" && isLiveTuningModified()) {
-      session.runCustomTuned = true;
-    }
     requestSceneRefresh();
   },
 });
@@ -246,6 +243,10 @@ let stats: VehicleStats = deriveVehicleStats(
   save.upgrades[save.selectedVehicle],
 );
 const session = createRunSession(stats.fuelCapacity);
+onLiveTuningChange(() => {
+  // Latch even when a slider is restored before the next simulation tick.
+  if ((state === "playing" || state === "paused") && isLiveTuningModified()) session.runCustomTuned = true;
+});
 
 const renderCar: CarState = {
   x: car.x,

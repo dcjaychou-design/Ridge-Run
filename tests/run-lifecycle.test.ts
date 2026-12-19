@@ -13,6 +13,8 @@ import {
   deriveVehicleStats,
 } from "../src/constants.ts";
 import { decodeChallengeCode, GhostRecorder, encodeGhostCode, ghostTerrainVersion } from "../src/ghost/GhostSystem.ts";
+import { resetLiveTuning, setLiveTuningField } from "../src/physics/tuning.ts";
+import { PosterGenerator, type PosterData } from "../src/ui/PosterGenerator.ts";
 import { VehiclePhysics } from "../src/physics/VehiclePhysics.ts";
 import { getWorldMap, getWorldTerrainVersion } from "../src/physics/terrain.ts";
 import { acquireSaveWriter, releaseSaveWriter } from "../src/storage.ts";
@@ -193,6 +195,7 @@ test("game entry coalesces end and restart frames, keeps UTC entry dates and rou
   const h = browserFixture();
   const originalSolve = VehiclePhysics.prototype.solve;
   let forceFinish = false;
+  let driveLimit = 240.2;
   let rolloverAt: number | undefined;
   let draining = false;
   let deadEngineSteps = 0;
@@ -229,8 +232,8 @@ test("game entry coalesces end and restart frames, keeps UTC entry dates and rou
       this.car.contact[0] = true;
       this.car.contactCount = 1;
     } else {
-      if (this.car.x < START_X + 240.2) {
-        this.car.x = Math.min(START_X + 240.2, this.car.x + 36 * dt);
+      if (this.car.x < START_X + driveLimit) {
+        this.car.x = Math.min(START_X + driveLimit, this.car.x + 36 * dt);
       }
       this.car.y = -15;
     }
@@ -506,6 +509,68 @@ test("game entry coalesces end and restart frames, keeps UTC entry dates and rou
     assert.ok(deadEngineSteps > 0, "the actual solver input cuts throttle on fuel exhaustion");
     assert.equal(h.node("fuelValue").textContent, "0%");
     assert.equal(h.node("resultRunStatus").textContent, "燃油耗尽 · 救援未用 0/1");
+    draining = false;
+    h.node("homeBtn").click();
+    const prior = h.save();
+    h.node("sprintBtn").click();
+    const board = h.save().sprintDate;
+    const course = getWorldMap();
+    const poster = PosterGenerator.prototype.render;
+    const posters: PosterData[] = [];
+    PosterGenerator.prototype.render = async function (data) { posters.push(data); };
+    const report = async () => {
+      h.node("posterBtn").click();
+      await Promise.resolve();
+      h.node("posterCloseBtn").click();
+      return posters.at(-1)!;
+    };
+    const finishRun = () => {
+      for (let i = 0; i < 550 && h.node("overOverlay").classList.contains("is-hidden"); i++) h.tick(50);
+      assert.equal(h.node("overOverlay").classList.contains("is-hidden"), false);
+    };
+    try {
+      h.tick(); h.tick();
+      forceFinish = true;
+      finishRun();
+      forceFinish = false;
+      assert.equal(h.save().sprintBestMs, 0);
+      assert.equal((await report()).qrCode, "");
+      h.node("againBtn").click();
+      driveLimit = 800;
+      h.tick(); h.tick();
+      h.advanceClock(86400000);
+      finishRun();
+      const sprint = h.save();
+      assert.equal(sprint.sprintDate, board);
+      assert.equal(sprint.sprintGhost?.mapId, course);
+      assert.equal(sprint.sprintBestMs, sprint.mapSprintBests[course]);
+      assert.ok(sprint.sprintBestMs > 0);
+      assert.deepEqual(sprint.mapBests, prior.mapBests);
+      assert.deepEqual(sprint.unlockedMaps, prior.unlockedMaps);
+      const card = await report();
+      assert.equal(decodeChallengeCode(card.qrCode!)?.mapId, course);
+      assert.equal(decodeChallengeCode(card.challengeCode)?.dateKey, board);
+      h.node("homeBtn").click();
+      assert.notEqual(h.save().sprintDate, board);
+      assert.equal(h.save().sprintBestMs, 0);
+      assert.deepEqual(h.save().mapSprintBests, sprint.mapSprintBests);
+      h.node("sprintBtn").click();
+      h.tick(); h.tick();
+      h.node("pauseBtn").click();
+      setLiveTuningField("gravity", 8);
+      resetLiveTuning();
+      h.node("resumeBtn").click();
+      finishRun();
+      assert.equal(h.save().sprintBestMs, 0);
+      assert.equal(h.save().sprintGhost, null);
+      assert.deepEqual(h.save().mapSprintBests, sprint.mapSprintBests);
+      const custom = await report();
+      assert.equal(custom.qrPayload, "");
+      assert.equal(custom.challengeCode, "");
+    } finally {
+      PosterGenerator.prototype.render = poster;
+      resetLiveTuning();
+    }
   } finally {
     VehiclePhysics.prototype.solve = originalSolve;
     releaseSaveWriter();

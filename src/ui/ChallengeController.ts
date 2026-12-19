@@ -183,6 +183,9 @@ export class ChallengeController {
   setLastSummary(summary: RunSummary | null): void {
     this.summary = summary;
     this.posterReady = false;
+    byId<HTMLButtonElement>("copyChallengeBtn").disabled = !summary?.challengeCode;
+    byId<HTMLButtonElement>("posterCopyBtn").disabled = !summary?.challengeCode;
+    byId("posterCodeBar").hidden = !summary?.challengeCode;
     if (this.posterCodeOutput) {
       this.posterCodeOutput.value = summary?.challengeCode ?? "";
     }
@@ -353,6 +356,11 @@ export class ChallengeController {
     audio.select();
     if (!append) {
       overlays.hideChallenge();
+      const first = merged.pack[0]!;
+      if (first.mode === "standard" && !this.deps.save.unlockedMaps.includes(first.mapId)) {
+        hud.showToast("战书已加载", `需先解锁${MAPS[first.mapId].name}，队列已保留`);
+        return;
+      }
       hud.showToast(
         count > 1 ? `混战队列已加载（${count} 人）` : "战书已加载",
         count > 1

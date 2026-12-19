@@ -8,7 +8,7 @@ import type { CarState, Item, Vec2, VehicleConfig } from "../types";
 import { clamp, lerp, mulberry32 } from "../utils";
 import { MAP_ORDER, themeAtStage } from "./maps";
 import {
-  cycleBoostFor, getLayoutSeed, getWorldMap, heightAt, onWorldSeedChange,
+  createTerrainSampler, cycleBoostFor, getLayoutSeed, getWorldMap, getWorldSeed, heightAt, onWorldSeedChange,
   segmentKindAt, slopeAt, terrainDifficultyAt,
 } from "./terrain";
 
@@ -34,9 +34,11 @@ export function propsForSegment(index: number): readonly TrackProp[] {
   const theme = themeAtStage(map, Math.floor((distance + TERRAIN_SEGMENT_LENGTH / 2) / STAGE_LENGTH));
   const rng = mulberry32(getLayoutSeed() ^ Math.imul(index + 1, 0x85ebca6b) ^ Math.imul(1 + MAP_ORDER.indexOf(map), 0x9e3779b1));
   const props: TrackProp[] = [];
+  // The official course chooses slots. Live relief changes only their world Y.
+  const course = createTerrainSampler(getWorldSeed(), undefined, map);
   const pickups: Item[] = [];
   for (let chunk = Math.floor(distance / CHUNK); chunk <= Math.floor((distance + TERRAIN_SEGMENT_LENGTH) / CHUNK); chunk++) {
-    generateChunkItems(chunk, pickups);
+    generateChunkItems(chunk, pickups, course);
   }
   const place = (kind: TrackProp["kind"], offset: number, lift = 0) => {
     for (const shift of [0, 1.5, -1.5, 3, -3, 4.5, -4.5]) {
@@ -44,12 +46,13 @@ export function propsForSegment(index: number): readonly TrackProp[] {
       if (x < base + 5 || x > base + TERRAIN_SEGMENT_LENGTH - 5) continue;
       const d = x - START_X;
       if (Math.abs(d - SPRINT_DISTANCE) < 4 || Math.abs(d - Math.round(d / STAGE_LENGTH) * STAGE_LENGTH) < 4) continue;
+      if (Math.abs(d - Math.round(d / 100) * 100) < 2.5) continue;
       if (props.some(p => Math.abs(x - p.x) < 7)) continue;
-      const y = heightAt(x) - lift;
+      const y = course.heightAt(x) - lift;
       if (pickups.some(p => kind === "gate"
         ? Math.hypot(p.x - x, p.y - y) < GATE_RADIUS + 0.7
         : Math.abs(p.x - x) < (kind === "pad" ? PAD_LENGTH / 2 + 0.8 : 1.6))) continue;
-      props.push({ id: index * 4 + props.length, kind, x, y,
+      props.push({ id: index * 4 + props.length, kind, x, y: heightAt(x) - lift,
         material: theme === "glacier" ? "ice" : theme === "cavern" ? "post" : "wood" });
       return;
     }

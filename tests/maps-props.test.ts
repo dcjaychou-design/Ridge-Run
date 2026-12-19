@@ -2,9 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   GOAL_STEP, VEHICLES, deriveVehicleStats, BIOME_PERIOD, CURRENT_TERRAIN_VERSION, ICE_GRIP, MUD_GRIP, STAGE_LENGTH,
-  START_X, TERRAIN_RAMP_START, TERRAIN_SEGMENT_LENGTH,
+  START_X, TERRAIN_RAMP_START, TERRAIN_SEGMENT_LENGTH, FUEL_PICKUP_AMOUNT, SPRINT_DISTANCE,
 } from "../src/constants.ts";
-import { generateChunkItems } from "../src/items.ts";
+import { fairUpgrades } from "../src/daily.ts";
+import { fuelBurnRate } from "../src/physics/fuel.ts";
+import { resetLiveTuning, setLiveTuningField } from "../src/physics/tuning.ts";
+import { generateChunkItems, pickupRadius } from "../src/items.ts";
 import { biomePaletteAt, stageInfoAt, surfaceAt, updraftAt, visiblePatches, visibleVents } from "../src/physics/biomes.ts";
 import { MAPS, MAP_ORDER, SEASONS, isMapId } from "../src/physics/maps.ts";
 import { newPropState, propsForSegment, stepTrackProps, type TrackProp } from "../src/physics/trackProps.ts";
@@ -159,6 +162,8 @@ test("track furniture is reproducible after eviction, never overlaps or spawns i
       for (let i = 0; i < segments.length; i++) assert.deepEqual(propsForSegment(i), segments[i]);
       for (let i = 0; i < props.length; i++) {
         const prop = props[i]!;
+        const d = prop.x - START_X;
+        assert.ok(Math.abs(d - Math.round(d / 100) * 100) >= 2.5);
         if (i) assert.ok(prop.x - props[i - 1]!.x >= 7);
         if (prop.kind === "gate") assert.ok(prop.y - 1.28 > ceilingAt(prop.x));
         else assert.equal(prop.y, heightAt(prop.x));
@@ -235,5 +240,61 @@ test("barriers allow a clean jump, shatter once and reduce truck drag by 75%", (
     step(); step();
     assert.equal(hits, 1);
     assert.equal(rig.car.vx, 10 - (config.id === "truck" ? 0.45 : 1.8));
+  }
+});
+
+test("adjusting live relief cannot reroll slots or alter an official poster sampler", () => {
+  try {
+    for (const map of MAP_ORDER) {
+      setWorldSeed(0, undefined, map);
+      const sampler = createTerrainSampler(0, undefined, map);
+      const layout = () => Array.from({ length: 200 }, (_, i) => propsForSegment(i).map(p => [p.id, p.kind, p.x]));
+      const initial = layout();
+      const height = sampler.heightAt(90);
+      assert.equal(heightAt(90), height);
+      setLiveTuningField("terrainScale", 1.4);
+      assert.equal(sampler.heightAt(90), height);
+      assert.notEqual(heightAt(90), height);
+      assert.deepEqual(layout(), initial);
+      resetLiveTuning();
+    }
+  } finally { resetLiveTuning(); }
+});
+
+test("fair-spec rally can run 800m on all six maps with real fuel, tyre contacts and track interactions", () => {
+  const stats = deriveVehicleStats(fairUpgrades());
+  for (const id of MAP_ORDER) {
+    setWorldSeed(0, undefined, id);
+    const rig = new VehiclePhysics(VEHICLES.rally);
+    rig.reset();
+    const car = rig.car;
+    const props = newPropState();
+    const items: Item[] = [];
+    for (let chunk = 0; chunk < 20; chunk++) generateChunkItems(chunk, items);
+    const barrels = items.filter(item => item.type === "fuel");
+    let fuel = stats.fuelCapacity, air = false, gas = true, brake = false;
+    let hits = 0;
+    for (let i = 0; i < 90 / GOAL_STEP && car.x < START_X + SPRINT_DISTANCE; i++) {
+      const previous = { x: car.x, y: car.y };
+      if (i % 10 === 0) {
+        const target = Math.atan(slopeAt(car.x + car.vx * 0.24));
+        const err = target - car.angle - car.omega * 0.24;
+        gas = !air || err < -0.07;
+        brake = air && err > 0.07;
+      }
+      const input = { gasHeld: gas, throttle: gas, brakeHeld: brake, brake, canDrive: fuel > 0 };
+      const e = rig.solve(GOAL_STEP, input, stats, { nitro: false });
+      assert.ok(!e.crashed, `${id}: crashed at ${car.x}`);
+      stepTrackProps(props, car, rig.vehicle, previous, i * GOAL_STEP, GOAL_STEP, () => hits++);
+      air = !e.grounded;
+      fuel -= GOAL_STEP * fuelBurnRate({ throttle: gas }, stats.fuelEfficiency);
+      for (const barrel of barrels) {
+        if (barrel.alive && Math.hypot(car.x - barrel.x, car.y - barrel.y) < pickupRadius("fuel")) {
+          fuel = Math.min(stats.fuelCapacity, fuel + FUEL_PICKUP_AMOUNT);
+          barrel.alive = false;
+        }
+      }
+    }
+    assert.ok(hits > 0 && car.x >= START_X + SPRINT_DISTANCE, `${id}: stopped at ${car.x}`);
   }
 });

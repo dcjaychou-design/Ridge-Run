@@ -183,7 +183,7 @@ export function terrainDifficultyAt(distance: number): number {
   return difficultyFor(distance);
 }
 
-function heightFor(x: number, route: Route): number {
+function heightFor(x: number, route: Route, scale = getLiveTuning().terrainScale): number {
   const d = x - START_X;
   if (d < -2.5) {
     const back = d + 2.5;
@@ -215,11 +215,11 @@ function heightFor(x: number, route: Route): number {
   const kind = segmentKindFor(seg, route);
   const featureScale = seg === 0 ? 0.87 : 0.88 + segRandom(route.layoutSeed, seg, 3) * 0.24;
   const base = spine + featureProfile(kind, u) * featureScale;
-  return base * ramp * difficultyFor(d) * getLiveTuning().terrainScale;
+  return base * ramp * difficultyFor(d) * scale;
 }
 
 /** World Y grows downward. Open sky is -Infinity, never a collidable sentinel. */
-function ceilingFor(x: number, route: Route): number {
+function ceilingFor(x: number, route: Route, scale = getLiveTuning().terrainScale): number {
   if (route.mapId !== "cavern") return -Infinity;
   const d = x - START_X;
   const seg = Math.floor(d / TERRAIN_SEGMENT_LENGTH);
@@ -231,24 +231,24 @@ function ceilingFor(x: number, route: Route): number {
   const wave = 0.5 + 0.5 * Math.cos(offset * 0.36 + TAU * segRandom(route.layoutSeed, seg, 37));
   const gap = TUNNEL_MIN_CLEARANCE + (TUNNEL_MAX_CLEARANCE - TUNNEL_MIN_CLEARANCE) * wave;
   // Lift the portals clear of the approach; keep the exact same edge for drawing and probes.
-  return heightFor(x, route) - gap - 7 * (1 - smoothstep(0, 8, inset));
+  return heightFor(x, route, scale) - gap - 7 * (1 - smoothstep(0, 8, inset));
 }
 
 export function ceilingAt(x: number): number {
   return ceilingFor(x, current);
 }
 
-function slopeFor(x: number, route: Route): number {
+function slopeFor(x: number, route: Route, scale = getLiveTuning().terrainScale): number {
   return (
-    (heightFor(x + SLOPE_SAMPLE_HALF_WIDTH, route) -
-      heightFor(x - SLOPE_SAMPLE_HALF_WIDTH, route)) /
+    (heightFor(x + SLOPE_SAMPLE_HALF_WIDTH, route, scale) -
+      heightFor(x - SLOPE_SAMPLE_HALF_WIDTH, route, scale)) /
     (SLOPE_SAMPLE_HALF_WIDTH * 2)
   );
 }
 
 /**
  * Create an isolated terrain reader for replay/poster work without mutating
- * active world seed, caches, or seed listeners.
+ * active world seed, caches, or seed listeners. A replay always uses stock relief.
  */
 export function createTerrainSampler(
   seed: number,
@@ -258,9 +258,9 @@ export function createTerrainSampler(
   assertTerrainVersion(terrainVersion);
   const route = routeFor(seed, mapId);
   return {
-    heightAt: (x) => heightFor(x, route),
-    ceilingAt: (x) => ceilingFor(x, route),
-    slopeAt: (x) => slopeFor(x, route),
+    heightAt: (x) => heightFor(x, route, 1),
+    ceilingAt: (x) => ceilingFor(x, route, 1),
+    slopeAt: (x) => slopeFor(x, route, 1),
     segmentKindAt: (x) =>
       segmentKindFor(
         Math.max(0, Math.floor((x - START_X) / TERRAIN_SEGMENT_LENGTH)),

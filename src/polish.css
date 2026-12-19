@@ -143,6 +143,7 @@ button:focus-visible{outline:3px solid #ffc875;outline-offset:4px}
 .modal-copy,.drive-note,.vehicle-blurb,.notice-summary,.notice-item-text{font-size:13px;line-height:1.75;color:#d0d7df}
 .btn-primary,.btn-ghost,.upgrade-buy,.fov-step,.fov-reset,.vehicle-arrow,.challenge-modal textarea,.notice-card{border-radius:5px}
 .btn-primary,.btn-ghost{font-size:14px;font-weight:700;height:46px;justify-content:center}
+.btn-ghost:disabled{opacity:.5;cursor:default}
 .btn-primary{background:var(--sun);border-color:#ff8755;color:#fff}.btn-primary:hover{background:#f5753d;border-color:#ffa666}
 .btn-ghost,.vehicle-spec,.result-highlight,.notice-card,.challenge-modal textarea{background:#09172b8c}
 .modal .icon-btn,.garage-head .icon-btn,.notice-head .icon-btn{width:36px;height:36px}

@@ -5,7 +5,7 @@ import {
   NITRO_SPAWN_CHANCE,
   START_X,
 } from "./constants";
-import { ceilingAt, getLayoutSeed, heightAt, segmentKindAt } from "./physics/terrain";
+import { ceilingAt, getLayoutSeed, heightAt, segmentKindAt, type TerrainSampler } from "./physics/terrain";
 import type { CarState, Item } from "./types";
 import { mulberry32, TAU } from "./utils";
 
@@ -15,7 +15,13 @@ export function pickupRadius(type: Item["type"]): number {
   return 1.9;
 }
 
-export function generateChunkItems(chunk: number, items: Item[]): void {
+const liveTerrain = { heightAt, ceilingAt, segmentKindAt };
+
+export function generateChunkItems(
+  chunk: number, items: Item[],
+  terrain: Pick<TerrainSampler, "heightAt" | "ceilingAt" | "segmentKindAt"> = liveTerrain,
+): void {
+  const { heightAt, ceilingAt, segmentKindAt } = terrain;
   const rng = mulberry32(
     (((chunk + 7) * 0x9e3779b1) ^ getLayoutSeed()) >>> 0,
   );
