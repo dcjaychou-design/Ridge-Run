@@ -183,6 +183,18 @@ export class ParticleSystem {
     });
   }
 
+  spawnDebris(x: number, y: number, color: string, falling = false): void {
+    for (let i = 0; i < (falling ? 5 : 12); i++) {
+      this.add({
+        type: "debris", x, y, color, phase: i * 2.4,
+        vx: (Math.random() - 0.5) * (falling ? 3 : 9),
+        vy: falling ? 0.6 + Math.random() : -1.6 - Math.random() * 3,
+        life: 0.5 + Math.random() * 0.35, maxLife: 0.85,
+        size: (falling ? 0.04 : 0.09) * (1 + Math.random()),
+      });
+    }
+  }
+
   spawnPickup(x: number, y: number, color?: string): void {
     for (let i = 0; i < 8; i++) {
       const a = Math.random() * TAU;
@@ -411,7 +423,7 @@ export class ParticleSystem {
 
     for (let i = 0; i < len; i++) {
       const p = particles[i]!;
-      if (p.type !== "spark" && p.type !== "streak" && p.type !== "coin") {
+      if (p.type !== "debris" && p.type !== "spark" && p.type !== "streak" && p.type !== "coin") {
         continue;
       }
       const x = halfW + (p.x - vx) * scale;
@@ -420,7 +432,16 @@ export class ParticleSystem {
       const k = clamp(p.life / p.maxLife, 0, 1);
       const r = Math.max(1, p.size * scale * (1.2 - k * 0.45));
 
-      if (p.type === "streak") {
+      if (p.type === "debris") {
+        setLighter(false);
+        ctx.save();
+        ctx.globalAlpha = Math.min(1, k * 2);
+        ctx.translate(x, y);
+        ctx.rotate((p.phase ?? 0) + p.life * (p.vx + 8));
+        ctx.fillStyle = p.color ?? "#ffe6be";
+        ctx.fillRect(-r, -r * 0.46, r * 2, r * 0.92);
+        ctx.restore();
+      } else if (p.type === "streak") {
         setLighter(true);
         ctx.globalAlpha = k * 0.86;
         ctx.strokeStyle = p.color ?? "#f4c76d";

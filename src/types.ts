@@ -206,6 +206,8 @@ export interface PhysicsEvents {
   bodyContact: boolean;
   crashed: boolean;
   impacts: BodyImpact[];
+  /** Closest rock face in warning range, including a direct roof strike. */
+  ceiling?: Vec2 & { clearance: number };
 }
 
 export type JumpTier = 0 | 1 | 2 | 3;
@@ -307,7 +309,8 @@ export type ParticleType =
   | "streak"
   | "shockwave"
   | "coin"
-  | "flame";
+  | "flame"
+  | "debris";
 
 /* ---------- biomes / surface hazards ---------- */
 export type BiomeId = "alpine" | "glacier" | "canyon" | "summit" | "cavern";

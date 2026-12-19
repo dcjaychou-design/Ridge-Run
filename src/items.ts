@@ -5,7 +5,7 @@ import {
   NITRO_SPAWN_CHANCE,
   START_X,
 } from "./constants";
-import { getLayoutSeed, heightAt, segmentKindAt } from "./physics/terrain";
+import { ceilingAt, getLayoutSeed, heightAt, segmentKindAt } from "./physics/terrain";
 import type { CarState, Item } from "./types";
 import { mulberry32, TAU } from "./utils";
 
@@ -46,7 +46,7 @@ export function generateChunkItems(chunk: number, items: Item[]): void {
       items.push({
         type: "coin",
         x,
-        y: heightAt(x) - lift - arc,
+        y: Math.max(heightAt(x) - lift - arc, ceilingAt(x) + 0.55),
         vx: 0,
         vy: 0,
         phase: rng() * TAU,

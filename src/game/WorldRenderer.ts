@@ -5,6 +5,7 @@ import { HomeShowcase } from "../render/HomeShowcase";
 import { ItemRenderer } from "../render/ItemRenderer";
 import { JumpFxRenderer } from "../render/JumpFxRenderer";
 import { MountainRenderer } from "../render/MountainRenderer";
+import { drawCavern } from "../render/PropRenderer";
 import { ParticleSystem } from "../render/ParticleSystem";
 import type { RenderQualityProfile } from "../render/RenderQuality";
 import { SkyRenderer } from "../render/SkyRenderer";
@@ -122,6 +123,7 @@ export class WorldRenderer {
 
     this.sky.draw(rc);
     this.mountains.draw(rc, rc.view.x, () => this.atmosphere.drawPass(rc));
+    if (stage.id === "cavern") drawCavern(rc);
     this.terrain.draw(rc);
     this.track.draw(rc);
     this.terrain.drawVents(rc);

@@ -8,6 +8,8 @@ import {
   TERRAIN_LOOP_BOOST_STEP,
   TERRAIN_RAMP_START,
   TERRAIN_SEGMENT_LENGTH,
+  TUNNEL_MAX_CLEARANCE,
+  TUNNEL_MIN_CLEARANCE,
 } from "../constants";
 import { DEFAULT_MAP, MAPS, TERRAIN_THEMES, isMapId, themeAtStage } from "./maps";
 import type { MapId, TerrainSegmentKind, TerrainVersion } from "../types";
@@ -33,6 +35,7 @@ export const SLOPE_SAMPLE_HALF_WIDTH = 0.18;
 
 export interface TerrainSampler {
   heightAt: (x: number) => number;
+  ceilingAt: (x: number) => number;
   slopeAt: (x: number) => number;
   segmentKindAt: (x: number) => TerrainSegmentKind;
 }
@@ -215,6 +218,26 @@ function heightFor(x: number, route: Route): number {
   return base * ramp * difficultyFor(d) * getLiveTuning().terrainScale;
 }
 
+/** World Y grows downward. Open sky is -Infinity, never a collidable sentinel. */
+function ceilingFor(x: number, route: Route): number {
+  if (route.mapId !== "cavern") return -Infinity;
+  const d = x - START_X;
+  const seg = Math.floor(d / TERRAIN_SEGMENT_LENGTH);
+  if (segmentKindFor(seg, route) !== "tunnel") return -Infinity;
+  const span = 35 + 17 * segRandom(route.layoutSeed, seg, 23);
+  const offset = d - (seg + 0.5) * TERRAIN_SEGMENT_LENGTH;
+  const inset = span / 2 - Math.abs(offset);
+  if (inset < 0) return -Infinity;
+  const wave = 0.5 + 0.5 * Math.cos(offset * 0.36 + TAU * segRandom(route.layoutSeed, seg, 37));
+  const gap = TUNNEL_MIN_CLEARANCE + (TUNNEL_MAX_CLEARANCE - TUNNEL_MIN_CLEARANCE) * wave;
+  // Lift the portals clear of the approach; keep the exact same edge for drawing and probes.
+  return heightFor(x, route) - gap - 7 * (1 - smoothstep(0, 8, inset));
+}
+
+export function ceilingAt(x: number): number {
+  return ceilingFor(x, current);
+}
+
 function slopeFor(x: number, route: Route): number {
   return (
     (heightFor(x + SLOPE_SAMPLE_HALF_WIDTH, route) -
@@ -236,6 +259,7 @@ export function createTerrainSampler(
   const route = routeFor(seed, mapId);
   return {
     heightAt: (x) => heightFor(x, route),
+    ceilingAt: (x) => ceilingFor(x, route),
     slopeAt: (x) => slopeFor(x, route),
     segmentKindAt: (x) =>
       segmentKindFor(

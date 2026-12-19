@@ -73,6 +73,7 @@ export interface RunSession {
   tippedTimer: number;
   exhaustTimer: number;
   nitroExhaustTimer: number;
+  nextRockEcho: number;
   hasTouchedGround: boolean;
   chunkCursor: number;
   items: Item[];
@@ -172,6 +173,7 @@ export function createRunSession(fuelCapacity: number): RunSession {
     tippedTimer: 0,
     exhaustTimer: 0,
     nitroExhaustTimer: 0,
+    nextRockEcho: 0,
     hasTouchedGround: false,
     chunkCursor: 0,
     items: [],
@@ -212,6 +214,7 @@ export function resetRunSession(
   session.tippedTimer = 0;
   session.exhaustTimer = 0;
   session.nitroExhaustTimer = 0;
+  session.nextRockEcho = 0;
   session.hasTouchedGround = false;
   session.chunkCursor = 0;
   session.items = [];

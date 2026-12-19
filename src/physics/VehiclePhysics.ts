@@ -4,6 +4,7 @@ import {
   AIR_DAMPING,
   BRAKE,
   BUMP_STOP,
+  CEILING_WARNING_GAP,
   CREST_REBOUND_ACCEL,
   DAMPER,
   DUAL_PEDAL_DAMPING,
@@ -34,7 +35,7 @@ import type {
 } from "../types";
 import { clamp, lerp, smoothstep } from "../utils";
 import { surfaceAt, updraftAt } from "./biomes";
-import { heightAt, slopeAt } from "./terrain";
+import { ceilingAt, getWorldMap, heightAt, slopeAt } from "./terrain";
 import { getLiveTuning } from "./tuning";
 
 const SPRING_FORCE_CAP = 62000;
@@ -235,6 +236,21 @@ export class VehiclePhysics {
       car.wheelWorld[i]!.x = wx + travel * s;
       car.wheelWorld[i]!.y = wy - travel * c;
     }
+  }
+
+  private nearestCeiling(): PhysicsEvents["ceiling"] {
+    if (getWorldMap() !== "cavern") return;
+    const c = Math.cos(this.car.angle), s = Math.sin(this.car.angle);
+    let closest: PhysicsEvents["ceiling"];
+    for (const point of this.config.roofPoints) {
+      const x = this.worldX(point, c, s);
+      const y = ceilingAt(x);
+      const clearance = this.worldY(point, c, s) - y;
+      if (clearance <= CEILING_WARNING_GAP && (!closest || clearance < closest.clearance)) {
+        closest = { x, y, clearance };
+      }
+    }
+    return closest;
   }
 
   private roofHitsGround(): boolean {
@@ -539,14 +555,16 @@ export class VehiclePhysics {
       if (car.vx < 0) car.vx = -car.vx * 0.2;
     }
 
+    const ceiling = car.crashed ? undefined : this.nearestCeiling();
     let crashed = false;
     if (!car.crashed) {
       const roll = Math.abs(Math.atan2(Math.sin(car.angle), Math.cos(car.angle)));
-      if (this.roofHitsGround() || (roll > 2.25 && car.contactCount > 0)) {
-        car.crashed = true;
-        car.crashTimer = 0;
-        car.omega *= 0.55;
-        crashed = true;
+      if ((ceiling && ceiling.clearance <= 0) || this.roofHitsGround() || (roll > 2.25 && car.contactCount > 0)) {
+        crashed = this.forceCrash();
+        if (ceiling && ceiling.clearance <= 0) {
+          car.y -= ceiling.clearance;
+          car.vy = Math.max(0, car.vy);
+        }
       }
     }
 
@@ -560,6 +578,7 @@ export class VehiclePhysics {
       wheelGrounded,
       landingSpeed,
       bodyContact,
+      ceiling,
       crashed,
       impacts,
     };

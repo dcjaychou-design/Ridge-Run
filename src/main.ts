@@ -1072,6 +1072,11 @@ function simulate(dt: number): void {
   }
 
   const particles = worldRenderer.particles;
+  if (events.ceiling && (events.crashed || session.runTime >= session.nextRockEcho)) {
+    session.nextRockEcho = session.runTime + 0.55;
+    particles.spawnDebris(events.ceiling.x, events.ceiling.y, "#ffd493", true);
+    audio.rockEcho();
+  }
   for (const impact of events.impacts) {
     particles.spawnPickup(impact.x, impact.y, "#f0b15e");
     addShake(clamp(impact.strength * 0.06, 0.08, 0.44));
@@ -1179,7 +1184,7 @@ function simulate(dt: number): void {
     audio.crash();
     const rescue = canRescue({ used: session.rescueUsed, fuel: session.fuel });
     hud.showToast(
-      "翻车失控",
+      events.ceiling && events.ceiling.clearance <= 0 ? "撞上岩顶" : "翻车失控",
       rescue ? `即将救援 · 消耗 ${RESCUE_FUEL_COST} 点燃油` : "本程即将结算",
       "high",
     );

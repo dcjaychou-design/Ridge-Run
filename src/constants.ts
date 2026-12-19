@@ -187,6 +187,9 @@ export const TERRAIN_LOOP_BOOST_STEP = 0.12;
 /** Multi-loop amplification ceiling (approached smoothly past 12,000 m). */
 export const TERRAIN_LOOP_BOOST_CAP = 0.65;
 export const TERRAIN_LOOP_BOOST_RAMP = 140;
+export const TUNNEL_MIN_CLEARANCE = 3.2;
+export const TUNNEL_MAX_CLEARANCE = 4.2;
+export const CEILING_WARNING_GAP = 1.2;
 export const ICE_GRIP = 0.42;
 export const MUD_GRIP = 0.74;
 export const TIRE_PENALTY_OFFSET = 0.55;

@@ -420,6 +420,12 @@ export class AudioController {
     if (hit > 0.38) this.note(195, 0.095, 0.025 * hit, 91, 0.045, "triangle");
   }
 
+  rockEcho(): void {
+    this.burst(460, 105, 0.24, 0.055);
+    this.note(137, 0.32, 0.047, 71);
+    this.note(114, 0.31, 0.022, 59, 0.135);
+  }
+
   crash(): void {
     this.burst(1970, 145, 0.49, 0.17);
     this.note(171, 0.42, 0.083, 37, 0, "triangle");

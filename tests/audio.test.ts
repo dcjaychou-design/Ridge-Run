@@ -293,3 +293,15 @@ test("unsupported, prefixed and partially available Web Audio degrade without in
   assert.ok(ac.sources.every(s => s.stopAt === ac.currentTime));
   await Promise.resolve();
 });
+
+test("mine warning echoes use bounded audio-clock voices and respect mute", (t) => {
+  const { ac, audio } = fixture(t);
+  audio.ensure();
+  audio.rockEcho();
+  assert.ok(ac.sources.some(source => source.startAt > ac.currentTime));
+  const count = ac.sources.length;
+  audio.setMuted(true);
+  audio.rockEcho();
+  assert.equal(ac.sources.length, count);
+  assert.ok(ac.sources.every(source => source.stopAt === ac.currentTime));
+});
