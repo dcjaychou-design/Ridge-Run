@@ -11,6 +11,9 @@ export interface InputCallbacks {
   isGarageOpen: () => boolean;
   closeGarage: () => void;
   cycleGarage: (delta: -1 | 1) => void;
+  isMapOpen: () => boolean;
+  closeMap: () => void;
+  cycleMap: (direction: -1 | 1) => void;
   isTitleOpen: () => boolean;
   closeTitle: () => void;
   isNoticeOpen: () => boolean;
@@ -155,6 +158,17 @@ export class InputController {
     }
 
     if (code === "Tab") return;
+
+    if (this.cb.isMapOpen()) {
+      if (code === "Escape") {
+        event.preventDefault();
+        this.cb.closeMap();
+      } else if (!isFormControl(target) && (code === "ArrowLeft" || code === "ArrowRight")) {
+        event.preventDefault();
+        this.cb.cycleMap(code === "ArrowLeft" ? -1 : 1);
+      }
+      return;
+    }
 
     if (this.cb.isTitleOpen()) {
       if (code === "Escape") {

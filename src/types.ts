@@ -282,6 +282,7 @@ export interface RenderContext {
   palette: BiomePalette;
   /** Isolated close-up for the title screen. Never changes the live FOV. */
   showcase?: boolean;
+  mapSheet?: boolean;
   /** A still has no following frame in which to refresh stale scenery. */
   still?: boolean;
   /** Optional mobile/adaptive render quality budget. */

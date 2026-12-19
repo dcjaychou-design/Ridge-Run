@@ -16,6 +16,8 @@ import {
 } from "../src/game/RunState.ts";
 import { StuntSystem } from "../src/game/StuntSystem.ts";
 import { GhostRecorder } from "../src/ghost/GhostSystem.ts";
+import { selectMap } from "../src/ui/MapSelectModal.ts";
+import { MAP_ORDER, MAPS } from "../src/physics/maps.ts";
 import { defaultSave } from "../src/storage.ts";
 
 test("RunState resolves configs, builds multi-ghost entries, and snapshots sprint HUD cleanly", () => {
@@ -140,4 +142,28 @@ test("standard PB, rival route and garage mileage use different scopes", () => {
   assert.equal(save.unlockedMaps.length, 6);
   assert.equal(save.mapGhosts.medley, undefined);
   assert.equal(save.mapBests.alpine, 200);
+});
+
+test("browsing cannot spend coins; mileage unlocks are free and purchases are idempotent", () => {
+  for (const id of MAP_ORDER) {
+    const save = defaultSave();
+    const map = MAPS[id];
+    assert.equal(save.unlockedMaps.includes(id), map.unlockCoins === 0);
+    if (!map.unlockCoins) continue;
+    save.coins = map.unlockCoins - 1;
+    assert.equal(selectMap(save, id, true), false);
+    save.coins++;
+    assert.equal(selectMap(save, id), false);
+    assert.equal(save.selectedMap, "alpine");
+    assert.equal(selectMap(save, id, true), true);
+    assert.equal(save.selectedMap, id);
+    assert.equal(selectMap(save, id, true), true);
+    assert.equal(save.coins, 0);
+    assert.equal(save.unlockedMaps.filter(m => m === id).length, 1);
+    const earned = defaultSave();
+    earned.best = map.unlockBest;
+    earned.coins = 1000;
+    assert.equal(selectMap(earned, id), true);
+    assert.equal(earned.coins, 1000);
+  }
 });

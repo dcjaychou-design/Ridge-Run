@@ -35,6 +35,7 @@ export interface WorldRenderParams {
   sceneryDistance: number;
   distance: number;
   freshRoute: boolean;
+  mapSheet: boolean;
   quality: RenderQualityProfile;
   vehicle: VehicleConfig;
   renderCar: CarState;
@@ -116,6 +117,7 @@ export class WorldRenderer {
       stage,
       palette,
       still: freshRoute,
+      mapSheet: params.mapSheet,
       quality,
     };
     const rc =

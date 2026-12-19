@@ -53,3 +53,25 @@ test("menu showcase seats all three vehicles on the real slope without moving th
     }
   }
 });
+
+test("same-seed map changes refit the parked rig above the portrait map drawer", () => {
+  const showcase = new HomeShowcase();
+  const slopes = new Set<number>();
+  try {
+    for (const map of ["alpine", "glacier", "summit", "cavern", "canyon", "medley"] as const) {
+      setWorldSeed(0, undefined, map);
+      const rc = showcase.compose({
+        ctx: {} as CanvasRenderingContext2D, width: 390, height: 844, time: 0,
+        view: { x: 0, y: 0, scale: 38 }, mapSheet: true,
+        stage: stageInfoAt(0), palette: biomePaletteAt(0),
+      }, VEHICLES.truck);
+      slopes.add(showcase.car.angle);
+      for (const wheel of showcase.car.wheelWorld) {
+        assert.ok(Math.abs((heightAt(wheel.x) - wheel.y) * Math.cos(showcase.car.angle) - VEHICLES.truck.wheelRadius) < 0.12);
+        const bottom = rc.height / 2 + (wheel.y + VEHICLES.truck.wheelRadius - rc.view.y) * rc.view.scale;
+        assert.ok(bottom < rc.height * 0.37);
+      }
+    }
+    assert.ok(slopes.size >= 5);
+  } finally { setWorldSeed(0); }
+});

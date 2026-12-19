@@ -30,8 +30,11 @@ export class HomeShowcase {
     const portrait = w < h * 0.94;
     const size = (config.id === "truck" ? 0.82 : config.id === "moto" ? 1.1 : 1);
     this.view.scale = Math.min(w * (portrait ? 0.164 : 0.092), h * 0.17) * size;
+    // A portrait bottom sheet leaves the upper third for the live route preview.
+    const framing = portrait ? (rc.mapSheet ? -0.31 : -0.008) : 0.113;
+    if (portrait && rc.mapSheet) this.view.scale = Math.min(this.view.scale, h * 0.105 * size);
     this.view.x = this.car.x - (portrait ? 0.058 : 0.209) * w / this.view.scale;
-    this.view.y = this.car.y - (portrait ? -0.008 : 0.113) * h / this.view.scale;
+    this.view.y = this.car.y - framing * h / this.view.scale;
     if (!this.context) this.context = { ...rc, view: this.view };
     else {
       Object.assign(this.context, rc);

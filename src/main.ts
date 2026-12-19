@@ -70,7 +70,7 @@ import { VehiclePhysics } from "./physics/VehiclePhysics";
 import { stageInfoAt, surfaceAt } from "./physics/biomes";
 import { fuelBurnRate, remainingNitro, requestNitro } from "./physics/fuel";
 import { canRescue, recoveryPosition } from "./physics/recovery";
-import { segmentKindAt, setWorldSeed, slopeAt } from "./physics/terrain";
+import { getWorldMap, segmentKindAt, setWorldSeed, slopeAt } from "./physics/terrain";
 import { stepTrackProps } from "./physics/trackProps";
 import { isLiveTuningModified } from "./physics/tuning";
 import {
@@ -107,6 +107,7 @@ import type {
 import { ChallengeController, type RunSummary } from "./ui/ChallengeController";
 import { GarageModal } from "./ui/GarageModal";
 import { HudController } from "./ui/HudController";
+import { MapSelectModal } from "./ui/MapSelectModal";
 import { MissionBoard } from "./ui/MissionBoard";
 import { NoticeModal } from "./ui/NoticeModal";
 import { Overlays, onOverlayStackChange } from "./ui/Overlays";
@@ -170,9 +171,27 @@ const audio = new AudioController(save.muted, (muted) => {
   hud.setMuted(muted);
 });
 
-const titleScreen = new TitleScreen(audio, requestSceneRefresh, () =>
+const titleScreen = new TitleScreen(audio, () =>
   missionBoard.sync(save.missions, true),
 );
+
+const mapSelect = new MapSelectModal(save, audio, (id) => {
+  if (state !== "intro") return;
+  if (getWorldMap() !== id && !reducedMotionQuery?.matches) {
+    // Cross-fade a single CSS-resolution still, not a second running world.
+    const still = byId<HTMLCanvasElement>("previewStill");
+    if (still.width !== W) still.width = W;
+    if (still.height !== H) still.height = H;
+    still.getContext("2d")?.drawImage(canvas, 0, 0, W, H);
+    still.getAnimations?.().forEach(effect => effect.cancel());
+    still.animate?.([{ opacity: 1 }, { opacity: 0 }], { duration: 320, easing: "ease-out" });
+  }
+  setWorldSeed(0, undefined, id);
+  freshRoute = true;
+  hud.updateMeta(save.mapBests[id] ?? 0, save.coins);
+  challengeController.updateModeUi();
+  requestSceneRefresh();
+});
 
 const tuningPanel = new TuningPanel({
   getCameraWidth: () => save.cameraWidth,
@@ -205,6 +224,7 @@ const noticeModal = new NoticeModal({
     state === "intro" &&
     !garage.isOpen &&
     !titleScreen.isOpen &&
+    !mapSelect.isOpen &&
     overlays.challenge.classList.contains("is-hidden"),
 });
 
@@ -261,6 +281,9 @@ const input = new InputController({
   isGarageOpen: () => garage.isOpen,
   closeGarage: () => garage.close(),
   cycleGarage: (delta) => garage.cycle(delta),
+  isMapOpen: () => mapSelect.isOpen,
+  closeMap: () => mapSelect.close(),
+  cycleMap: delta => mapSelect.cycle(delta),
   isTitleOpen: () => titleScreen.isOpen,
   closeTitle: () => titleScreen.close(),
   isNoticeOpen: () => overlays.isNoticeOpen(),
@@ -561,6 +584,11 @@ function resetRun(): void {
 }
 
 function startRun(mode: RunMode = runMode): void {
+  if (mapSelect.isOpen) return;
+  if (state === "intro" && mode === "standard" && mapSelect.locked) {
+    mapSelect.open();
+    return;
+  }
   const loadedPack =
     state !== "intro" && runMode === "challenge"
       ? runConfig.ghosts
@@ -572,12 +600,11 @@ function startRun(mode: RunMode = runMode): void {
   }
   const rival = loadedPack[0];
   if (mode === "challenge" && rival?.mode === "standard" && !save.unlockedMaps.includes(rival.mapId)) {
-    const map = MAPS[rival.mapId];
-    audio.deny();
-    hud.showToast(`先解锁${map.name}`, `常规最佳 ${map.unlockBest}m 或 ${map.unlockCoins} 金币`, "high");
+    mapSelect.open(rival.mapId);
     return;
   }
   const fromMenu = state === "intro";
+  if (fromMenu) byId("previewStill").getAnimations?.().forEach(effect => effect.cancel());
   const previousDailyDate = save.dailyDate;
   runMode = mode;
   runConfig = resolveRunConfig(mode, loadedPack);
@@ -646,10 +673,10 @@ function startRun(mode: RunMode = runMode): void {
   } else if (runConfig.ghosts.length > 0) {
     hud.showToast(
       "发车",
-      `PB 幽灵 · ${runConfig.ghosts[0]!.distance}m 同屏陪跑`,
+      `${MAPS[runConfig.mapId].name} · PB 幽灵 ${runConfig.ghosts[0]!.distance}m`,
     );
   } else {
-    hud.showToast("按住油门出发", "腾空后松油门，车身对齐绿色落点线", "low");
+    hud.showToast(`${MAPS[runConfig.mapId].name} · 按住油门出发`, MAPS[runConfig.mapId].hint, "low");
   }
   if (document.activeElement instanceof HTMLElement) {
     document.activeElement.blur();
@@ -901,6 +928,7 @@ function goHome(): void {
   overSettleTimer = 0;
   state = "intro";
   runMode = "standard";
+  mapSelect.restoreSelection();
   runConfig = resolveRunConfig("standard");
   challengeController.setLastSummary(null);
   input.clearPressed();
@@ -1313,10 +1341,10 @@ function render(time: number): void {
     time,
     state,
     view,
-    sceneryDistance:
-      state === "intro" ? titleScreen.previewDistance : session.distance,
+    sceneryDistance: state === "intro" ? 0 : session.distance,
     distance: session.distance,
     freshRoute: wasFresh,
+    mapSheet: mapSelect.isOpen,
     quality: activeQuality,
     vehicle: physics.vehicle,
     renderCar,
@@ -1335,6 +1363,7 @@ function hasCoveringOverlay(): boolean {
   return (
     garage.isOpen ||
     titleScreen.isOpen ||
+    mapSelect.isOpen ||
     overlays.isNoticeOpen() ||
     !overlays.challenge.classList.contains("is-hidden") ||
     !overlays.poster.classList.contains("is-hidden")
@@ -1453,18 +1482,19 @@ const garage = new GarageModal(save, {
     if (kind === "upgrade") audio.upgrade();
     else if (kind === "unlock") audio.unlock();
     else audio.select();
-    hud.updateMeta(save.mapBests[save.selectedMap] ?? 0, save.coins);
+    hud.updateMeta(save.mapBests[mapSelect.mapId] ?? 0, save.coins);
     hud.update(snapshot(), true);
     if (kind !== "upgrade" && state === "intro") {
       runConfig = resolveRunConfig("standard");
       resetRun();
+      setWorldSeed(0, undefined, mapSelect.mapId);
       snapCamera();
       challengeController.updateModeUi();
       requestSceneRefresh();
     }
   },
   onClose: () => {
-    hud.updateMeta(save.mapBests[save.selectedMap] ?? 0, save.coins);
+    hud.updateMeta(save.mapBests[mapSelect.mapId] ?? 0, save.coins);
     hud.update(snapshot(), true);
     requestSceneRefresh();
   },

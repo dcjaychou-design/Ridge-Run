@@ -42,7 +42,7 @@ function browserFixture() {
   let reducedMotion = true;
   let instant = Date.parse("2026-11-22T23:59:58Z");
   const storage = new Map([[SAVE_KEY, JSON.stringify({
-    ruleset: CURRENT_RULESET,
+    ruleset: CURRENT_RULESET, coins: 500,
     dailyDate: "2026-11-22", dailyBest: 200, dailyFirstClaimed: true,
     missions: [
       { id: "wheelie-3.5", kind: "wheelie", target: 3.5, reward: 50, progress: 0, done: false },
@@ -234,7 +234,7 @@ test("game entry coalesces end and restart frames, keeps UTC entry dates and rou
       }
       this.car.y = -15;
     }
-    return { wasGrounded: balancing, grounded: balancing, wasWheelGrounded: balancing, wheelGrounded: balancing,
+    return { nitroActive: false, wasGrounded: balancing, grounded: balancing, wasWheelGrounded: balancing, wheelGrounded: balancing,
       bodyContact: false, crashed, impacts: [] };
   };
 
@@ -243,10 +243,38 @@ test("game entry coalesces end and restart frames, keeps UTC entry dates and rou
     await import("../src/main.ts");
     assert.deepEqual(h.tick(), { paints: 1, pending: 0 });
     h.node("prevStageBtn").click();
-    assert.equal(h.node("previewStage").textContent, "STAGE 04");
+    assert.equal(h.node("previewName").textContent, "废弃矿洞");
+    assert.equal(h.node("previewStage").textContent, "未解锁");
+    assert.equal(h.node("startLabel").textContent, "查看解锁");
+    assert.equal(getWorldMap(), "cavern");
+    h.key("KeyD", h.body);
+    assert.equal(h.node("mapOverlay").classList.contains("is-hidden"), false);
+    assert.equal(h.node("gasBtn").classList.contains("is-pressed"), false);
+    assert.equal(h.save().coins, 500);
+    h.key("ArrowLeft", h.body);
+    assert.equal(getWorldMap(), "medley");
+    h.key("Escape");
+    assert.equal(getWorldMap(), "cavern");
+    assert.equal(h.save().coins, 500);
     assert.deepEqual(h.tick(), { paints: 1, pending: 0 });
     h.node("nextStageBtn").click();
-    assert.equal(h.node("previewStage").textContent, "STAGE 01");
+    assert.equal(h.node("previewName").textContent, "晨雾松林");
+    assert.equal(h.node("startLabel").textContent, "发车出发");
+    h.location.hash = "#challenge=RRQ.s.cavern.rally.200";
+    h.window.dispatch("hashchange");
+    h.node("challengeStartBtn").click();
+    assert.equal(h.node("mapOverlay").classList.contains("is-hidden"), false);
+    assert.equal(h.save().selectedMap, "alpine");
+    h.node("mapConfirmBtn").click();
+    assert.equal(h.save().coins, 100);
+    assert.equal(h.save().selectedMap, "cavern");
+    h.node("challengeStartBtn").click();
+    assert.equal(getWorldMap(), "cavern");
+    h.key("Escape", h.body);
+    h.node("pauseHomeBtn").click();
+    h.node("challengeClearBtn").click();
+    h.node("nextStageBtn").click();
+    assert.equal(h.save().selectedMap, "alpine");
     const boost = h.node("boostBtn");
     const assist = h.node("settingsNitroBtn");
     assert.equal(boost.hidden, false);
