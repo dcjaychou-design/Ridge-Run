@@ -5,7 +5,7 @@ import {
   NITRO_SPAWN_CHANCE,
   START_X,
 } from "./constants";
-import { getWorldSeed, heightAt, segmentKindAt } from "./physics/terrain";
+import { getLayoutSeed, heightAt, segmentKindAt } from "./physics/terrain";
 import type { CarState, Item } from "./types";
 import { mulberry32, TAU } from "./utils";
 
@@ -17,7 +17,7 @@ export function pickupRadius(type: Item["type"]): number {
 
 export function generateChunkItems(chunk: number, items: Item[]): void {
   const rng = mulberry32(
-    (((chunk + 7) * 0x9e3779b1) ^ getWorldSeed()) >>> 0,
+    (((chunk + 7) * 0x9e3779b1) ^ getLayoutSeed()) >>> 0,
   );
   const baseX = START_X + chunk * CHUNK;
   let coinStart = Number.POSITIVE_INFINITY;

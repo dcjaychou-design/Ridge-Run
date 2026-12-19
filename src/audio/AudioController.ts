@@ -29,6 +29,7 @@ const RIDGE = {
   glacier: { hz: 910, gain: 0.018 },
   canyon: { hz: 295, gain: 0.021 },
   summit: { hz: 720, gain: 0.022 },
+  cavern: { hz: 165, gain: 0.024 },
 };
 const COINS = [784, 880, 988, 1175, 1319];
 const MASTER = 0.74;

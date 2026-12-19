@@ -1,4 +1,5 @@
 import {
+  getWorldMap,
   getWorldSeed,
   getWorldTerrainVersion,
   heightAt,
@@ -13,6 +14,7 @@ const MAX_TILES = 24;
 /** World-space paths survive camera movement, zoom and biome colour fades.
  * Keep only a small sliding window for the active seed and terrain version. */
 export class StrataCache {
+  private mapId = getWorldMap();
   private seed = -1;
   private terrainVersion = -1;
   private terrainScale = 1;
@@ -24,11 +26,13 @@ export class StrataCache {
     const terrainVersion = getWorldTerrainVersion();
     const terrainScale = getLiveTuning().terrainScale;
     if (
+      this.mapId !== getWorldMap() ||
       seed !== this.seed ||
       terrainVersion !== this.terrainVersion ||
       Math.abs(terrainScale - this.terrainScale) > 1e-6
     ) {
       this.tiles.clear();
+      this.mapId = getWorldMap();
       this.seed = seed;
       this.terrainVersion = terrainVersion;
       this.terrainScale = terrainScale;

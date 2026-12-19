@@ -24,9 +24,9 @@ export type GhostMode = "standard" | "daily" | "sprint";
 export type GhostKind = "pb" | "rival";
 
 /**
- * Current modular set-piece ridge revision (v5).
+ * Current modular set-piece ridge revision (v6).
  */
-export type TerrainVersion = 5;
+export type TerrainVersion = 6;
 
 export type TerrainSegmentKind =
   | "rolling"
@@ -34,7 +34,8 @@ export type TerrainSegmentKind =
   | "whoops"
   | "climb"
   | "basin"
-  | "summitGap";
+  | "summitGap"
+  | "tunnel";
 
 /**
  * A compressed run replay. `frames` stores `[x, y, angle]` triplets: the
@@ -309,7 +310,8 @@ export type ParticleType =
   | "flame";
 
 /* ---------- biomes / surface hazards ---------- */
-export type BiomeId = "alpine" | "glacier" | "canyon" | "summit";
+export type BiomeId = "alpine" | "glacier" | "canyon" | "summit" | "cavern";
+export type MapId = BiomeId | "medley";
 export type SurfaceKind = "ground" | "ice" | "mud";
 export type DetailStyle = "pine" | "snow" | "rock" | "aurora";
 export type AtmosphereMode = "mote" | "snow" | "sand" | "night";

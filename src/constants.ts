@@ -178,7 +178,7 @@ export const MISSION_SLOTS = 3;
 export const STAGE_LENGTH = 500;
 export const BIOME_PERIOD = 2000;
 export const BIOME_TRANSITION = 45;
-export const CURRENT_TERRAIN_VERSION: TerrainVersion = 5;
+export const CURRENT_TERRAIN_VERSION: TerrainVersion = 6;
 /** Length of each modular set-piece terrain block in world metres. */
 export const TERRAIN_SEGMENT_LENGTH = 56;
 /** Distance into the ridge where the profile first leaves the launch apron. */

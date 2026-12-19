@@ -9,23 +9,24 @@ import {
   TERRAIN_RAMP_START,
   TERRAIN_SEGMENT_LENGTH,
 } from "../constants";
-import type { TerrainSegmentKind, TerrainVersion } from "../types";
+import { DEFAULT_MAP, MAPS, TERRAIN_THEMES, isMapId, themeAtStage } from "./maps";
+import type { MapId, TerrainSegmentKind, TerrainVersion } from "../types";
 import { mulberry32, smoothstep, TAU } from "../utils";
 import { getLiveTuning, onLiveTuningChange } from "./tuning";
 
 /**
- * Modular C1-smooth set-piece ridge generator (v5).
+ * Modular C1-smooth set-piece ridge generator (v6).
  *
  * The world past `START_X` is partitioned into fixed 56 m macro blocks.
  * Each block connects deterministic boundary anchors `(height, slope)` via a
  * cubic Hermite spine and overlays a biome-weighted set-piece feature
- * (`rolling`, `launch`, `whoops`, `climb`, `basin`, `summitGap`) windowed by a
+ * (`rolling`, `launch`, `whoops`, `climb`, `basin`, `summitGap`, `tunnel`) windowed by a
  * C1-flat smoothstep envelope (`env(0) = env'(0) = env(1) = env'(1) = 0`).
  *
  * This guarantees:
  * - O(1) random-access evaluation at any world X (no sequential drift)
  * - Exact C1 continuity across every segment, biome, and 2000 m loop boundary
- * - Distinct physical rhythms for Misty Pines, Glacier Ridge, Red Canyon, and Night Summit
+ * - Map-specific rhythms, including the classic four-season itinerary
  */
 
 export const SLOPE_SAMPLE_HALF_WIDTH = 0.18;
@@ -43,20 +44,19 @@ export interface TerrainSegmentInfo {
   endX: number;
 }
 
-const BIOME_SEGMENTS: readonly (readonly TerrainSegmentKind[])[] = [
-  // Stage 0 · Misty Pines: inviting flow, clear launches, light rhythm whoops
-  ["rolling", "launch", "rolling", "whoops", "climb", "launch"],
-  // Stage 1 · Glacier Ridge: sweeping dives, slick crests and sustained climbs
-  ["launch", "rolling", "climb", "launch", "whoops", "climb"],
-  // Stage 2 · Red Canyon: deep mud basins, technical climbs and rough washboards
-  ["basin", "climb", "whoops", "basin", "launch", "climb"],
-  // Stage 3 · Night Summit: thermal gap bowls and soaring alpine launches
-  ["summitGap", "launch", "climb", "summitGap", "whoops", "launch"],
-];
+interface Route {
+  mapId: MapId;
+  seed: number;
+  layoutSeed: number;
+}
 
-const BIOME_ANCHOR_SPAN = [2.2, 2.8, 3.3, 3.6] as const;
+function routeFor(seed: number, mapId: MapId): Route {
+  if (!isMapId(mapId)) throw new RangeError(`Unsupported map: ${mapId}`);
+  const normalized = normalizeSeed(seed);
+  return { mapId, seed: normalized, layoutSeed: (normalized ^ MAPS[mapId].salt) >>> 0 };
+}
 
-let currentSeed = 0;
+let current = routeFor(0, DEFAULT_MAP);
 let currentVersion: TerrainVersion = CURRENT_TERRAIN_VERSION;
 
 type SeedListener = () => void;
@@ -88,27 +88,28 @@ function segRandom(seed: number, index: number, salt: number): number {
   return mulberry32(mixed)();
 }
 
-function biomeIndexForDistance(distance: number): number {
-  const globalStage = Math.floor(Math.max(0, distance) / STAGE_LENGTH);
-  return ((globalStage % 4) + 4) % 4;
+function themeFor(distance: number, mapId: MapId) {
+  return TERRAIN_THEMES[themeAtStage(mapId, Math.floor(distance / STAGE_LENGTH))];
 }
 
-function segmentKindFor(seg: number, seed: number): TerrainSegmentKind {
+function segmentKindFor(seg: number, route: Route): TerrainSegmentKind {
   if (seg <= 0) return "rolling";
+  const { mapId, seed, layoutSeed } = route;
+  // Guarantee a signature segment even on short runs.
+  if (mapId === "cavern" && seg % 5 === 1) return "tunnel";
+  if (mapId === "canyon" && seg % 4 === 1) return "basin";
+  if (mapId === "summit" && seg % 4 === 1) return "summitGap";
   if (seg === 1 && seed === 0) return "rolling";
   if (seg === 2 && seed === 0) return "launch";
-  const midDist = (seg + 0.5) * TERRAIN_SEGMENT_LENGTH;
-  const biome = biomeIndexForDistance(midDist);
-  const table = BIOME_SEGMENTS[biome]!;
-  const pick = Math.floor(segRandom(seed, seg, 7) * table.length);
-  return table[pick] ?? "rolling";
+  const table = themeFor((seg + 0.5) * TERRAIN_SEGMENT_LENGTH, mapId).segments;
+  return table[Math.floor(segRandom(layoutSeed, seg, 7) * table.length)]!;
 }
 
-function anchorAt(k: number, seed: number): { h: number; s: number } {
+function anchorAt(k: number, route: Route): { h: number; s: number } {
   if (k <= 0) return { h: 0, s: 0 };
   const dist = k * TERRAIN_SEGMENT_LENGTH;
-  const biome = biomeIndexForDistance(dist);
-  const span = BIOME_ANCHOR_SPAN[biome] ?? 4.2;
+  const span = themeFor(dist, route.mapId).span;
+  const seed = route.layoutSeed;
   const r1 = segRandom(seed, k, 1);
   const r2 = segRandom(seed, k, 2);
   if (k === 1) {
@@ -148,6 +149,8 @@ function featureProfile(kind: TerrainSegmentKind, u: number): number {
     case "basin":
       // Deep canyon valley bowl that rewards carrying speed across the floor.
       return 5.4 * bell - 0.55 * (0.5 * (1 - Math.cos(2 * TAU * u)));
+    case "tunnel":
+      return 1.4 * bell - 0.9 * sWave;
     case "summitGap":
       // Twin flanking ridges around a soaring thermal valley trough.
       return 4.8 * bell - 1.9 * (0.5 * (1 - Math.cos(2 * TAU * u)));
@@ -155,7 +158,7 @@ function featureProfile(kind: TerrainSegmentKind, u: number): number {
 }
 
 /** Per-loop amplification, ramped smoothly across every 2000 m seam. */
-function cycleBoostFor(d: number): number {
+export function cycleBoostFor(d: number): number {
   const cycle = Math.floor(Math.max(d, 0) / BIOME_PERIOD);
   if (cycle <= 0) return 0;
   const rampProgress = smoothstep(
@@ -177,7 +180,7 @@ export function terrainDifficultyAt(distance: number): number {
   return difficultyFor(distance);
 }
 
-function heightFor(x: number, seed: number): number {
+function heightFor(x: number, route: Route): number {
   const d = x - START_X;
   if (d < -2.5) {
     const back = d + 2.5;
@@ -190,8 +193,8 @@ function heightFor(x: number, seed: number): number {
 
   const seg = Math.floor(d / TERRAIN_SEGMENT_LENGTH);
   const u = (d - seg * TERRAIN_SEGMENT_LENGTH) / TERRAIN_SEGMENT_LENGTH;
-  const a0 = anchorAt(seg, seed);
-  const a1 = anchorAt(seg + 1, seed);
+  const a0 = anchorAt(seg, route);
+  const a1 = anchorAt(seg + 1, route);
 
   // Cubic Hermite basis connecting anchor heights and tangents cleanly.
   const u2 = u * u;
@@ -206,16 +209,16 @@ function heightFor(x: number, seed: number): number {
     h01 * a1.h +
     h11 * TERRAIN_SEGMENT_LENGTH * a1.s;
 
-  const kind = segmentKindFor(seg, seed);
-  const featureScale = seg === 0 ? 0.87 : 0.88 + segRandom(seed, seg, 3) * 0.24;
+  const kind = segmentKindFor(seg, route);
+  const featureScale = seg === 0 ? 0.87 : 0.88 + segRandom(route.layoutSeed, seg, 3) * 0.24;
   const base = spine + featureProfile(kind, u) * featureScale;
   return base * ramp * difficultyFor(d) * getLiveTuning().terrainScale;
 }
 
-function slopeFor(x: number, seed: number): number {
+function slopeFor(x: number, route: Route): number {
   return (
-    (heightFor(x + SLOPE_SAMPLE_HALF_WIDTH, seed) -
-      heightFor(x - SLOPE_SAMPLE_HALF_WIDTH, seed)) /
+    (heightFor(x + SLOPE_SAMPLE_HALF_WIDTH, route) -
+      heightFor(x - SLOPE_SAMPLE_HALF_WIDTH, route)) /
     (SLOPE_SAMPLE_HALF_WIDTH * 2)
   );
 }
@@ -227,16 +230,17 @@ function slopeFor(x: number, seed: number): number {
 export function createTerrainSampler(
   seed: number,
   terrainVersion: TerrainVersion = CURRENT_TERRAIN_VERSION,
+  mapId: MapId = DEFAULT_MAP,
 ): TerrainSampler {
   assertTerrainVersion(terrainVersion);
-  const normalizedSeed = normalizeSeed(seed);
+  const route = routeFor(seed, mapId);
   return {
-    heightAt: (x) => heightFor(x, normalizedSeed),
-    slopeAt: (x) => slopeFor(x, normalizedSeed),
+    heightAt: (x) => heightFor(x, route),
+    slopeAt: (x) => slopeFor(x, route),
     segmentKindAt: (x) =>
       segmentKindFor(
         Math.max(0, Math.floor((x - START_X) / TERRAIN_SEGMENT_LENGTH)),
-        normalizedSeed,
+        route,
       ),
   };
 }
@@ -245,24 +249,34 @@ export function createTerrainSampler(
 export function setWorldSeed(
   seed: number,
   terrainVersion: TerrainVersion = CURRENT_TERRAIN_VERSION,
+  mapId: MapId = DEFAULT_MAP,
 ): void {
   assertTerrainVersion(terrainVersion);
-  const nextSeed = normalizeSeed(seed);
-  if (nextSeed === currentSeed && terrainVersion === currentVersion) return;
-  currentSeed = nextSeed;
+  const next = routeFor(seed, mapId);
+  if (next.seed === current.seed && next.mapId === current.mapId && terrainVersion === currentVersion) return;
+  current = next;
   currentVersion = terrainVersion;
   for (const listener of seedListeners) listener();
 }
 
 export function getWorldSeed(): number {
-  return currentSeed;
+  return current.seed;
+}
+
+export function getWorldMap(): MapId {
+  return current.mapId;
+}
+
+/** For deterministic item and hazard layouts only; wire seeds never contain the map salt. */
+export function getLayoutSeed(): number {
+  return current.layoutSeed;
 }
 
 export function getWorldTerrainVersion(): TerrainVersion {
   return currentVersion;
 }
 
-/** Lets caches (biome profiles, strata) drop when the seed or terrain scale changes. */
+/** Lets caches (biome profiles, strata) drop when the map, seed or terrain scale changes. */
 export function onWorldSeedChange(listener: SeedListener): void {
   seedListeners.add(listener);
 }
@@ -281,7 +295,7 @@ export function segmentInfoAt(x: number): TerrainSegmentInfo {
   const startX = START_X + index * TERRAIN_SEGMENT_LENGTH;
   return {
     index,
-    kind: segmentKindFor(index, currentSeed),
+    kind: segmentKindFor(index, current),
     startX,
     endX: startX + TERRAIN_SEGMENT_LENGTH,
   };
@@ -292,9 +306,9 @@ export function segmentKindAt(x: number): TerrainSegmentKind {
 }
 
 export function heightAt(x: number): number {
-  return heightFor(x, currentSeed);
+  return heightFor(x, current);
 }
 
 export function slopeAt(x: number): number {
-  return slopeFor(x, currentSeed);
+  return slopeFor(x, current);
 }

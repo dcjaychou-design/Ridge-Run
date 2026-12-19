@@ -105,7 +105,7 @@ test("modular set-piece terrain is C1-continuous across segment and loop boundar
 
 test("each biome exhibits its signature modular set-pieces and hazards", () => {
   try {
-    setWorldSeed(0);
+    setWorldSeed(0, undefined, "medley");
     // Red Canyon (1000..1500m) features canyon basins and mud patches
     const canyonKinds = new Set<string>();
     for (let d = 1000; d < 1500; d += TERRAIN_SEGMENT_LENGTH) {

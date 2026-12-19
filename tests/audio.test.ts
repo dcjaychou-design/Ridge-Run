@@ -179,6 +179,9 @@ test("road, slip, gusts, wind pressure and nitro respond independently to teleme
   ac.currentTime += 0.1;
   audio.updateEngine(true, true, 33, true);
   const ignition = level(jet);
+  ac.currentTime += 0.1;
+  audio.updateEngine(true, true, 33, true, "rally", { biome: "cavern" });
+  assert.ok(ridge.output.frequency.value < alpine && level(ridge) > 0);
   ac.currentTime += 0.32;
   audio.updateEngine(true, true, 33, true);
   assert.ok(ignition > level(jet) && level(jet) > 0);

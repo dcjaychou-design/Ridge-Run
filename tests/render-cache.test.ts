@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { STAGE_LENGTH } from "../src/constants.ts";
 import { biomePaletteAt, stageInfoAt } from "../src/physics/biomes.ts";
+import { setWorldSeed } from "../src/physics/terrain.ts";
 import { AtmosphereRenderer } from "../src/render/AtmosphereRenderer.ts";
 import { MountainRenderer } from "../src/render/MountainRenderer.ts";
 import {
@@ -16,6 +17,9 @@ import { VehicleRenderer } from "../src/render/VehicleRenderer.ts";
 import { readViewportMetrics } from "../src/ui/ViewportController.ts";
 import { VEHICLES } from "../src/constants.ts";
 import type { GhostRecord, RenderContext } from "../src/types.ts";
+
+// The four-season route exercises all transitions and weather layers.
+test.beforeEach(() => setWorldSeed(0, undefined, "medley"));
 
 function sceneryHarness() {
   let scale = 2;

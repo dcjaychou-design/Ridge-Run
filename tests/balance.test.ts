@@ -272,7 +272,7 @@ test("vehicles differentiate naturally in top speed and engine upgrades raise cr
   assert.ok(rallyLv10 > rallyLv1 * 1.25, `Lv.10 upgrades must visibly transform cruise speed (${rallyLv10.toFixed(1)} vs ${rallyLv1.toFixed(1)})`);
 });
 
-test("a single nitro bottle powers a real jump into a perfect landing on v5", () => {
+test("a single nitro bottle powers a real jump into a perfect landing on the alpine course", () => {
   setWorldSeed(0);
   // Enter the segment-2 launch dive heading into its kicker lip
   const physics = atSpeed("rally", START_X + 122, 18);
@@ -309,7 +309,7 @@ test("a single nitro bottle powers a real jump into a perfect landing on v5", ()
   assert.equal(landed, true, "one bottle should set up a balanced jump and landing");
 });
 
-test("the bike can land a full flip off an early v5 launch crest", () => {
+test("the bike can land a full flip off an early alpine launch crest", () => {
   setWorldSeed(0, CURRENT_TERRAIN_VERSION);
   const physics = atSpeed("moto", START_X + 128, 22);
   const stats = deriveVehicleStats(upgrades(5));

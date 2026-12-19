@@ -352,7 +352,7 @@ test("load moves to the rear under power and the nose under braking on every cha
 });
 
 test("on ice, improved grip turns wheelspin into forward speed", () => {
-  setWorldSeed(0);
+  setWorldSeed(0, undefined, "medley");
   const ice = visiblePatches(START_X + 500, START_X + 1000).find((p) => p.kind === "ice")!;
   const launch = (tires: number) => {
     const rig = new VehiclePhysics(VEHICLES.rally);

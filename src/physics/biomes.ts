@@ -8,7 +8,7 @@ import {
   TIRE_PENALTY_OFFSET,
 } from "../constants";
 import type {
-  BiomeId,
+  MapId,
   BiomePalette,
   StageInfo,
   SurfacePatch,
@@ -16,16 +16,8 @@ import type {
   UpdraftVent,
 } from "../types";
 import { clamp, lerp, mixHex, mulberry32, smoothstep, TAU } from "../utils";
-import { getWorldSeed, heightAt, onWorldSeedChange, segmentKindAt } from "./terrain";
-
-interface BiomeDefinition {
-  id: BiomeId;
-  name: string;
-  english: string;
-  hint: string;
-  accent: string;
-  palette: BiomePalette;
-}
+import { MAP_ORDER, MAPS, SEASONS, themeAtStage } from "./maps";
+import { getLayoutSeed, getWorldMap, heightAt, onWorldSeedChange, segmentKindAt } from "./terrain";
 
 /* Screen-printed alpine sunrise. Warm lit planes sit against cool ink shadows. */
 const ALPINE: BiomePalette = {
@@ -204,40 +196,55 @@ const SUMMIT: BiomePalette = {
   nightFactor: 1,
 };
 
-const BIOMES: BiomeDefinition[] = [
-  {
-    id: "alpine",
-    name: "晨雾松林",
-    english: "MISTY PINES",
-    hint: "路面稳定，找回爬坡节奏",
-    accent: "#f0b15e",
-    palette: ALPINE,
-  },
-  {
-    id: "glacier",
-    name: "高寒冰川",
-    english: "GLACIER RIDGE",
-    hint: "路面结冰，注意控油与轮胎抓地",
-    accent: "#89d8c8",
-    palette: GLACIER,
-  },
-  {
-    id: "canyon",
-    name: "赤岩峡谷",
-    english: "RED CANYON",
-    hint: "泥泞洼地，保持推力冲出陷车带",
-    accent: "#e3784c",
-    palette: CANYON,
-  },
-  {
-    id: "summit",
-    name: "极夜山巅",
-    english: "NIGHT SUMMIT",
-    hint: "夜色降临，开启大灯，借助上升气流",
-    accent: "#9fe8da",
-    palette: SUMMIT,
-  },
-];
+/** Grade the sky and lighting without changing the underlying terrain material. */
+function grade(base: BiomePalette, light: BiomePalette, amount: number, overrides: Partial<BiomePalette>): BiomePalette {
+  return {
+    ...blendPalettes(base, light, amount),
+    detailStyle: base.detailStyle, detailMix: base.detailMix, atmosphere: base.atmosphere,
+    snowCap: base.snowCap, treeAlpha: base.treeAlpha, aurora: base.aurora,
+    ...overrides,
+  };
+}
+
+const MINE = grade(CANYON, SUMMIT, 0.8, {
+  skyTop: "#0c0b17", skyUpper: "#161327", skyMid: "#292238", skyLow: "#413347",
+  skyHorizon: "#81545b", sunAlpha: 0, cloudAlpha: 0, birdAlpha: 0, starAlpha: 0,
+  rim: "#ecaf78", rimHalo: "#d97e54", rimSoft: "#ffe6be", nightFactor: 1,
+});
+
+const PALETTES: Record<MapId, readonly [BiomePalette, BiomePalette, BiomePalette, BiomePalette]> = {
+  medley: [ALPINE, GLACIER, CANYON, SUMMIT],
+  alpine: [
+    ALPINE,
+    grade(ALPINE, GLACIER, 0.44, { skyTop: "#20648d", sunCore: "#fffade", treeColor: "#184139", hazeColor: "#ffe3a2" }),
+    grade(ALPINE, CANYON, 0.58, { skyHorizon: "#ffd277", sunGlow: "#ff852b", treeAlpha: 0.52 }),
+    grade(ALPINE, SUMMIT, 0.86, { skyTop: "#101733", starAlpha: 1.2, sunAlpha: 0.18, treeAlpha: 0.68 }),
+  ],
+  glacier: [
+    GLACIER,
+    grade(GLACIER, SUMMIT, 0.32, { skyTop: "#173e94", skyHorizon: "#65dcff", rim: "#86ecff", snowCap: 0.36 }),
+    grade(GLACIER, ALPINE, 0.13, { skyTop: "#687990", skyUpper: "#8da4bd", cloudAlpha: 1, hazeAlpha: 0.32, sunAlpha: 0.22, snowCap: 0.54 }),
+    grade(GLACIER, SUMMIT, 0.8, { skyTop: "#061439", skyHorizon: "#528cbd", aurora: 0.92, rim: "#c0faff" }),
+  ],
+  canyon: [
+    CANYON,
+    grade(CANYON, ALPINE, 0.55, { skyTop: "#783e36", skyHorizon: "#ffda83", sunGlow: "#ffb83e" }),
+    grade(CANYON, ALPINE, 0.23, { skyTop: "#763326", skyMid: "#d57a35", hazeAlpha: 0.38, sunAlpha: 0.46 }),
+    grade(CANYON, SUMMIT, 0.56, { skyTop: "#210f28", skyLow: "#8a2635", skyHorizon: "#ce4836", sunCore: "#ff795d", sunAlpha: 0.93 }),
+  ],
+  summit: [
+    grade(SUMMIT, GLACIER, 0.22, { skyTop: "#0a1642", skyHorizon: "#415883", aurora: 0.18, nightFactor: 1 }),
+    grade(SUMMIT, GLACIER, 0.06, { skyTop: "#020715", skyHorizon: "#21417a", aurora: 0.35, starAlpha: 1.4, nightFactor: 1 }),
+    SUMMIT,
+    grade(SUMMIT, CANYON, 0.19, { skyTop: "#220e42", skyMid: "#382565", skyHorizon: "#74488c", rim: "#f0adff", nightFactor: 1 }),
+  ],
+  cavern: [
+    MINE,
+    grade(MINE, SUMMIT, 0.25, { skyTop: "#040811", skyHorizon: "#382f36", sunAlpha: 0, rim: "#da9552" }),
+    grade(MINE, SUMMIT, 0.5, { skyTop: "#0e0a29", skyHorizon: "#313977", rim: "#83f7ef", rimHalo: "#8057e8", sunAlpha: 0 }),
+    grade(MINE, CANYON, 0.42, { skyTop: "#240d19", skyHorizon: "#921f28", rim: "#ff9258", rimHalo: "#fa4521", sunAlpha: 0, nightFactor: 1 }),
+  ],
+};
 
 /* ---------- palette blending ---------- */
 export function blendPalettes(
@@ -296,7 +303,7 @@ export function blendPalettes(
 }
 
 /* ---------- stage math ---------- */
-const STAGE_COUNT = BIOMES.length;
+const STAGE_COUNT = SEASONS.length;
 const stageInfoCache = new Map<number, StageInfo>();
 const transitionPaletteCache = new Map<number, BiomePalette>();
 
@@ -304,38 +311,40 @@ export function globalStageAt(distance: number): number {
   return Math.floor(Math.max(0, distance) / STAGE_LENGTH);
 }
 
-export function stageInfoAt(distance: number): StageInfo {
+export function stageInfoAt(distance: number, mapId = getWorldMap()): StageInfo {
   const globalStage = globalStageAt(distance);
-  const cached = stageInfoCache.get(globalStage);
+  const key = globalStage * MAP_ORDER.length + MAP_ORDER.indexOf(mapId);
+  const cached = stageInfoCache.get(key);
   if (cached) return cached;
   const index = ((globalStage % STAGE_COUNT) + STAGE_COUNT) % STAGE_COUNT;
-  const def = BIOMES[index]!;
+  const id = themeAtStage(mapId, index);
+  const def = MAPS[id];
   const info: StageInfo = {
-    id: def.id,
+    id,
     index,
     cycle: Math.floor(globalStage / STAGE_COUNT),
     globalStage,
     stageLabel: `STAGE ${String(globalStage + 1).padStart(2, "0")}`,
-    name: def.name,
+    name: MAPS[mapId].stages[index]!,
     english: def.english,
     hint: def.hint,
     accent: def.accent,
   };
   if (stageInfoCache.size >= 256) stageInfoCache.clear();
-  stageInfoCache.set(globalStage, info);
+  stageInfoCache.set(key, info);
   return info;
 }
 
-function cachedBlend(fromIndex: number, toIndex: number, t: number): BiomePalette {
+function cachedBlend(mapId: MapId, fromIndex: number, toIndex: number, t: number): BiomePalette {
   const step = Math.round(clamp(t, 0, 1) * 256);
-  if (step <= 0) return BIOMES[fromIndex]!.palette;
-  if (step >= 256) return BIOMES[toIndex]!.palette;
-  const key = (fromIndex << 12) | (toIndex << 9) | step;
+  if (step <= 0) return PALETTES[mapId][fromIndex]!;
+  if (step >= 256) return PALETTES[mapId][toIndex]!;
+  const key = (MAP_ORDER.indexOf(mapId) << 16) | (fromIndex << 12) | (toIndex << 9) | step;
   const cached = transitionPaletteCache.get(key);
   if (cached) return cached;
   const blended = blendPalettes(
-    BIOMES[fromIndex]!.palette,
-    BIOMES[toIndex]!.palette,
+    PALETTES[mapId][fromIndex]!,
+    PALETTES[mapId][toIndex]!,
     step / 256,
   );
   transitionPaletteCache.set(key, blended);
@@ -343,12 +352,12 @@ function cachedBlend(fromIndex: number, toIndex: number, t: number): BiomePalett
 }
 
 /** Blended palette for the car's current distance. */
-export function biomePaletteAt(distance: number): BiomePalette {
+export function biomePaletteAt(distance: number, mapId = getWorldMap()): BiomePalette {
   const d = Math.max(0, distance);
   const globalStage = globalStageAt(d);
   const index = ((globalStage % STAGE_COUNT) + STAGE_COUNT) % STAGE_COUNT;
   const within = d - globalStage * STAGE_LENGTH;
-  const current = BIOMES[index]!.palette;
+  const current = PALETTES[mapId][index]!;
 
   // One continuous cross-fade spans 45 m either side of the boundary; at the
   // exact seam both adjacent stages evaluate to t = 0.5.
@@ -360,7 +369,7 @@ export function biomePaletteAt(distance: number): BiomePalette {
       BIOME_TRANSITION * 2,
       within + BIOME_TRANSITION,
     );
-    return cachedBlend(previousIndex, index, t);
+    return cachedBlend(mapId, previousIndex, index, t);
   }
   if (within > STAGE_LENGTH - BIOME_TRANSITION) {
     const nextIndex = (globalStage + 1) % STAGE_COUNT;
@@ -369,7 +378,7 @@ export function biomePaletteAt(distance: number): BiomePalette {
       BIOME_TRANSITION * 2,
       within - (STAGE_LENGTH - BIOME_TRANSITION),
     );
-    return cachedBlend(index, nextIndex, t);
+    return cachedBlend(mapId, index, nextIndex, t);
   }
   return current;
 }
@@ -416,17 +425,18 @@ function profileForStage(stage: number): StageProfile {
   const cached = profileCache.get(stage);
   if (cached) return cached;
 
-  const local = ((stage % STAGE_COUNT) + STAGE_COUNT) % STAGE_COUNT;
+  const theme = themeAtStage(getWorldMap(), stage);
   const base = START_X + stage * STAGE_LENGTH;
   const profile: StageProfile = { patches: [], vents: [] };
 
-  if (local === 1 || local === 2) {
-    const ice = local === 1;
-    const seed = getWorldSeed();
+  if (theme === "glacier" || theme === "canyon") {
+    const ice = theme === "glacier";
+    const seed = getLayoutSeed();
     const rng = mulberry32((((stage + 13) * 0x9e3779b1) ^ seed) >>> 0);
-    const count = 4;
-    const minLen = ice ? 22 : 18;
-    const maxLen = ice ? 36 : 26;
+    const classic = getWorldMap() === "medley";
+    const count = classic ? 4 : 5;
+    const minLen = classic ? (ice ? 22 : 18) : (ice ? 44 : 22);
+    const maxLen = classic ? (ice ? 36 : 26) : (ice ? 62 : 32);
     const valleys = ice ? [] : valleyCenters(stage);
     const preferred: number[] = [];
     if (!ice) {
@@ -465,17 +475,20 @@ function profileForStage(stage: number): StageProfile {
     profile.patches.sort((a, b) => a.start - b.start);
   }
 
-  if (local === 3) {
-    const seed = getWorldSeed();
+  if (theme === "summit") {
+    const seed = getLayoutSeed();
     const rng = mulberry32((((stage + 29) * 0x85ebca6b) ^ seed) >>> 0);
     const valleys = valleyCenters(stage);
     const gapCenters: number[] = [];
-    for (let x = base + 36; x < base + STAGE_LENGTH - 36; x += 56) {
+    const first = Math.floor((base - START_X) / TERRAIN_SEGMENT_LENGTH);
+    for (let x = START_X + (first + 0.5) * TERRAIN_SEGMENT_LENGTH; x < base + STAGE_LENGTH - 18; x += TERRAIN_SEGMENT_LENGTH) {
+      if (x < base + 18) continue;
       if (segmentKindAt(x) === "summitGap") gapCenters.push(x);
     }
-    const anchors = gapCenters.length >= 3 ? gapCenters : [...gapCenters, ...valleys];
-    for (let i = 0; i < 3; i++) {
-      const center = anchors[i] ?? base + 110 + i * 140;
+    const count = getWorldMap() === "medley" ? 3 : 5;
+    const fallback = Array.from({ length: count }, (_, i) => base + (i + 0.5) * STAGE_LENGTH / count);
+    for (const center of [...gapCenters, ...valleys, ...fallback]) {
+      if (profile.vents.length === count) break;
       if (profile.vents.every((v) => Math.abs(v.x - center) > 36)) {
         profile.vents.push({
           x: center,
@@ -486,6 +499,7 @@ function profileForStage(stage: number): StageProfile {
     }
   }
 
+  if (profileCache.size >= 64) profileCache.clear();
   profileCache.set(stage, profile);
   return profile;
 }
@@ -528,8 +542,8 @@ export function surfaceAt(x: number, gripFactor: number): SurfaceState {
   const d = x - START_X;
   if (d < 0) return GROUND_SURFACE;
   const stage = Math.floor(d / STAGE_LENGTH);
-  const local = ((stage % STAGE_COUNT) + STAGE_COUNT) % STAGE_COUNT;
-  if (local !== 1 && local !== 2) return GROUND_SURFACE;
+  const theme = themeAtStage(getWorldMap(), stage);
+  if (theme !== "glacier" && theme !== "canyon") return GROUND_SURFACE;
 
   for (const patch of profileForStage(stage).patches) {
     if (x < patch.start || x > patch.end) continue;
@@ -551,8 +565,8 @@ export function updraftAt(x: number): number {
   const d = x - START_X;
   if (d < 0) return 0;
   const stage = Math.floor(d / STAGE_LENGTH);
-  const local = ((stage % STAGE_COUNT) + STAGE_COUNT) % STAGE_COUNT;
-  if (local !== 3) return 0;
+  const theme = themeAtStage(getWorldMap(), stage);
+  if (theme !== "summit") return 0;
   for (const vent of profileForStage(stage).vents) {
     const half = vent.width * 0.5;
     const dist = Math.abs(x - vent.x);

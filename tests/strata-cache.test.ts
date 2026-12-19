@@ -17,6 +17,8 @@ test("strata paths reuse world geometry and refresh when the challenge seed chan
     const cache = new StrataCache();
     const first = cache.get(80, 95)[0]!;
     assert.equal(cache.get(81, 94)[0], first, "camera motion must reuse the existing paths");
+    setWorldSeed(0, undefined, "cavern");
+    assert.notDeepEqual(cache.get(80, 95)[0], first, "same-seed map change must refit paths");
     setWorldSeed(1234);
     const changed = cache.get(80, 95)[0]!;
     assert.notEqual(changed, first, "daily/challenge terrain must not inherit the old seed");
