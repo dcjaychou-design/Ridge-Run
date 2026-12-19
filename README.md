@@ -5,6 +5,8 @@
   <p>
     <a href="https://dcjaychou-design.github.io/Ridge-Run/"><strong>立即在线试玩</strong></a>
     ·
+    <a href="https://github.com/dcjaychou-design/Ridge-Run/releases/latest/download/Ridge-Run.html"><strong>下载离线试玩版</strong></a>
+    ·
     <strong>当前版本</strong> <code>v6.0.0</code>
     ·
     <strong>环境要求</strong> <code>Node.js 22.18+</code>
@@ -70,7 +72,8 @@ npm run offline   # 可选：生成 .artifacts/Ridge-Run.html，双击即可离�
 
 - **离线试玩**：独立文件内嵌脚本、样式和矢量图，使用系统字体，不向外部发出请求。`file://` 下复制及海报二维码仅承载便携战书码而非本机路径。浏览器可能按文件地址隔离或限制存档；要延续原存档，请使用原来的站点和浏览器。
 - **便携部署**：`vite.config.ts` 使用 `base: "./"` 与 `assetsInlineLimit: 0`，构建出的 `dist/` 可直接放到 GitHub Pages、itch.io 或任意子目录静态站点；同时提供 `public/icon.svg`、`public/manifest.webmanifest` 与 iOS 主屏幕全屏元标签。
-- **自动发布（CI）**：推送到 `main` 分支后，[`.github/workflows/deploy.yml`](./.github/workflows/deploy.yml) 会自动运行 `npm ci && npm test && npm run build`，并将 `dist/` 部署至 GitHub Pages。
+- **在线部署（CI）**：推送到 `main` 分支后，[Pages 工作流](./.github/workflows/deploy.yml) 会自动运行 `npm ci && npm test && npm run build`，并将 `dist/` 部署至 GitHub Pages。
+- **正式发布**：每次升版还须按[发布清单](./.agents/skills/release-and-docs-sync/SKILL.md#6-publish-and-verify-every-version-bump)为已验证的提交打标签，在 [GitHub Releases](https://github.com/dcjaychou-design/Ridge-Run/releases) 发布中文说明和离线试玩版。下载附件后用浏览器打开即可，无需下载源码。
 
 ---
 

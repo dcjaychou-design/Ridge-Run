@@ -114,6 +114,19 @@ test("README.md directory tree and agent guidance paths exist on disk", () => {
   }
 });
 
+test("the latest offline download matches the build output and release checklist", () => {
+  const pkg = JSON.parse(readText("package.json"));
+  assert.equal(pkg.scripts.offline, "node scripts/offline.mjs");
+  const output = readText("scripts/offline.mjs").match(/writeFile\("(\.artifacts\/[^"/]+\.html)"/);
+  assert.ok(output, "offline build must emit an HTML attachment");
+  const asset = path.basename(output[1]!);
+  const url = `https://github.com/dcjaychou-design/Ridge-Run/releases/latest/download/${asset}`;
+  assert.ok(readText("README.md").includes(`href="${url}"`));
+  const runbook = readText(".agents/skills/release-and-docs-sync/SKILL.md");
+  assert.ok(runbook.includes(output[1]!));
+  assert.ok(runbook.includes(url));
+});
+
 test("player docs describe the live courses, explicit QR maps and backup key", () => {
   const readme = readText("README.md");
   for (const id of MAP_ORDER) {

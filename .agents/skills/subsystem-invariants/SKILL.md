@@ -24,10 +24,12 @@ Read the relevant section(s) below **before writing code** whenever modifying ru
   - `HomeShowcase` owns a separate `VehiclePhysics` rig for intro parking; starting a run must never inherit intro pose offsets.
   - Keep `baseScale = viewportWidth / cameraWidth` linear across viewports (`camera.ts`), portrait magnification bounded (`CAMERA_PORTRAIT_MAGNIFICATION = 1.32`), and real-time effective FOV displayed on HUD.
 
-## 2. Biomes, Modular Terrain (v5), Items & Progression (`src/physics/terrain.ts`, `src/physics/biomes.ts`, `src/items.ts`, `src/missions.ts`)
+## 2. Maps, Biomes, Modular Terrain, Items & Progression (`src/physics/`, `src/items.ts`, `src/missions.ts`)
 
 - **Modular C1 Terrain & Seed Determinism**:
-  - `CURRENT_TERRAIN_VERSION = 5` is the single live terrain revision (`TERRAIN_SEGMENT_LENGTH = 56`, C1-smooth cubic Hermite spine + analytically C1-zero set-piece profiles: `rolling`, `launch`, `whoops`, `climb`, `basin`, `summitGap`). Keep `heightAt` / `slopeAt` C1-continuous across segment and `2000m` loop boundaries, and keep the launch apron flat up to `TERRAIN_RAMP_START = 7`.
+  - `CURRENT_TERRAIN_VERSION = 6` is the single live terrain revision (`TERRAIN_SEGMENT_LENGTH = 56`, C1-smooth cubic Hermite spine + analytically C1-zero profiles including `tunnel`). Keep `heightAt` / `slopeAt` C1-continuous across segment and `2000m` loop boundaries, and keep the launch apron flat up to `TERRAIN_RAMP_START = 7`.
+  - `maps.ts` owns stable `MAP_ORDER` wire indices, unlocks and four moods per course. Only `medley` changes biome every 500m. Invalidate route caches and refit the showcase on same-seed map changes.
+  - `trackProps.ts` derives slots from `(seed, mapId, segmentIndex)`, not pickup state, tuning or wall time. Keep spent gates/barriers per run through rescues; pad impulses require tyre contact. Use `ceilingAt` for both mine rendering and `roofPoints` collision.
   - `seed = 0` is reserved strictly for the standard mode ridge (`dailySeedFor` and `sprintSeedFor` always return non-zero `uint32`).
   - `generateChunkItems` (`items.ts`) and `profileForStage` (`biomes.ts`) must depend strictly on seeded `mulberry32` + world coordinates (`onWorldSeedChange` invalidates stage hazard caches and `StrataCache`).
 - **Item Placement Spacing**:
@@ -41,12 +43,13 @@ Read the relevant section(s) below **before writing code** whenever modifying ru
 ## 3. Ghost Replay, 800m Sprint, Multi-Ghost Pack & Poster QR (`src/ghost/`, `src/daily.ts`, `src/ui/ChallengeController.ts`, `src/ui/PosterGenerator.ts`, `src/ui/QrCode.ts`)
 
 - **Dual Wire Formats (`RR2.` + `RRQ.`)**:
-  - `RR2.` wire v4 carries `terrainVersion = 5`, `duration` (ms), and `modeByte` (`0 = standard`, `1 = daily`, `2 = sprint`); obsolete pre-v5 wire codes are cleanly rejected (`null`).
-  - `RRQ.` lightweight QR target codes (`RRQ.s.<veh>.<dist>`, `RRQ.d.<YYYY-MM-DD>.<dist>`, `RRQ.t.<YYYY-MM-DD>.<ms>`) decode into `targetOnly: true` records (`frames: []`). Never persist `targetOnly` records in `localStorage` (`sanitizeGhostRecord` requires `frames.length >= 3`), and skip ghost car playback while still planting the glowing `RIVAL` finish flag and evaluating overtake/win fairness.
-  - Compacting past `GHOST_MAX_FRAMES` (1200) doubles `stride` while preserving time alignment (`since`), exact finish coordinates, and peak-distance frame (`GHOST_SHARE_MAX_FRAMES = 240`).
+  - `RR2.` wire v5 carries `terrainVersion = 6`, map index, zero reserved flags, duration (ms), and mode (`0 = standard`, `1 = daily`, `2 = sprint`). Reject old versions, unknown maps and nonzero flags. Suppress both share formats for custom-tuned runs, including posters.
+  - `RRQ.s.<mapId>.<veh>.<dist>`, `RRQ.d.<mapId>.<YYYY-MM-DD>.<dist>` and `RRQ.t.<mapId>.<YYYY-MM-DD>.<ms>` decode into `targetOnly: true` records (`frames: []`). Reject mapless codes and mismatched daily/sprint maps. Show the `RIVAL` target and evaluate it, but never play or persist a target as a ghost.
+  - Recording past `GHOST_MAX_FRAMES` (1200) doubles `stride` without shifting the time base. Local and shared replays use the same thinning rules (`GHOST_SHARE_MAX_FRAMES = 240`), retaining the peak sample, finish pose and duration.
 - **Sprint & Multi-Ghost Pack Fairness**:
   - Daily Sprint uses `sprintSeedFor(dateKey) = dailySeedFor("sprint:" + dateKey)`, official vehicle (`dailyVehicleFor`), uniform `Lv.5` (`DAILY_FAIR_LEVEL`), and fixed `SPRINT_DISTANCE = 800`. Lower finish time wins; DNFs never record a sprint time or emit a sprint ghost code.
-  - `GhostPack` enforces same-mode / same-seed / same-terrain compatibility across up to `MAX_RIVAL_GHOSTS = 4` rivals, deduplicates identical codes, and serializes packs as `#challenge=...&r=...`.
+  - Use `dailyMapFor` with the appropriate date seed for both official boards; medley has half weight. Borrow locked courses and vehicles for fair events only. Standard challenges require ownership and update the rival map's PB, not the last selected map.
+  - `GhostPack` enforces same-map / same-mode / same-date / same-seed / same-terrain compatibility across up to `MAX_RIVAL_GHOSTS = 4` rivals, deduplicates identical codes, and serializes packs as `#challenge=...&r=...`.
   - Endless tie fairness compares floored whole metres (`finalDistance > rival.distance`); equal metres are ties, not wins.
   - Across UTC midnight rollovers during an active daily/sprint run, settle coins/result on the pre-rollover board cleanly and transition on next home/reload/restart.
 - **Tactical Poster & QR (`PosterGenerator.ts`, `QrCode.ts`)**:
@@ -74,4 +77,5 @@ Read the relevant section(s) below **before writing code** whenever modifying ru
 - **DOM Churn Prevention & Viewport Safety**: Preserve snapshot dirty-checking in `HudController`, visibility-gated DOM writes in `MissionBoard`, and `visualViewport`-driven `--app-top/--app-w/--app-h` sizing in `ViewportController`.
 - **HUD Focus & Multi-Touch Safety**: Blur top-right HUD tool buttons on click; guard touch pedals per `pointerId` (`lostpointercapture` / `pointercancel` / `blur`) and suppress `contextmenu` on canvas/pedals. Do not hijack keyboard focus inside form controls (`INPUT`, `TEXTAREA`, `SELECT`, `contentEditable`). Keep restart confirmation (`1.4s` double-tap `R`) active only in `playing`.
 - **Toast Hierarchy & Safe Area**: Keep `high > normal > low` toast priority rules and avoid placing in-run toast banners over center gameplay silhouettes or stage chips on short/landscape screens.
-- **Storage Hardening**: `loadSave()` / `persistSave()` in `src/storage.ts` must preserve raw primary payload in read-only memory mode whenever storage read is blocked OR corrupt-backup write fails; clamp invalid fields (including `graphicsQuality` and `sprintBestMs`) into `repairedFields` and reject stale ghosts (`bestGhost.distance > save.best`, `dailyGhost.distance > save.dailyBest`, or mismatched `sprintGhost`).
+- **Nitro**: Manual by default; require boost + gas or `autoNitroAssist` + gas. Consume only when the solver reports `nitroActive` on a grounded step. Keep the draggable button clear of both pedals and hide it when assist is active.
+- **Storage Hardening**: `loadSave()` / `persistSave()` in `src/storage.ts` must preserve the raw primary in read-only memory mode on blocked reads, backup failures, writer conflicts or newer rulesets. Back up the original bytes before replacing older ruleset saves; retain earned vehicle unlocks, garage, coins and settings. Report invalid fields in `repairedFields` and reject ghosts that do not match their map, board and exact PB. Derive `best` from `mapBests` only; preserve `mapSprintBests` across UTC rollovers.
