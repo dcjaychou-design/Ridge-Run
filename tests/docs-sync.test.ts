@@ -1,8 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { CURRENT_RULESET, CURRENT_TERRAIN_VERSION, RULESET_BACKUP_KEY } from "../src/constants.ts";
+import { MAP_ORDER, MAPS } from "../src/physics/maps.ts";
 import { LATEST_NOTICE_ID, NOTICES } from "../src/notices.ts";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -38,6 +40,7 @@ test("package.json, index.html, notices.ts, and README.md stay synchronized on t
   assert.equal(LATEST_NOTICE_ID, topNotice.id);
   assert.equal(topNotice.category, "update");
   assert.equal(topNotice.version, expectedTag, "Top notice entry must match package.json version");
+  assert.ok(readme.includes(`## 最新动态 · ${expectedTag}（${topNotice.date}）`));
   assert.equal(topNotice.id, `update-${expectedTag}`, "Top notice id must follow update-vX.Y.Z");
 });
 
@@ -64,9 +67,11 @@ test("src/notices.ts maintains clean player-facing structure and single pinned r
 
   const latest = NOTICES[0]!;
   assert.ok(latest.title.length <= 24, `Latest update title too long (${latest.title.length} > 24)`);
+  assert.ok(latest.summary.length >= 12);
   assert.ok(latest.summary.length <= 100, `Latest update summary too long (${latest.summary.length} > 100)`);
   assert.ok(latest.items.length >= 3 && latest.items.length <= 4, "Latest release notice must keep 3-4 scannable items");
   for (const item of latest.items) {
+    assert.match(item.text, /^[一-龥]{4,6}：.+/);
     assert.equal(
       /\.(?:ts|css|html)\b|\/src\//i.test(item.text),
       false,
@@ -102,4 +107,25 @@ test("README.md directory tree and agent guidance paths exist on disk", () => {
   assert.ok(baseNames.includes("AGENTS.md"));
   assert.ok(baseNames.includes("CLAUDE.md"));
   assert.ok(baseNames.includes("docs-sync.test.ts"));
+  for (const dir of ["src", "tests"]) {
+    for (const file of readdirSync(path.join(ROOT, dir), { recursive: true, encoding: "utf8" })) {
+      if (/\.(?:ts|mjs|css)$/.test(file)) assert.ok(treeBlock[1]!.includes(path.basename(file)), `Missing ${file} in README`);
+    }
+  }
+});
+
+test("player docs describe the live courses, explicit QR maps and backup key", () => {
+  const readme = readText("README.md");
+  for (const id of MAP_ORDER) {
+    const map = MAPS[id];
+    const row = readme.split("\n").find(line => line.startsWith(`| ${map.name} \`${id}\``));
+    assert.ok(row?.includes(map.stages.join(" → ")), `Missing progression: ${id}`);
+    assert.ok(row?.includes(map.unlockBest ? `\`${map.unlockBest}m\` / \`${map.unlockCoins}\` 金币` : "初始开放"));
+  }
+  assert.ok(readme.includes(`CURRENT_RULESET = ${CURRENT_RULESET}`));
+  assert.ok(readme.includes(RULESET_BACKUP_KEY));
+  assert.ok(readme.includes(`Wire v5 / Terrain v${CURRENT_TERRAIN_VERSION}`));
+  for (const mode of ["s", "d", "t"]) assert.ok(readme.includes(`RRQ.${mode}.<mapId>.`));
+  assert.ok(readText("index.html").includes("自动氮气辅助"));
+  assert.ok(JSON.parse(readText("public/manifest.webmanifest")).description.includes("六张独立地图"));
 });

@@ -1,7 +1,7 @@
 {
   "name": "山脊冲刺 · Ridge Run",
   "short_name": "Ridge Run",
-  "description": "零依赖纯前端爬坡竞速游戏：模块化四季山脊、800m 定时冲刺、最多 4 人同屏幽灵混战、实时调参与战报二维码应战。",
+  "description": "六张独立地图的爬坡竞速游戏：手动氮气、限高矿洞、每日试炼与 800m 冲刺，支持最多 4 名好友幽灵同屏竞速。",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

@@ -8,14 +8,14 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="mobile-web-app-capable" content="yes">
 <link rel="apple-touch-icon" href="./icon.svg">
-<meta name="description" content="零依赖纯前端爬坡竞速游戏：模块化四季山脊、无尽远征与 800m 定时冲刺、最多 4 人同屏幽灵混战、战报二维码扫码应战与手机端全屏横屏优化。">
+<meta name="description" content="六张独立地图的爬坡竞速游戏。手动点燃氮气、飞越光环、贴坡穿过废弃矿洞，挑战每日试炼、800m 冲刺与好友幽灵。">
 <meta property="og:type" content="website">
 <meta property="og:locale" content="zh_CN">
 <meta property="og:title" content="山脊冲刺 · Ridge Run">
-<meta property="og:description" content="把油门踩进晨雾里——零依赖 Canvas 2D 爬坡竞速，支持 800m 定时冲刺、最多 4 人同屏幽灵混战、实时调参与战报二维码扫码应战。">
+<meta property="og:description" content="从晨雾松林到废弃矿洞，六图自由选。踩加速板、穿环攒氮气，在每日试炼与 800m 冲刺中挑战好友。">
 <meta name="twitter:card" content="summary">
 <meta name="twitter:title" content="山脊冲刺 · Ridge Run">
-<meta name="twitter:description" content="零依赖纯前端爬坡竞速游戏：模块化四季山脊、800m 冲刺计时、4 人同屏幽灵混战与 1200×630 二维码战术战报。">
+<meta name="twitter:description" content="六张独立地图、手动氮气和限高矿洞。挑战每日 800m 冲刺，分享战报二维码或与最多 4 名好友幽灵同屏竞速。">
 <title>山脊冲刺 · Ridge Run</title>
 <link rel="icon" type="image/svg+xml" href="./icon.svg">
 <link rel="manifest" href="./manifest.webmanifest">
@@ -36,7 +36,7 @@
 
   <header class="hud is-hidden" id="hud" aria-label="行车信息">
     <div class="distance-block">
-      <span class="stage-chip" id="stageChip">STAGE 01 · 晨雾松林</span>
+      <span class="stage-chip" id="stageChip">STAGE 01 · 破晓薄雾</span>
       <div class="distance-line"><span class="distance-value" id="distanceValue">0</span><span class="distance-unit">m</span></div>
       <span class="best-line">最佳 <b id="bestHud">0</b> m</span>
       <div class="leg-line" aria-hidden="true"><b id="legProgress"></b></div>
@@ -408,7 +408,7 @@
     <div class="notice-modal">
       <header class="notice-head">
         <div class="notice-heading">
-          <p class="eyebrow">PIT BULLETIN · <small id="noticeVersion">v5.0.0</small></p>
+          <p class="eyebrow">PIT BULLETIN · <small id="noticeVersion">v6.0.0</small></p>
           <h2 id="noticeTitle">山脊公报与更新日志</h2>
         </div>
         <button class="icon-btn notice-close" id="noticeCloseBtn" type="button" aria-label="关闭山脊公报">
