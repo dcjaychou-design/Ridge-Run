@@ -17,6 +17,7 @@ import {
   ghostTerrainVersion,
   type GhostPose,
 } from "../ghost/GhostSystem";
+import { newPropState, type PropState } from "../physics/trackProps";
 import { stageInfoAt } from "../physics/biomes";
 import type {
   FrameFxState,
@@ -77,6 +78,7 @@ export interface RunSession {
   hasTouchedGround: boolean;
   chunkCursor: number;
   items: Item[];
+  props: PropState;
   lastStageGlobal: number;
   runFlips: number;
   perfectLandings: number;
@@ -177,6 +179,7 @@ export function createRunSession(fuelCapacity: number): RunSession {
     hasTouchedGround: false,
     chunkCursor: 0,
     items: [],
+    props: newPropState(),
     lastStageGlobal: 0,
     runFlips: 0,
     perfectLandings: 0,
@@ -218,6 +221,7 @@ export function resetRunSession(
   session.hasTouchedGround = false;
   session.chunkCursor = 0;
   session.items = [];
+  session.props = newPropState();
   session.lastStageGlobal = 0;
   session.runFlips = 0;
   session.perfectLandings = 0;

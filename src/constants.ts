@@ -194,6 +194,18 @@ export const ICE_GRIP = 0.42;
 export const MUD_GRIP = 0.74;
 export const TIRE_PENALTY_OFFSET = 0.55;
 
+/* ---------- track interactions ---------- */
+export const GATE_RADIUS = 1.28;
+export const GATE_NITRO_TIME = 0.8;
+export const GATE_COINS = 8;
+export const PAD_LENGTH = 3.2;
+export const PAD_IMPULSE = 4.5;
+export const PAD_COOLDOWN = 0.8;
+export const BARRIER_HEIGHT = 1.15;
+export const BARRIER_COINS = 2;
+export const BARRIER_DRAG = 1.8;
+export const TRUCK_BARRIER_REDUCTION = 0.75;
+
 /* ---------- vehicles ---------- */
 export const VEHICLES: Record<VehicleId, VehicleConfig> = {
   rally: {

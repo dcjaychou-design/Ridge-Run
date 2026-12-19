@@ -5,7 +5,8 @@ import { HomeShowcase } from "../render/HomeShowcase";
 import { ItemRenderer } from "../render/ItemRenderer";
 import { JumpFxRenderer } from "../render/JumpFxRenderer";
 import { MountainRenderer } from "../render/MountainRenderer";
-import { drawCavern } from "../render/PropRenderer";
+import type { PropState } from "../physics/trackProps";
+import { drawCavern, drawTrackProps } from "../render/PropRenderer";
 import { ParticleSystem } from "../render/ParticleSystem";
 import type { RenderQualityProfile } from "../render/RenderQuality";
 import { SkyRenderer } from "../render/SkyRenderer";
@@ -38,6 +39,8 @@ export interface WorldRenderParams {
   vehicle: VehicleConfig;
   renderCar: CarState;
   items: Item[];
+  props: PropState;
+  runTime: number;
   sprintDistance: number;
   activeGhosts: readonly ActiveGhostEntry[];
   jump: JumpState;
@@ -129,6 +132,7 @@ export class WorldRenderer {
     this.terrain.drawVents(rc);
 
     if (state !== "intro") {
+      drawTrackProps(rc, params.props, reducedMotion ? 0 : params.runTime);
       this.terrain.drawMarkers(rc);
       if (sprintDistance > 0) {
         this.terrain.drawSprintFinish(rc, sprintDistance);

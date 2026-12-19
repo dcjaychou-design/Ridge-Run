@@ -13,6 +13,7 @@ import {
   resetRunSession,
   resolveRunConfig,
 } from "../src/game/RunState.ts";
+import { StuntSystem } from "../src/game/StuntSystem.ts";
 import { GhostRecorder } from "../src/ghost/GhostSystem.ts";
 import { defaultSave } from "../src/storage.ts";
 
@@ -78,4 +79,33 @@ test("RunState resolves configs, builds multi-ghost entries, and snapshots sprin
   assert.equal(session.distance, 0);
   assert.equal(session.runCustomTuned, true);
   assert.equal(session.activeGhosts.length, 2);
+});
+
+test("track rewards preserve combo, cap nitro and reset spent IDs only on a new run", () => {
+  const save = defaultSave();
+  const session = createRunSession(82);
+  const noop = () => {};
+  const stunts = new StuntSystem({
+    save, session, addShake: noop,
+    hud: { bumpCoins: noop, showToast: noop },
+    particles: { spawnShockwave: noop, spawnDebris: noop, spawnCoinReward: noop },
+    audio: { aerialGate: noop, boostPad: noop, breakBarrier: noop },
+  } as unknown as ConstructorParameters<typeof StuntSystem>[0]);
+  session.jump.perfectCombo = 3;
+  const prop = { id: 1, x: 100, y: 0, material: "wood" } as const;
+  stunts.hitProp({ ...prop, kind: "gate" });
+  assert.equal(session.jump.nitroTime, 0.8);
+  assert.equal(save.coins, 8);
+  session.jump.nitroTime = 2.8;
+  stunts.hitProp({ ...prop, kind: "gate" });
+  stunts.hitProp({ ...prop, kind: "pad" });
+  stunts.hitProp({ ...prop, kind: "barrier" });
+  assert.equal(session.jump.nitroTime, 3);
+  assert.equal(session.jump.perfectCombo, 3);
+  assert.equal(session.fuel, 82);
+  assert.equal(session.runCoins, 18);
+  assert.equal(save.coins, 18);
+  session.props.spent.add(1);
+  resetRunSession(session, 82, false, []);
+  assert.equal(session.props.spent.size, 0);
 });

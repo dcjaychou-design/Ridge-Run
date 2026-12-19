@@ -1,6 +1,8 @@
-import { ceilingAt, heightAt } from "../physics/terrain";
+import { BARRIER_HEIGHT, GATE_RADIUS, PAD_LENGTH, START_X, TERRAIN_SEGMENT_LENGTH } from "../constants";
+import { propsForSegment, type PropState } from "../physics/trackProps";
+import { ceilingAt, heightAt, slopeAt } from "../physics/terrain";
 import type { RenderContext } from "../types";
-import { hash, mixHex, withAlpha } from "../utils";
+import { hash, mixHex, TAU, withAlpha } from "../utils";
 
 function worldSpace({ ctx, width, height, view }: RenderContext): number {
   ctx.save();
@@ -84,6 +86,79 @@ export function drawCavern(rc: RenderContext): void {
         ctx.lineTo(dx + 0.1, y - 0.16); ctx.closePath();
       }
       ctx.fillStyle = mixHex(p.rim, "#73dbff", 0.55); ctx.fill();
+    }
+  }
+  ctx.restore();
+}
+
+/** Visible segments share the same immutable layout and spent IDs as the solver. */
+export function drawTrackProps(rc: RenderContext, state: PropState, time: number): void {
+  const { ctx, view } = rc;
+  const half = worldSpace(rc) + 3;
+  const first = Math.max(0, Math.floor((view.x - half - START_X) / TERRAIN_SEGMENT_LENGTH));
+  const last = Math.floor((view.x + half - START_X) / TERRAIN_SEGMENT_LENGTH);
+  const lite = rc.quality?.tier === "lite";
+  for (let i = first; i <= last; i++) {
+    for (const prop of propsForSegment(i)) {
+      if (state.spent.has(prop.id) || Math.abs(prop.x - view.x) > half) continue;
+      ctx.save();
+      ctx.translate(prop.x, prop.y);
+      if (prop.kind === "gate") {
+        const r = GATE_RADIUS;
+        ctx.strokeStyle = "#124844"; ctx.lineWidth = 0.11;
+        ctx.beginPath();
+        for (const dx of [-r, r]) {
+          ctx.moveTo(dx, 0); ctx.lineTo(dx, heightAt(prop.x + dx) - prop.y);
+        }
+        ctx.stroke();
+        ctx.strokeStyle = "#73ffed"; ctx.lineWidth = 0.035; ctx.stroke();
+        ctx.beginPath(); ctx.arc(0, 0, r, 0, TAU);
+        if (!lite) {
+          ctx.fillStyle = "#46ffed24"; ctx.fill();
+          ctx.strokeStyle = "#66ffdf4a"; ctx.lineWidth = 0.38; ctx.stroke();
+        }
+        ctx.strokeStyle = "#114047"; ctx.lineWidth = 0.19; ctx.stroke();
+        ctx.strokeStyle = "#7dffed"; ctx.lineWidth = 0.12; ctx.stroke();
+        ctx.rotate(time * 2);
+        ctx.setLineDash([r * TAU / 12, r * TAU / 12]);
+        ctx.beginPath(); ctx.arc(0, 0, r + 0.16, 0, TAU);
+        ctx.strokeStyle = "#ffeab3"; ctx.lineWidth = 0.055; ctx.stroke();
+      } else if (prop.kind === "pad") {
+        const angle = Math.atan(slopeAt(prop.x));
+        ctx.rotate(angle);
+        const width = PAD_LENGTH / Math.cos(angle);
+        ctx.fillStyle = "#173a44"; ctx.fillRect(-width / 2, -0.22, width, 0.34);
+        ctx.fillStyle = "#ffbd4e"; ctx.fillRect(-width / 2, -0.25, width, 0.055);
+        ctx.beginPath();
+        for (let j = 0; j < 5; j++) {
+          const x = ((j + time * 3) % 5 / 5 - 0.5) * (width - 0.4);
+          ctx.moveTo(x - 0.14, -0.23); ctx.lineTo(x + 0.05, -0.06); ctx.lineTo(x - 0.14, 0.1);
+        }
+        ctx.lineWidth = 0.09; ctx.strokeStyle = "#83fff0"; ctx.stroke();
+      } else {
+        const h = BARRIER_HEIGHT;
+        if (prop.material === "ice") {
+          ctx.beginPath();
+          for (let j = -1; j <= 1; j++) {
+            const x = j * 0.24;
+            ctx.moveTo(x - 0.2, 0); ctx.lineTo(x + j * 0.12, j ? -h * 0.68 : -h);
+            ctx.lineTo(x + 0.2, 0); ctx.closePath();
+          }
+          ctx.fillStyle = "#52b6da"; ctx.fill();
+          ctx.strokeStyle = "#dcffff"; ctx.lineWidth = 0.065; ctx.stroke();
+        } else {
+          ctx.fillStyle = "#462425"; ctx.fillRect(-0.15, -h, 0.3, h);
+          ctx.fillStyle = prop.material === "post" ? "#f26638" : "#b56938";
+          ctx.fillRect(-0.1, -h, 0.2, h);
+          for (const y of [-h + 0.06, -h + 0.51]) {
+            const w = prop.material === "post" ? 0.36 : 1.04;
+            ctx.fillStyle = "#502620"; ctx.fillRect(-w / 2, y, w, 0.28);
+            ctx.fillStyle = "#f69a45"; ctx.fillRect(-w / 2, y, w, 0.2);
+            ctx.fillStyle = "#fff0b7"; ctx.fillRect(-w / 2, y, w, 0.065);
+          }
+        }
+      }
+      ctx.restore();
     }
   }
   ctx.restore();

@@ -68,6 +68,7 @@ import { stageInfoAt, surfaceAt } from "./physics/biomes";
 import { fuelBurnRate } from "./physics/fuel";
 import { canRescue, recoveryPosition } from "./physics/recovery";
 import { segmentKindAt, setWorldSeed, slopeAt } from "./physics/terrain";
+import { stepTrackProps } from "./physics/trackProps";
 import { isLiveTuningModified } from "./physics/tuning";
 import {
   AdaptiveQualityMonitor,
@@ -1081,6 +1082,7 @@ function simulate(dt: number): void {
     particles.spawnPickup(impact.x, impact.y, "#f0b15e");
     addShake(clamp(impact.strength * 0.06, 0.08, 0.44));
   }
+  stepTrackProps(session.props, car, physics.vehicle, previousCar, session.runTime, dt, stunts.hitProp);
   ghostRecorder.tick(dt, car.x, car.y, car.angle);
   car.maxX = Math.max(car.maxX, car.x);
   session.distance = car.maxX - START_X;
@@ -1320,6 +1322,8 @@ function render(time: number): void {
     vehicle: physics.vehicle,
     renderCar,
     items: session.items,
+    props: session.props,
+    runTime: session.runTime,
     sprintDistance: runConfig.sprintDistance,
     activeGhosts: session.activeGhosts,
     jump: session.jump,

@@ -1,5 +1,8 @@
 import type { AudioController } from "../audio/AudioController";
 import {
+  BARRIER_COINS,
+  GATE_COINS,
+  GATE_NITRO_TIME,
   FLIP_REWARD,
   FLIP_TOLERANCE,
   FUEL_PICKUP_AMOUNT,
@@ -28,6 +31,7 @@ import { updateWorldItems } from "../items";
 import { fuelAfterLanding } from "../physics/fuel";
 import { pitchError } from "../physics/landing";
 import { heightAt, slopeAt } from "../physics/terrain";
+import type { TrackProp } from "../physics/trackProps";
 import type { ParticleSystem } from "../render/ParticleSystem";
 import { persistSave } from "../storage";
 import type {
@@ -87,6 +91,31 @@ export class StuntSystem {
     persistSave(save);
     hud.bumpCoins();
   }
+
+  readonly hitProp = (prop: TrackProp): void => {
+    const { session, audio, particles, hud, addShake } = this.deps;
+    const { x, y } = prop;
+    if (prop.kind === "gate") {
+      const { jump } = session;
+      jump.nitroTime = Math.min(MAX_NITRO_TIME, jump.nitroTime + GATE_NITRO_TIME);
+      jump.flash = Math.max(jump.flash, 0.45);
+      jump.flashColor = "#86fff3";
+      this.grantCoins(GATE_COINS);
+      particles.spawnShockwave(x, y, jump.flashColor, 4.6);
+      particles.spawnShockwave(x, y, "#ffe6a4", 2.9);
+      audio.aerialGate();
+      hud.showToast(`高空穿环 +${GATE_COINS}`, `氮气充能 · ${jump.nitroTime.toFixed(1)}s`, "low");
+    } else if (prop.kind === "pad") {
+      particles.spawnShockwave(x, y, "#92f6ed", 2.8);
+      audio.boostPad();
+    } else {
+      this.grantCoins(BARRIER_COINS);
+      particles.spawnDebris(x, y - 0.6, prop.material === "ice" ? "#a5ebff" : "#efa763");
+      particles.spawnCoinReward(x, y - 1, BARRIER_COINS);
+      addShake(0.15);
+      audio.breakBarrier(prop.material === "ice");
+    }
+  };
 
   beginJump(): void {
     const { session } = this.deps;

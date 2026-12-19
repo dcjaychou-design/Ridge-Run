@@ -420,6 +420,19 @@ export class AudioController {
     if (hit > 0.38) this.note(195, 0.095, 0.025 * hit, 91, 0.045, "triangle");
   }
 
+  aerialGate(): void { this.call([784, 988, 1175, 1568], 0.044); }
+
+  boostPad(): void {
+    this.burst(320, 2450, 0.36, 0.095);
+    this.note(225, 0.28, 0.03, 660);
+  }
+
+  breakBarrier(ice: boolean): void {
+    this.burst(ice ? 4100 : 1350, ice ? 1600 : 190, 0.17, 0.14);
+    this.note(ice ? 1800 : 320, 0.13, 0.035, ice ? 1300 : 100, 0, "triangle");
+    this.burst(ice ? 2900 : 780, 320, 0.12, 0.095, 0.055);
+  }
+
   rockEcho(): void {
     this.burst(460, 105, 0.24, 0.055);
     this.note(137, 0.32, 0.047, 71);

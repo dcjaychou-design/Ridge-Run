@@ -7,8 +7,9 @@ import {
 import { generateChunkItems } from "../src/items.ts";
 import { biomePaletteAt, stageInfoAt, surfaceAt, updraftAt, visiblePatches, visibleVents } from "../src/physics/biomes.ts";
 import { MAPS, MAP_ORDER, SEASONS, isMapId } from "../src/physics/maps.ts";
+import { newPropState, propsForSegment, stepTrackProps, type TrackProp } from "../src/physics/trackProps.ts";
 import { VehiclePhysics } from "../src/physics/VehiclePhysics.ts";
-import { ceilingAt, createTerrainSampler, getWorldMap, heightAt, setWorldSeed } from "../src/physics/terrain.ts";
+import { ceilingAt, createTerrainSampler, getWorldMap, heightAt, setWorldSeed, slopeAt } from "../src/physics/terrain.ts";
 import type { Item } from "../src/types.ts";
 
 test.afterEach(() => setWorldSeed(0));
@@ -145,5 +146,94 @@ test("roof probes warn and crash exactly once; all three rigs can be rescued in 
     assert.ok(impact.crashed && impact.ceiling!.clearance < 0 && !impact.grounded);
     assert.equal(step().crashed, false);
     assert.equal(rig.car.crashed, true);
+  }
+});
+
+test("track furniture is reproducible after eviction, never overlaps or spawns inside rock", () => {
+  for (const map of MAP_ORDER) {
+    for (const seed of [0, 17, 0xffffffff]) {
+      setWorldSeed(seed, undefined, map);
+      const segments = Array.from({ length: 180 }, (_, i) => propsForSegment(i));
+      const props = segments.flat();
+      assert.equal(new Set(props.map(p => p.id)).size, props.length);
+      for (let i = 0; i < segments.length; i++) assert.deepEqual(propsForSegment(i), segments[i]);
+      for (let i = 0; i < props.length; i++) {
+        const prop = props[i]!;
+        if (i) assert.ok(prop.x - props[i - 1]!.x >= 7);
+        if (prop.kind === "gate") assert.ok(prop.y - 1.28 > ceilingAt(prop.x));
+        else assert.equal(prop.y, heightAt(prop.x));
+        if (map === "glacier" && prop.kind === "barrier") assert.equal(prop.material, "ice");
+      }
+      assert.equal(new Set(props.map(p => p.kind)).size, 3);
+    }
+  }
+});
+
+test("a real fixed-step alpine launch threads the gate and cannot farm it on reverse", () => {
+  const rig = new VehiclePhysics(VEHICLES.rally);
+  const car = rig.car;
+  rig.teleportTo(START_X + TERRAIN_SEGMENT_LENGTH * 2);
+  car.y += 0.32;
+  car.vx = 22;
+  car.vy = 22 * slopeAt(car.x);
+  const stats = deriveVehicleStats({ engine: 5, suspension: 5, tires: 5, fuel: 5 });
+  const state = newPropState(), hits: TrackProp[] = [];
+  for (let i = 0; i < 420 && !hits.length; i++) {
+    const previous = { x: car.x, y: car.y };
+    const gas = car.contactCount > 0;
+    rig.solve(GOAL_STEP, { ...neutral, gasHeld: gas, throttle: gas }, stats, { nitro: false });
+    stepTrackProps(state, car, rig.vehicle, previous, i * GOAL_STEP, GOAL_STEP, p => hits.push(p));
+  }
+  assert.equal(hits[0]?.kind, "gate");
+  const gate = hits[0]!;
+  car.y = gate.y;
+  for (const side of [-1, 1]) {
+    car.x = gate.x + side * 0.1;
+    stepTrackProps(state, car, rig.vehicle, { x: gate.x - side * 0.1, y: car.y }, 9, GOAL_STEP, p => hits.push(p));
+  }
+  assert.equal(hits.length, 1);
+});
+
+test("pad requires tyre contact, gives a tangent impulse once per crossing and observes cooldown", () => {
+  const pad = propsForSegment(0)[0]!;
+  const rig = new VehiclePhysics(VEHICLES.truck);
+  rig.teleportTo(pad.x);
+  const state = newPropState();
+  let hits = 0;
+  const step = (time: number, dt = GOAL_STEP) => stepTrackProps(state, rig.car, rig.vehicle, rig.car, time, dt, () => hits++);
+  step(0);
+  rig.car.contact.fill(true);
+  step(0, 0);
+  assert.equal(hits, 0);
+  step(1);
+  assert.ok(Math.abs(Math.hypot(rig.car.vx, rig.car.vy) - 4.5) < 1e-8);
+  assert.ok(Math.abs(rig.car.vy / rig.car.vx - slopeAt(pad.x)) < 1e-8);
+  rig.car.contact.fill(false); step(1.1);
+  rig.car.contact.fill(true); step(1.79); step(2);
+  assert.equal(hits, 1);
+  rig.car.contact.fill(false); step(2.1);
+  rig.car.contact.fill(true); step(2.2);
+  assert.equal(hits, 2);
+});
+
+test("barriers allow a clean jump, shatter once and reduce truck drag by 75%", () => {
+  const prop = propsForSegment(1).find(p => p.kind === "barrier")!;
+  for (const config of Object.values(VEHICLES)) {
+    const rig = new VehiclePhysics(config);
+    const state = newPropState();
+    let hits = 0;
+    const step = () => stepTrackProps(state, rig.car, config, rig.car, 1, GOAL_STEP, () => hits++);
+    rig.teleportTo(prop.x);
+    rig.car.y -= 4;
+    rig.car.wheelWorld.forEach(w => w.y -= 4);
+    step();
+    assert.equal(hits, 0);
+    rig.teleportTo(prop.x - config.wheelPositions.at(-1)!);
+    rig.car.vx = 10;
+    rig.car.wheelWorld.at(-1)!.x = prop.x;
+    rig.car.wheelWorld.at(-1)!.y = prop.y - config.wheelRadius;
+    step(); step();
+    assert.equal(hits, 1);
+    assert.equal(rig.car.vx, 10 - (config.id === "truck" ? 0.45 : 1.8));
   }
 });
