@@ -287,7 +287,7 @@ export class VehiclePhysics {
     if (!(dt > 0)) {
       return {
         wasGrounded, grounded: wasGrounded, wasWheelGrounded, wheelGrounded: wasWheelGrounded,
-        bodyContact: this.bodyGrounded, crashed: false, landingSpeed: 0, impacts,
+        bodyContact: this.bodyGrounded, crashed: false, nitroActive: false, landingSpeed: 0, impacts,
       };
     }
     let landingSpeed = 0;
@@ -576,6 +576,7 @@ export class VehiclePhysics {
       grounded,
       wasWheelGrounded,
       wheelGrounded,
+      nitroActive: boosting && wheelGrounded,
       landingSpeed,
       bodyContact,
       ceiling,

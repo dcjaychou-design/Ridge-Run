@@ -118,6 +118,28 @@ button:focus-visible{outline:3px solid #ffc875;outline-offset:4px}
 .toast{position:absolute;z-index:18;top:var(--top);left:50%;border-radius:4px;transform:translate(-50%,-9px);background:#0c1a2ee8;color:var(--paper);box-shadow:0 5px 20px #0c1a2e30;padding:11px 18px;display:flex;flex-direction:column;gap:3px;align-items:center;opacity:0;transition:transform .18s ease-out,opacity .18s;pointer-events:none;text-align:center;max-width:40%}
 .toast strong{font-size:15px}.toast span{font-size:12px;color:#ffd098}.toast span:empty{display:none}.toast.is-visible{opacity:1;transform:translate(-50%,0)}
 
+/* The draggable ring never enters either pedal's hit box. */
+.boost-button{
+  --diameter:clamp(54px,9vmin,74px);--charge:0turn;
+  position:absolute;right:clamp(0px,var(--boost-inset,clamp(50px,12vw,118px)),min(30%,210px));
+  bottom:calc(100% + clamp(16px,var(--boost-lift,19px),max(16px,15dvh)));
+  width:var(--diameter);height:var(--diameter);border:1px solid #a4fff08c;border-radius:50%;
+  display:flex;flex-direction:column;justify-content:center;align-items:center;gap:1px;
+  background:#0e253ac9;box-shadow:0 3px 10px #00142755;color:#c0edea;
+  pointer-events:auto;touch-action:none;-webkit-touch-callout:none;-webkit-user-select:none;
+  font:700 12px/1.15 var(--sans);isolation:isolate;
+}
+.boost-button:before,.boost-button:after{content:"";position:absolute;inset:2px;z-index:-1;border-radius:inherit}
+.boost-button:before{background:conic-gradient(#81ffe1 var(--charge),#a4fff01a 0)}
+.boost-button:after{inset:6px;background:#102738}
+.boost-button.is-charged{color:#94ffe5;box-shadow:0 0 15px #50ffcb55}
+.boost-button.is-pressed:after{background:#126963}
+.boost-button svg{width:36%;height:36%;fill:currentColor}
+.boost-button small{font:700 9px/1 var(--mono);opacity:.75}
+.is-touch .boost-button small{display:none}
+#settingsNitroBtn[aria-pressed=true]{color:#94ffe5;border-color:#94ffe5;background:#1b4a4b}
+#assistNote{margin:8px 0 14px}
+
 /* ---------- Shared sheets ---------- */
 .screen{background:#08101f99;backdrop-filter:blur(9px);-webkit-backdrop-filter:blur(9px)}
 .modal,.garage-panel,.poster-panel,.notice-modal{background:linear-gradient(140deg,#20334b,#0e1c31 62%);border:1px solid #fff3;box-shadow:0 22px 75px #020c1a73;border-radius:14px;overflow:hidden}

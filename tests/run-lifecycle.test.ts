@@ -247,6 +247,18 @@ test("game entry coalesces end and restart frames, keeps UTC entry dates and rou
     assert.deepEqual(h.tick(), { paints: 1, pending: 0 });
     h.node("nextStageBtn").click();
     assert.equal(h.node("previewStage").textContent, "STAGE 01");
+    const boost = h.node("boostBtn");
+    const assist = h.node("settingsNitroBtn");
+    assert.equal(boost.hidden, false);
+    h.node("settingsBtn").click();
+    assist.click();
+    assert.equal(assist.values.get("aria-pressed"), "true");
+    assert.equal(h.save().autoNitroAssist, true);
+    assert.equal(boost.hidden, true);
+    assist.click();
+    assert.equal(h.save().autoNitroAssist, false);
+    assert.equal(boost.hidden, false);
+    h.key("Escape");
     h.node("missionsBtn").click();
     assert.equal(h.node("pitOverlay").classList.contains("is-hidden"), false);
     assert.equal(h.node("missionsPanel").hidden, false);
@@ -321,6 +333,21 @@ test("game entry coalesces end and restart frames, keeps UTC entry dates and rou
     gasPedal.dispatch("pointerdown", { pointerId: 1 });
     gasPedal.dispatch("pointerdown", { pointerId: 2 });
     brakePedal.dispatch("pointerdown", { pointerId: 3 });
+    for (const key of ["ShiftLeft", "ShiftRight", "KeyW", "ArrowUp"]) {
+      h.key(key, h.node("introFovRange"));
+      assert.equal(boost.classList.contains("is-pressed"), false);
+      h.key(key, h.body);
+      assert.equal(boost.classList.contains("is-pressed"), true);
+      h.keyUp(key);
+      assert.equal(boost.classList.contains("is-pressed"), false);
+    }
+    boost.dispatch("pointerdown", { pointerId: 4 });
+    boost.dispatch("pointerdown", { pointerId: 5 });
+    boost.dispatch("lostpointercapture", { pointerId: 4 });
+    assert.equal(boost.classList.contains("is-pressed"), true);
+    boost.dispatch("pointercancel", { pointerId: 5 });
+    assert.equal(boost.classList.contains("is-pressed"), false);
+    boost.dispatch("pointerdown", { pointerId: 6 });
     const beforePedals = gasSteps;
     h.tick();
     assert.equal(gasSteps, beforePedals, "both pedals keep ground braking priority");
@@ -330,6 +357,7 @@ test("game entry coalesces end and restart frames, keeps UTC entry dates and rou
     assert.ok(gasSteps > beforePedals, "releasing one finger must retain the other");
     assert.equal(gasPedal.classList.contains("is-pressed"), true);
     h.window.dispatch("blur");
+    assert.equal(boost.classList.contains("is-pressed"), false);
     const afterBlur = gasSteps;
     h.tick();
     assert.equal(gasSteps, afterBlur);

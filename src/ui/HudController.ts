@@ -65,6 +65,7 @@ export class HudController {
   private readonly sprintClock = document.getElementById("sprintClock");
   private readonly buffBar = byId("buffBar");
   private readonly nitroBuff = byId("nitroBuff");
+  private readonly boostButton = byId("boostBtn");
   private readonly nitroFill = byId("nitroFill");
   private readonly nitroTime = byId("nitroTime");
   private readonly magnetBuff = byId("magnetBuff");
@@ -208,6 +209,8 @@ export class HudController {
     const nitroFill = Math.round(clamp(nitro / MAX_NITRO_TIME, 0, 1) * 1000) / 1000;
     const magnetFill = Math.round(clamp(magnet / MAGNET_MAX_TIME, 0, 1) * 1000) / 1000;
     if (force || nitroFill !== this.last.nitroFill) {
+      this.boostButton.style.setProperty("--charge", `${nitroFill}turn`);
+      this.boostButton.classList.toggle("is-charged", nitroFill > 0);
       this.nitroFill.style.transform = `scaleX(${nitroFill})`;
       this.last.nitroFill = nitroFill;
     }

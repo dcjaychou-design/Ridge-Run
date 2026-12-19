@@ -208,6 +208,7 @@ export interface PhysicsEvents {
   grounded: boolean;
   wasWheelGrounded: boolean;
   wheelGrounded: boolean;
+  nitroActive: boolean;
   /** Closing speed along the surface normal on first wheel contact (m/s). */
   landingSpeed?: number;
   bodyContact: boolean;

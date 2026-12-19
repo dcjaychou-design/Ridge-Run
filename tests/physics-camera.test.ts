@@ -19,6 +19,7 @@ import {
   VEHICLES,
   deriveVehicleStats,
 } from "../src/constants.ts";
+import { remainingNitro, requestNitro } from "../src/physics/fuel.ts";
 import { visiblePatches } from "../src/physics/biomes.ts";
 import { heightAt, setWorldSeed, slopeAt } from "../src/physics/terrain.ts";
 import { VehiclePhysics } from "../src/physics/VehiclePhysics.ts";
@@ -514,4 +515,30 @@ test("posterTerrainScreenY matches Canvas Y-down terrain orientation", () => {
   assert.ok(posterTerrainScreenY(groundY, -2, 0) < groundY);
   // Downhill to the right: world height becomes larger (positive), so screen Y must drop (> groundY)
   assert.ok(posterTerrainScreenY(groundY, 2, 0) > groundY);
+});
+
+test("manual nitro stores charge until grounded gas + boost, assist restores automatic ignition", () => {
+  setWorldSeed(0);
+  const rig = new VehiclePhysics(VEHICLES.rally);
+  const stats = deriveVehicleStats({ engine: 5, suspension: 5, tires: 5, fuel: 5 });
+  const charge = 1.8;
+  const step = (input: typeof gasInput, held: boolean, auto: boolean, dt = GOAL_STEP) => {
+    const nitro = requestNitro(input, charge, held, auto);
+    const event = rig.solve(dt, input, stats, { nitro });
+    return remainingNitro(charge, event.nitroActive, dt);
+  };
+  rig.reset();
+  stepPhysics(rig, 90, idleInput);
+  assert.equal(step(gasInput, false, false), charge);
+  assert.equal(step(gasInput, true, false), charge - GOAL_STEP);
+  assert.equal(step(gasInput, false, true), charge - GOAL_STEP);
+  assert.equal(step(gasInput, true, true, 0), charge);
+  assert.equal(step({ ...gasInput, canDrive: false }, true, true), charge);
+  assert.equal(step({ ...gasInput, brake: true, brakeHeld: true }, true, true), charge);
+  assert.equal(step(idleInput, true, true), charge);
+  assert.equal(requestNitro(gasInput, 0, true, true), false);
+  assert.equal(remainingNitro(0.001, true, GOAL_STEP), 0);
+  rig.car.y -= 5;
+  assert.equal(step(gasInput, true, false), charge);
+  assert.equal(step(gasInput, false, true), charge);
 });

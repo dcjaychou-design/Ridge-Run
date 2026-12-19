@@ -108,6 +108,10 @@
       <span class="pedal-label">刹车</span>
       <span class="pedal-key">A / ←</span>
     </button>
+    <button class="boost-button" id="boostBtn" type="button" aria-label="氮气，接地时配合油门按住" aria-keyshortcuts="Shift W ArrowUp" title="氮气 · Shift / W / ↑ · 可拖动">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 1 4 14h7l-1 9 10-14h-7z"/></svg>
+      <span>氮气</span><small>SHIFT</small>
+    </button>
     <button class="pedal pedal--gas" id="gasBtn" type="button" aria-label="油门">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 5 7 7-7 7m8-14 7 7-7 7"/></svg>
       <span class="pedal-label">油门</span>
@@ -207,10 +211,11 @@
         <div class="drive-row"><span class="keys"><kbd>D</kbd><kbd>→</kbd></span>右踏板 · 加速，腾空时抬车头</div>
         <div class="drive-row"><span class="keys"><kbd>A</kbd><kbd>←</kbd></span>左踏板 · 制动，腾空时压车头</div>
         <div class="drive-row"><span class="keys"><kbd>A</kbd>+<kbd>D</kbd></span>空中同时踩下两个踏板，减慢旋转</div>
+        <div class="drive-row"><span class="keys"><kbd>Shift</kbd></span>接地时与油门同按喷氮气，也可用 W / ↑</div>
         <div class="drive-row"><span class="keys"><kbd>P</kbd><kbd>M</kbd></span>暂停 / 静音</div>
         <div class="drive-row"><span class="keys"><kbd>[</kbd><kbd>]</kbd></span>拉近 / 拉远镜头</div>
         <div class="drive-row"><span class="keys"><kbd>R</kbd>× 2</span>比赛中连按两次重新发车</div>
-        <p class="drive-note">停车后松开再按刹车即可倒车。滑行省油，接地踩油门才会释放氮气。腾空后会显示预计落点，车身与坡面平行时指示线变绿。完美落地攒氮气，连续完美还能回油。油量充足时，每程可自动救援一次。</p>
+        <p class="drive-note">停车后松开再按刹车即可倒车。滑行省油。手机可拖动氮气圆键，驾驶设置可开启自动氮气。腾空后会显示预计落点，车身与坡面平行时指示线变绿。完美落地攒氮气，连续完美还能回油。油量充足时，每程可自动救援一次。</p>
       </section>
       <section id="missionsPanel" hidden>
         <p class="modal-copy">在一局内完成目标，金币即时入账。已完成的悬赏在下一程轮换。</p>
@@ -231,6 +236,8 @@
           </div>
         </div>
 
+        <button class="btn-ghost" id="settingsNitroBtn" type="button" aria-pressed="false" aria-describedby="assistNote">自动氮气辅助：关</button>
+        <p class="drive-note" id="assistNote">默认按住氮气键和油门点火。开启辅助后，接地踩油门就会自动喷射，并隐藏氮气键。每日试炼和冲刺同样适用。</p>
         <button class="btn-ghost" id="settingsMuteBtn" type="button">声音：开</button>
         <button class="btn-ghost" id="settingsQualityBtn" type="button">画质：自动</button>
         <button class="btn-ghost" id="settingsTuningBtn" type="button">实时手感调参台 <kbd>`</kbd></button>

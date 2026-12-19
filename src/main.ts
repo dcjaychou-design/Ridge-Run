@@ -68,7 +68,7 @@ import {
 import { MAPS } from "./physics/maps";
 import { VehiclePhysics } from "./physics/VehiclePhysics";
 import { stageInfoAt, surfaceAt } from "./physics/biomes";
-import { fuelBurnRate } from "./physics/fuel";
+import { fuelBurnRate, remainingNitro, requestNitro } from "./physics/fuel";
 import { canRescue, recoveryPosition } from "./physics/recovery";
 import { segmentKindAt, setWorldSeed, slopeAt } from "./physics/terrain";
 import { stepTrackProps } from "./physics/trackProps";
@@ -286,15 +286,7 @@ const input = new InputController({
 
 /* ---------- camera / viewport / quality ---------- */
 function nitroDriving(): boolean {
-  return (
-    state === "playing" &&
-    session.fuel > 0 &&
-    !car.crashed &&
-    session.jump.nitroTime > 0 &&
-    input.readGas() &&
-    !input.readBrake() &&
-    car.contactCount > 0
-  );
+  return state === "playing" && session.nitroActive && !car.crashed && session.fuel > 0;
 }
 
 function targetCamera(): CameraState {
@@ -307,6 +299,14 @@ function targetCamera(): CameraState {
     renderCar,
     nitroDriving(),
   );
+}
+
+function syncNitroUi(): void {
+  const assist = save.autoNitroAssist;
+  const button = byId("settingsNitroBtn");
+  button.textContent = `自动氮气辅助：${assist ? "开" : "关"}`;
+  button.setAttribute("aria-pressed", String(assist));
+  byId("boostBtn").hidden = assist;
 }
 
 function syncQualityUi(): void {
@@ -660,6 +660,7 @@ function pauseGame(): void {
   if (state !== "playing") return;
   input.disarmRestart();
   state = "paused";
+  session.nitroActive = false;
   input.clearPressed();
   audio.updateEngine(false, false, 0, false);
   hud.hideToast();
@@ -923,6 +924,7 @@ function goHome(): void {
 function respawn(kind: "stall" | "rescue"): void {
   const rescue = kind === "rescue";
   const cost = rescue ? RESCUE_FUEL_COST : RESPAWN_FUEL_COST;
+  session.nitroActive = false;
   physics.teleportTo(recoveryPosition(car.x));
   worldRenderer.track.clearWake();
   session.stuckTimer = 0;
@@ -1043,24 +1045,18 @@ function simulate(dt: number): void {
   const brake = !car.crashed && brakeHeld;
   const canDrive = session.fuel > 0 && !car.crashed;
   const throttle = canDrive && gasHeld && !brakeHeld;
-  const nitroRequested = throttle && jump.nitroTime > 0;
+  const drive = { throttle, brake, gasHeld, brakeHeld, canDrive };
+  const nitro = requestNitro(drive, jump.nitroTime, input.readBoost(), save.autoNitroAssist);
 
   previousCar.x = car.x;
   previousCar.y = car.y;
   previousCar.angle = car.angle;
   previousCar.vx = car.vx;
 
-  const events = physics.solve(
-    dt,
-    { throttle, brake, gasHeld, brakeHeld, canDrive },
-    stats,
-    { nitro: nitroRequested },
-  );
-
-  const nitroActive = nitroRequested && events.wheelGrounded;
-  if (nitroActive) {
-    jump.nitroTime = Math.max(0, jump.nitroTime - dt);
-  }
+  const events = physics.solve(dt, drive, stats, { nitro });
+  const { nitroActive } = events;
+  session.nitroActive = nitroActive;
+  jump.nitroTime = remainingNitro(jump.nitroTime, nitroActive, dt);
   if (!car.crashed && session.fuel > 0) {
     const reverseActive =
       canDrive && brake && physics.isReversing && events.wheelGrounded;
@@ -1526,6 +1522,7 @@ function notifyStorageError(kind: StorageErrorKind): void {
 
 function boot(): void {
   onStorageError(notifyStorageError);
+  syncNitroUi();
   syncQualityUi();
   syncFullscreenUi();
   resize();
@@ -1754,6 +1751,13 @@ document.addEventListener("fullscreenchange", () => {
   resize();
   snapCamera();
   requestSceneRefresh();
+});
+byId("settingsNitroBtn").addEventListener("click", () => {
+  audio.ensure();
+  audio.select();
+  save.autoNitroAssist = !save.autoNitroAssist;
+  syncNitroUi();
+  persistSave(save, true);
 });
 document.getElementById("settingsQualityBtn")?.addEventListener("click", () => {
   audio.ensure();

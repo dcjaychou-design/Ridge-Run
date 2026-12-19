@@ -1,7 +1,9 @@
 import { CAMERA_WIDTH_STEP } from "../constants";
 import type { GameState, RunMode } from "../types";
+import { clamp } from "../utils";
 import { byId } from "../ui/dom";
 
+const BOOST_KEYS = ["ShiftLeft", "ShiftRight", "KeyW", "ArrowUp"];
 const RESTART_CONFIRM_WINDOW_MS = 1400;
 
 export interface InputCallbacks {
@@ -50,10 +52,12 @@ export class InputController {
     string,
     boolean
   >;
-  private readonly touch = { gas: false, brake: false };
+  private readonly touch = { gas: false, brake: false, boost: false };
+  private drag?: { id: number; x: number; y: number; right: number; bottom: number };
   private readonly pedalPointers = {
     gas: new Set<number>(),
     brake: new Set<number>(),
+    boost: new Set<number>(),
   };
   private restartArmedAt: number | null = null;
   private readonly cb: InputCallbacks;
@@ -75,18 +79,22 @@ export class InputController {
     return !!(this.keys["ArrowLeft"] || this.keys["KeyA"] || this.touch.brake);
   }
 
+  readBoost(): boolean {
+    return this.touch.boost || BOOST_KEYS.some(code => this.keys[code]);
+  }
+
   disarmRestart(): void {
     this.restartArmedAt = null;
   }
 
   clearPressed(): void {
-    this.touch.gas = false;
-    this.touch.brake = false;
-    this.pedalPointers.gas.clear();
-    this.pedalPointers.brake.clear();
+    this.drag = undefined;
+    for (const name of ["gas", "brake", "boost"] as const) {
+      this.touch[name] = false;
+      this.pedalPointers[name].clear();
+      byId(`${name}Btn`).classList.remove("is-pressed");
+    }
     for (const key of Object.keys(this.keys)) this.keys[key] = false;
-    byId("gasBtn").classList.remove("is-pressed");
-    byId("brakeBtn").classList.remove("is-pressed");
   }
 
   attach(): void {
@@ -97,6 +105,17 @@ export class InputController {
     window.addEventListener("blur", () => this.clearPressed());
     this.bindPedal(byId("gasBtn"), "gas");
     this.bindPedal(byId("brakeBtn"), "brake");
+    const boost = byId("boostBtn");
+    this.bindPedal(boost, "boost");
+    boost.addEventListener("pointermove", event => {
+      const drag = this.drag;
+      if (!drag || drag.id !== event.pointerId) return;
+      const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
+      if (Math.hypot(dx, dy) < 10) return;
+      // Clamp to the thumb zone above the pedals, even across orientation changes.
+      boost.style.setProperty("--boost-inset", `${drag.right - dx}px`);
+      boost.style.setProperty("--boost-lift", `${drag.bottom - dy}px`);
+    });
   }
 
   private syncPedalKeys(code: string): void {
@@ -104,6 +123,7 @@ export class InputController {
     if (["ArrowRight", "KeyD", "Space"].includes(code)) {
       byId("gasBtn").classList.toggle("is-pressed", this.readGas());
     }
+    if (BOOST_KEYS.includes(code)) byId("boostBtn").classList.toggle("is-pressed", this.readBoost());
     if (["ArrowLeft", "KeyA"].includes(code)) {
       byId("brakeBtn").classList.toggle("is-pressed", this.readBrake());
     }
@@ -213,7 +233,7 @@ export class InputController {
       }
       event.preventDefault();
       this.cb.startRun("standard");
-      if (code !== "Enter") {
+      if (code !== "Enter" && this.cb.getState() === "playing") {
         this.keys[code] = true;
         this.syncPedalKeys(code);
       }
@@ -320,11 +340,20 @@ export class InputController {
     this.syncPedalKeys(event.code);
   }
 
-  private bindPedal(button: HTMLElement, name: "gas" | "brake"): void {
+  private bindPedal(button: HTMLElement, name: "gas" | "brake" | "boost"): void {
     const active = this.pedalPointers[name];
     const press = (event: PointerEvent): void => {
+      if (this.cb.getState() !== "playing" || button.hidden) return;
       event.preventDefault();
       this.cb.ensureAudio();
+      if (name === "boost" && !active.size && button.parentElement) {
+        const bounds = button.parentElement.getBoundingClientRect();
+        const rect = button.getBoundingClientRect();
+        this.drag = {
+          id: event.pointerId, x: event.clientX, y: event.clientY,
+          right: clamp(bounds.right - rect.right, 0, bounds.width), bottom: bounds.top - rect.bottom,
+        };
+      }
       active.add(event.pointerId);
       this.touch[name] = true;
       button.classList.add("is-pressed");
@@ -336,6 +365,7 @@ export class InputController {
     };
     const release = (event?: PointerEvent): void => {
       if (event && event.pointerId != null) {
+        if (this.drag?.id === event.pointerId) this.drag = undefined;
         active.delete(event.pointerId);
         try {
           button.releasePointerCapture(event.pointerId);
@@ -349,7 +379,7 @@ export class InputController {
         this.touch[name] = false;
         button.classList.toggle(
           "is-pressed",
-          name === "gas" ? this.readGas() : this.readBrake(),
+          name === "gas" ? this.readGas() : name === "boost" ? this.readBoost() : this.readBrake(),
         );
       }
     };

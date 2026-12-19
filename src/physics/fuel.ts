@@ -6,6 +6,7 @@ import {
   FUEL_BURN_REVERSE,
   FUEL_BURN_THROTTLE,
 } from "../constants";
+import type { DriveInput } from "../types";
 import { getLiveTuning } from "./tuning";
 
 export interface FuelLoad {
@@ -35,4 +36,14 @@ export function fuelAfterLanding(fuel: number, capacity: number, combo: number):
   return fuel > 0 && combo >= PERFECT_FUEL_COMBO
     ? Math.min(capacity, fuel + PERFECT_FUEL_REBATE)
     : fuel;
+}
+
+/** Authorize ignition before solving. The solver applies torque only at tyre contacts. */
+export function requestNitro(drive: DriveInput, seconds: number, boostHeld: boolean, assist: boolean): boolean {
+  return drive.canDrive && drive.throttle && !drive.brakeHeld && seconds > 0 && (boostHeld || assist);
+}
+
+/** Spend only on the fixed steps that actually delivered boost, including touchdown. */
+export function remainingNitro(seconds: number, active: boolean, dt: number): number {
+  return active && dt > 0 ? Math.max(0, seconds - dt) : seconds;
 }

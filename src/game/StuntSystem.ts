@@ -385,7 +385,8 @@ export class StuntSystem {
       particles.spawnPickup(item.x, item.y, "#89d8c8");
       particles.spawnShockwave(item.x, item.y, "#89d8c8", 2.6);
       addShake(0.18);
-      hud.showToast("涡轮充能", `接地踩油门释放 · NITRO ${jump.nitroTime.toFixed(1)}s`);
+      const hint = save.autoNitroAssist ? "接地踩油门自动释放" : "接地时按住油门和氮气键";
+      hud.showToast("涡轮充能", `${hint} · ${jump.nitroTime.toFixed(1)}s`);
       return;
     }
     jump.magnetTime = Math.min(
