@@ -522,7 +522,7 @@ function snapshot(): HudSnapshot {
 function resetRun(): void {
   const config = VEHICLES[runConfig.vehicleId];
   stats = deriveVehicleStats(runConfig.upgrades);
-  setWorldSeed(runConfig.seed, runConfig.terrainVersion);
+  setWorldSeed(runConfig.seed, runConfig.terrainVersion, runConfig.mapId);
   freshRoute = true;
   physics.setVehicle(config);
   physics.reset();
@@ -539,6 +539,7 @@ function resetRun(): void {
   ghostRecorder.reset({
     mode: runConfig.recordMode,
     seed: runConfig.seed,
+    mapId: runConfig.mapId,
     terrainVersion: runConfig.terrainVersion,
     dateKey: runConfig.dateKey,
     vehicleId: runConfig.vehicleId,
@@ -836,6 +837,7 @@ function endRun(reason: RunEndReason): void {
     highestStunt: session.highestStunt,
     runCoins: session.runCoins,
     seed: runConfig.seed,
+    mapId: runConfig.mapId,
     terrainVersion: runConfig.terrainVersion,
     dateKey: runConfig.dateKey ?? utcDateKey(),
     stageCount: Math.min(4, Math.floor(finalDistance / STAGE_LENGTH) + 1),

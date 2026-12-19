@@ -219,8 +219,9 @@ test("encodeQrMatrix produces ISO/IEC 18004 valid QR codes across Versions 1 thr
   const samples: Array<{ text: string; expectedVersion: number }> = [
     { text: "RRQ.s.rally.80", expectedVersion: 1 },
     { text: "RRQ.d.2026-12-18.1480", expectedVersion: 2 },
-    { text: "https://example.com/#challenge=RRQ.s.moto.99", expectedVersion: 4 },
-    { text: "https://dcjaychou-design.github.io/Ridge-Run/#challenge=RRQ.d.2026-12-18.842", expectedVersion: 5 },
+    { text: "RRQ.t.glacier.2026-12-18.3600000", expectedVersion: 3 },
+    { text: "https://example.com/#challenge=RRQ.s.medley.moto.99", expectedVersion: 4 },
+    { text: "https://dcjaychou-design.github.io/Ridge-Run/#challenge=RRQ.d.glacier.2026-12-18.842", expectedVersion: 5 },
     { text: "https://dcjaychou-design.github.io/Ridge-Run/#challenge=" + "A".repeat(48), expectedVersion: 6 },
     { text: "https://dcjaychou-design.github.io/Ridge-Run/#challenge=" + "B".repeat(64), expectedVersion: 7 },
     { text: "https://dcjaychou-design.github.io/Ridge-Run/#challenge=" + "C".repeat(92), expectedVersion: 8 },
@@ -241,7 +242,7 @@ test("encodeQrMatrix produces ISO/IEC 18004 valid QR codes across Versions 1 thr
 });
 
 test("drawQrCode renders integer-aligned modules with quiet-zone margin", () => {
-  const qr = encodeQrMatrix("https://dcjaychou-design.github.io/Ridge-Run/#challenge=RRQ.d.2026-12-18.842")!;
+  const qr = encodeQrMatrix("https://dcjaychou-design.github.io/Ridge-Run/#challenge=RRQ.d.glacier.2026-12-18.842")!;
   const rects: Array<[number, number, number, number]> = [];
   const ctx = {
     fillStyle: "",

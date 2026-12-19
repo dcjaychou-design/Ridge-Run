@@ -1,6 +1,7 @@
 import type { AudioController } from "../audio/AudioController";
 import { MAX_RIVAL_GHOSTS, SPRINT_DISTANCE, VEHICLES } from "../constants";
-import { dailySeedFor, dailyVehicleFor, seedHex, sprintSeedFor, utcDateKey } from "../daily";
+import { MAPS } from "../physics/maps";
+import { dailyMapFor, dailySeedFor, dailyVehicleFor, seedHex, sprintSeedFor, utcDateKey } from "../daily";
 import {
   buildChallengeHash,
   challengesFromHash,
@@ -14,7 +15,7 @@ import {
   encodeGhostCode,
   encodeTargetChallengeCode,
 } from "../ghost/GhostSystem";
-import type { GameSave, GhostMode, GhostRecord, RunMode, TerrainVersion, VehicleId } from "../types";
+import type { GameSave, GhostMode, GhostRecord, MapId, RunMode, TerrainVersion, VehicleId } from "../types";
 import { formatRaceTime } from "../utils";
 import { byId } from "./dom";
 import type { HudController } from "./HudController";
@@ -22,6 +23,7 @@ import type { Overlays } from "./Overlays";
 import { PosterGenerator } from "./PosterGenerator";
 
 export interface RunSummary {
+  mapId: MapId;
   mode: RunMode;
   recordMode: GhostMode;
   modeLabel: string;
@@ -229,7 +231,7 @@ export class ChallengeController {
     const seed = dailySeedFor(dateKey);
     const vehicle = VEHICLES[dailyVehicleFor(seed)];
     const bestLine = save.dailyBest > 0 ? ` · 今日最佳 ${save.dailyBest}m` : "";
-    this.dailyBtnMeta.textContent = `${dateKey} · #${vehicle.number} ${vehicle.name}${bestLine}`;
+    this.dailyBtnMeta.textContent = `${MAPS[dailyMapFor(seed)].name} · #${vehicle.number}${bestLine}`;
 
     if (this.sprintBtnMeta) {
       const sDate = save.sprintDate || dateKey;
@@ -239,7 +241,7 @@ export class ChallengeController {
         save.sprintBestMs > 0
           ? ` · 今日最快 ${formatRaceTime(save.sprintBestMs)}`
           : ` · ${SPRINT_DISTANCE}m 限时冲刺`;
-      this.sprintBtnMeta.textContent = `${sDate} · #${sVehicle.number} ${sVehicle.name}${sBest}`;
+      this.sprintBtnMeta.textContent = `${MAPS[dailyMapFor(sSeed)].name} · #${sVehicle.number}${sBest}`;
     }
 
     const primary = this.loadedPack[0];
@@ -265,7 +267,7 @@ export class ChallengeController {
           const farthest = Math.max(...this.loadedPack.map((r) => r.distance));
           leadLabel = `领跑 ${farthest}m`;
         }
-        this.challengeBannerTarget.textContent = `${count} 人同屏混战 · ${leadLabel}`;
+        this.challengeBannerTarget.textContent = `${MAPS[primary.mapId].name} · ${count} 人混战 · ${leadLabel}`;
         this.challengeBannerMeta.textContent = fair
           ? `${modeName}战书团 · 官方同车 #${config.number} ${config.name} · Lv.5 公平 · SEED ${seedHex(primary.seed)}`
           : `常规战书团 · 同地形自备车库 · ${count} 名幽灵同屏 · SEED ${seedHex(primary.seed)}`;
@@ -274,7 +276,7 @@ export class ChallengeController {
         const targetOnly = Boolean(primary.targetOnly || primary.frames.length < 3);
         const kindTag = targetOnly ? "扫码目标" : "幽灵战书";
         const targetStr = rivalTargetLabel(primary);
-        this.challengeBannerTarget.textContent = `目标 ${targetStr}`;
+        this.challengeBannerTarget.textContent = `${MAPS[primary.mapId].name} · 目标 ${targetStr}`;
         this.challengeBannerMeta.textContent = fair
           ? `${modeName}${kindTag} · 官方同车 #${config.number} ${config.name} · Lv.5 公平 · SEED ${seedHex(primary.seed)}`
           : `常规${kindTag} · 同地形自备车库 · 对手 #${config.number} ${config.name} · SEED ${seedHex(primary.seed)}`;
@@ -313,7 +315,7 @@ export class ChallengeController {
       audio.deny();
       this.challengeStatus.dataset.tone = "error";
       this.challengeStatus.textContent =
-        "挑战码损坏或格式不正确。请确认以 RR2. 或 RRQ. 开头，并完整复制。";
+        "请完整粘贴带地图的新版 RR2. 或 RRQ. 战书，旧赛道战书不可用。";
       return;
     }
 
@@ -428,7 +430,8 @@ export class ChallengeController {
     }
     overlays.showPoster();
     try {
-      const qrCode = encodeTargetChallengeCode({
+      const qrCode = summary.challengeCode && encodeTargetChallengeCode({
+        mapId: summary.mapId,
         mode: summary.recordMode,
         vehicleId: summary.vehicleId,
         distance: summary.distance,
@@ -442,6 +445,7 @@ export class ChallengeController {
           ? `PACK #${summary.packRank} / ${summary.packTotal}`
           : undefined;
       await this.posterGenerator.render({
+        mapId: summary.mapId,
         vehicleId: summary.vehicleId,
         distance: summary.distance,
         mode: summary.mode,
@@ -518,7 +522,7 @@ export class ChallengeController {
       const text = document.createElement("span");
       text.className = "pack-meta";
       const targetOnly = record.targetOnly || record.frames.length < 3;
-      text.textContent = `${tag} · #${vehicle.number} ${vehicle.name} · ${rivalTargetLabel(record)}${targetOnly ? " (目标)" : ""}`;
+      text.textContent = `${tag} · ${MAPS[record.mapId].name} · #${vehicle.number} ${vehicle.name} · ${rivalTargetLabel(record)}${targetOnly ? " (目标)" : ""}`;
       const removeBtn = document.createElement("button");
       removeBtn.type = "button";
       removeBtn.className = "pack-remove";

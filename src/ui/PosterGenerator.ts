@@ -1,4 +1,5 @@
 import { STAGE_LENGTH, START_X, VEHICLES } from "../constants";
+import { MAPS } from "../physics/maps";
 import { seedHex } from "../daily";
 import { biomePaletteAt, stageInfoAt } from "../physics/biomes";
 import { createTerrainSampler, type TerrainSampler } from "../physics/terrain";
@@ -6,7 +7,7 @@ import { SkyRenderer } from "../render/SkyRenderer";
 import { MountainRenderer } from "../render/MountainRenderer";
 import { pine } from "../render/scenery";
 import { VehicleRenderer } from "../render/VehicleRenderer";
-import type { BiomePalette, RunMode, StageInfo, TerrainVersion, VehicleId } from "../types";
+import type { BiomePalette, MapId, RunMode, StageInfo, TerrainVersion, VehicleId } from "../types";
 import { clamp, formatRaceTime, hash, mixHex, roundRect, withAlpha } from "../utils";
 import { byId } from "./dom";
 import { drawQrCode, encodeQrMatrix } from "./QrCode";
@@ -22,6 +23,7 @@ const MONO = '"IBM Plex Mono","SFMono-Regular",monospace';
 const SANS = '"Noto Sans SC","PingFang SC",sans-serif';
 
 export interface PosterData {
+  mapId: MapId;
   vehicleId: VehicleId;
   distance: number;
   mode: RunMode;
@@ -112,10 +114,10 @@ export class PosterGenerator {
   /* ---------- composition ---------- */
 
   private draw(ctx: CanvasRenderingContext2D, data: PosterData): void {
-    const palette = biomePaletteAt(data.distance);
-    const stage = stageInfoAt(data.distance);
+    const palette = biomePaletteAt(data.distance, data.mapId);
+    const stage = stageInfoAt(data.distance, data.mapId);
     const finalX = START_X + data.distance;
-    const terrain = createTerrainSampler(data.seed, data.terrainVersion);
+    const terrain = createTerrainSampler(data.seed, data.terrainVersion, data.mapId);
     const groundY = 505;
 
     ctx.save();
@@ -300,7 +302,7 @@ export class PosterGenerator {
     this.text(ctx, "RIDGE RUN", 62, 58, `italic 800 30px ${DISPLAY}`, PAPER);
     this.text(
       ctx,
-      "山脊冲刺 · TACTICAL RUN REPORT",
+      `山脊冲刺 · ${MAPS[data.mapId].name} / TACTICAL RUN REPORT`,
       62,
       78,
       `500 11px ${MONO}, ${SANS}`,
@@ -444,7 +446,7 @@ export class PosterGenerator {
     );
     const reached = clamp(data.stageCount, 0, 4);
     for (let i = 0; i < 4; i++) {
-      const info = stageInfoAt(i * STAGE_LENGTH);
+      const info = stageInfoAt(i * STAGE_LENGTH, data.mapId);
       const lit = i < reached;
       const active = i === current.index;
       const x = 62 + i * 116;
@@ -513,7 +515,7 @@ export class PosterGenerator {
     );
     this.text(
       ctx,
-      "微信扫码挑战同地形目标 · 复制战书链接可同屏竞速幽灵",
+      data.qrCode ? "扫码挑战同图目标 · 复制战书链接可同屏竞速幽灵" : "本程仅供留念 · 未生成战书",
       600,
       602,
       `500 11px ${MONO}, ${SANS}`,
@@ -532,7 +534,7 @@ export class PosterGenerator {
     );
     this.text(
       ctx,
-      data.qrPayload ? "QR TARGET · 扫码直达应战" : "CHALLENGE CODE",
+      data.qrPayload ? "QR TARGET · 扫码直达应战" : "RUN REPORT",
       1138,
       602,
       `500 8px ${MONO}, ${SANS}`,
@@ -545,7 +547,7 @@ export class PosterGenerator {
   private drawQrCard(ctx: CanvasRenderingContext2D, data: PosterData): void {
     const payload = (data.qrPayload || data.qrCode || "").trim();
     if (!payload) return;
-    const matrix = encodeQrMatrix(payload);
+    const matrix = encodeQrMatrix(payload) ?? encodeQrMatrix(data.qrCode ?? "");
     if (!matrix) return;
 
     const cardW = 166;

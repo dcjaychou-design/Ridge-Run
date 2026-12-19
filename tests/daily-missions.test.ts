@@ -7,7 +7,9 @@ import {
   VEHICLE_ORDER,
 } from "../src/constants.ts";
 import {
+  dailyMapFor,
   dailySeedFor,
+  sprintSeedFor,
   dailyTerrainVersionFor,
   dailyVehicleFor,
   fairUpgrades,
@@ -192,4 +194,19 @@ test("all six mission templates scale targets and rewards across three tiers", (
   };
   assert.equal(missionTitle(summitStage), "驶入极夜山巅");
   assert.match(missionDetail(summitStage), /1500m/);
+});
+
+test("daily and sprint seeds cover all six courses with one medley slot and two per theme", () => {
+  const rotation = Array.from({ length: 11 }, (_, i) => dailyMapFor(i + 1));
+  assert.deepEqual(rotation.slice().sort(), ["alpine", "alpine", "canyon", "canyon", "cavern", "cavern", "glacier", "glacier", "medley", "summit", "summit"]);
+  for (const seedFor of [dailySeedFor, sprintSeedFor]) {
+    const seen = new Set();
+    for (let day = 1; day <= 180; day++) {
+      const date = utcDateKey(new Date(Date.UTC(2026, 0, day)));
+      const id = dailyMapFor(seedFor(date));
+      assert.equal(id, dailyMapFor(seedFor(date)));
+      seen.add(id);
+    }
+    assert.equal(seen.size, 6);
+  }
 });

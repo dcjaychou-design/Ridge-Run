@@ -39,9 +39,10 @@ export function extractAllChallengeCodes(input: string): string[] {
   return tokens;
 }
 
-/** Two rivals can race in the same pack only when they share mode, seed, and terrain. */
+/** Two rivals can race in the same pack only when they share map, mode, seed, and terrain. */
 export function isPackCompatible(base: GhostRecord, candidate: GhostRecord): boolean {
   return (
+    base.mapId === candidate.mapId &&
     base.mode === candidate.mode &&
     base.seed === candidate.seed &&
     base.dateKey === candidate.dateKey &&
@@ -121,8 +122,7 @@ export function challengesFromHash(hash: string): GhostRecord[] {
 
 /** Serialize 1..4 rivals into `#challenge=…` (or `#challenge=…&r=…` for packs). */
 export function buildChallengeHash(records: readonly GhostRecord[]): string {
-  const codes = records
-    .slice(0, MAX_RIVAL_GHOSTS)
+  const codes = mergeRivalsIntoPack([], records).pack
     .map((r) => encodeChallengeCode(r))
     .filter((c) => c.length > 0);
   if (codes.length === 0) return "";

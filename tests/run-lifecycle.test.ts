@@ -14,7 +14,7 @@ import {
 } from "../src/constants.ts";
 import { decodeChallengeCode, GhostRecorder, encodeGhostCode, ghostTerrainVersion } from "../src/ghost/GhostSystem.ts";
 import { VehiclePhysics } from "../src/physics/VehiclePhysics.ts";
-import { getWorldTerrainVersion } from "../src/physics/terrain.ts";
+import { getWorldMap, getWorldTerrainVersion } from "../src/physics/terrain.ts";
 import { acquireSaveWriter, releaseSaveWriter } from "../src/storage.ts";
 import type { GameSave } from "../src/types.ts";
 
@@ -285,6 +285,7 @@ test("game entry coalesces end and restart frames, keeps UTC entry dates and rou
     assert.deepEqual(h.tick(), { paints: 1, pending: 1 });
     assert.equal(h.node("resultBounty").textContent, `+${DAILY_RECORD_BOUNTY}`);
     assert.equal(h.save().dailyBest, 240);
+    assert.equal(h.save().dailyGhost?.mapId, getWorldMap());
     assert.equal(h.save().dailyGhost?.dateKey, "2026-11-22");
     assert.equal(decodeChallengeCode(h.node("posterCodeOutput").value)?.dateKey, "2026-11-22");
     h.window.dispatch("hashchange");
@@ -365,7 +366,7 @@ test("game entry coalesces end and restart frames, keeps UTC entry dates and rou
     assert.deepEqual(h.tick(), { paints: 1, pending: 0 });
 
     const recorder = new GhostRecorder();
-    recorder.reset({ mode: "standard", seed: 0, vehicleId: "rally" });
+    recorder.reset({ mode: "standard", mapId: "alpine", seed: 0, vehicleId: "rally" });
     recorder.tick(0.15, START_X, 0, 0);
     recorder.tick(0.15, START_X + 4, -0.8, 0);
     h.location.hash = `#challenge=${encodeGhostCode(recorder.finish(4, START_X + 4, -0.8, 0)!)}`;

@@ -11,7 +11,7 @@ import {
   SAVE_BACKUP_KEY,
   SAVE_KEY,
 } from "../src/constants.ts";
-import { dailySeedFor, dailyVehicleFor } from "../src/daily.ts";
+import { dailyMapFor, dailySeedFor, dailyVehicleFor } from "../src/daily.ts";
 import { GhostRecorder } from "../src/ghost/GhostSystem.ts";
 import { defaultSave, type SaveWriterManager } from "../src/storage.ts";
 import { MissionTracker } from "../src/missions.ts";
@@ -116,7 +116,7 @@ test("backs up and resets old records once while keeping the career and today's 
   old.completedMissions = 6;
   const record = (mode: "standard" | "daily", seed: number) => {
     const recorder = new GhostRecorder();
-    recorder.reset({ mode, seed, dateKey: old.dailyDate, vehicleId: seed ? dailyVehicleFor(seed) : "rally" });
+    recorder.reset({ mode, mapId: seed ? dailyMapFor(seed) : "alpine", seed, dateKey: old.dailyDate, vehicleId: seed ? dailyVehicleFor(seed) : "rally" });
     recorder.tick(0, 6, -0.8, 0);
     recorder.tick(0.15, 12, -0.8, 0);
     return recorder.finish(6, 12, -0.8, 0)!;
@@ -301,7 +301,7 @@ test("rejects stale ghosts whose distance exceeds saved best or dailyBest", asyn
     dateKey?: string,
   ) => {
     const rec = new GhostRecorder();
-    rec.reset({ mode, seed, dateKey, vehicleId });
+    rec.reset({ mode, mapId: seed ? dailyMapFor(seed) : "alpine", seed, dateKey, vehicleId });
     for (let i = 0; i <= 10; i++) {
       rec.tick(0.15, 6 + (distance * i) / 10, 0, 0);
     }

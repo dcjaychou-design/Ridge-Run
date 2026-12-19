@@ -5,7 +5,7 @@ import {
   SPRINT_DISTANCE,
   START_X,
 } from "../src/constants.ts";
-import { dailySeedFor, dailyVehicleFor, refreshDaily, sprintSeedFor } from "../src/daily.ts";
+import { dailyMapFor, dailySeedFor, dailyVehicleFor, refreshDaily, sprintSeedFor } from "../src/daily.ts";
 import {
   buildActiveGhosts,
   buildHudSnapshot,
@@ -28,17 +28,20 @@ test("RunState resolves configs, builds multi-ghost entries, and snapshots sprin
 
   const daily = resolveRunConfig(save, "daily");
   assert.equal(daily.seed, dailySeedFor("2026-12-18"));
+  assert.equal(daily.mapId, dailyMapFor(daily.seed));
   assert.equal(daily.vehicleId, dailyVehicleFor(daily.seed));
   assert.equal(daily.upgrades.engine, 5);
 
   const sprint = resolveRunConfig(save, "sprint");
   assert.equal(sprint.seed, sprintSeedFor("2026-12-18"));
+  assert.equal(sprint.mapId, dailyMapFor(sprint.seed));
   assert.equal(sprint.sprintDistance, SPRINT_DISTANCE);
   assert.equal(sprint.recordMode, "sprint");
 
   const rec = new GhostRecorder();
   rec.reset({
     mode: "standard",
+    mapId: "medley",
     seed: 0,
     terrainVersion: CURRENT_TERRAIN_VERSION,
     vehicleId: "rally",
@@ -48,6 +51,7 @@ test("RunState resolves configs, builds multi-ghost entries, and snapshots sprin
   const targetGhost = { ...fullGhost, distance: 500, frames: [], targetOnly: true };
 
   const packCfg = resolveRunConfig(save, "challenge", [fullGhost, targetGhost]);
+  assert.equal(packCfg.mapId, "medley");
   const entries = buildActiveGhosts(packCfg);
   assert.equal(entries.length, 2);
   assert.equal(entries[0]!.tag, "R1");

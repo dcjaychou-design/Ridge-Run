@@ -9,7 +9,8 @@ import {
   SPRINT_RECORD_BOUNTY,
   VEHICLE_ORDER,
 } from "./constants";
-import type { GameSave, TerrainVersion, UpgradeLevels, VehicleId } from "./types";
+import { MAP_ORDER } from "./physics/maps";
+import type { GameSave, MapId, TerrainVersion, UpgradeLevels, VehicleId } from "./types";
 
 const DATE_KEY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -54,6 +55,13 @@ export function dailySeedFor(dateKey: string): number {
 /** Separate daily deterministic seed for the 800m sprint time-attack board. */
 export function sprintSeedFor(dateKey: string): number {
   return dailySeedFor(`sprint:${dateKey}`);
+}
+
+/** Each themed course has two slots; the nostalgic medley has one. */
+const ROTATION = MAP_ORDER.flatMap(id => id === "medley" ? [id] : [id, id]);
+
+export function dailyMapFor(seed: number): MapId {
+  return ROTATION[(seed >>> 0) % ROTATION.length]!;
 }
 
 /** The official daily machine: the seed itself picks one of the three rigs. */

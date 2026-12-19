@@ -46,6 +46,7 @@ export type TerrainSegmentKind =
 export interface GhostRecord {
   version: 1;
   mode: GhostMode;
+  mapId: MapId;
   seed: number;
   terrainVersion?: TerrainVersion;
   dateKey?: string;

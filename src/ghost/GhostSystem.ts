@@ -13,9 +13,10 @@ import {
   START_X,
   VEHICLE_ORDER,
 } from "../constants";
-import { dailySeedFor, dailyVehicleFor, isDateKey, sprintSeedFor } from "../daily";
+import { MAP_ORDER, isMapId } from "../physics/maps";
+import { dailyMapFor, dailySeedFor, dailyVehicleFor, isDateKey, sprintSeedFor } from "../daily";
 import { isTerrainVersion } from "../physics/terrain";
-import type { GhostMode, GhostRecord, TerrainVersion, VehicleId } from "../types";
+import type { GhostMode, GhostRecord, MapId, TerrainVersion, VehicleId } from "../types";
 import { clamp, lerp } from "../utils";
 
 export interface GhostFrame {
@@ -32,6 +33,7 @@ export interface GhostPose extends GhostFrame {
 }
 
 export interface GhostMeta {
+  mapId: MapId;
   mode: GhostMode;
   seed: number;
   terrainVersion?: TerrainVersion;
@@ -39,6 +41,8 @@ export interface GhostMeta {
   vehicleId: VehicleId;
 }
 
+const WIRE_VERSION = 5;
+const HEADER_SIZE = 23;
 const MAX_PLAUSIBLE_STEP_X_COEFF = 120;
 const MAX_PLAUSIBLE_STEP_Y_COEFF = 80;
 const MIN_PLAUSIBLE_STEP_X = 60;
@@ -173,6 +177,7 @@ export class GhostRecorder {
     return {
       version: 1,
       mode: this.meta.mode,
+      mapId: this.meta.mapId,
       seed: this.meta.seed >>> 0,
       terrainVersion: this.meta.terrainVersion ?? CURRENT_TERRAIN_VERSION,
       dateKey:
@@ -391,7 +396,8 @@ function clampInt16(value: number): number {
 
 function encodeBinary(record: GhostRecord, maxFrames: number): string {
   const absolute = decodeGhostFrames(record);
-  if (absolute.length === 0 || !isTerrainVersion(ghostTerrainVersion(record))) return "";
+  if (!absolute.length || !isMapId(record.mapId) || !isTerrainVersion(ghostTerrainVersion(record))) return "";
+  if (record.mode !== "standard" && record.mapId !== dailyMapFor(record.seed)) return "";
 
   // The incoming record may already have been thinned: its frames then
   // represent `record.stride` sample ticks each. Keep that time base when
@@ -404,7 +410,6 @@ function encodeBinary(record: GhostRecord, maxFrames: number): string {
     typeof record.duration === "number" &&
     Number.isFinite(record.duration) &&
     record.duration >= 0;
-  const wireVersion = 4;
   const kept: GhostFrame[] = [];
   for (let i = 0; i < absolute.length; i += thinStep) kept.push(absolute[i]!);
   const trueLast = absolute[absolute.length - 1]!;
@@ -455,7 +460,7 @@ function encodeBinary(record: GhostRecord, maxFrames: number): string {
     u8((v >> 24) & 0xff);
   };
 
-  u8(wireVersion);
+  u8(WIRE_VERSION);
   u8(record.mode === "sprint" ? 2 : record.mode === "daily" ? 1 : 0);
   u32(record.seed);
   const vehicleIndex = VEHICLE_ORDER.indexOf(record.vehicleId);
@@ -466,6 +471,8 @@ function encodeBinary(record: GhostRecord, maxFrames: number): string {
   const duration = hasDuration ? record.duration! : (absolute.length - 1) * baseStride * GHOST_SAMPLE_INTERVAL;
   u32(clamp(Math.round(duration * 1000), 0, 0xffffffff));
   u8(terrainVersion);
+  u8(MAP_ORDER.indexOf(record.mapId));
+  u16(0); // Reserved wire flags. Only unmodified runs exist in v6.0.
 
   if (record.mode === "daily" || record.mode === "sprint") {
     const date = record.dateKey ?? "";
@@ -506,26 +513,29 @@ function encodeBinary(record: GhostRecord, maxFrames: number): string {
 
 /** Serialise a lightweight target-only QR challenge code (`RRQ.`). */
 export function encodeTargetChallengeCode(spec: {
+  mapId: MapId;
   mode: GhostMode;
   vehicleId: VehicleId;
   distance: number;
   dateKey?: string;
   duration?: number;
 }): string {
-  if (spec.mode === "sprint") {
+  if (!isMapId(spec.mapId) || !VEHICLE_ORDER.includes(spec.vehicleId)) return "";
+  if (spec.mode !== "standard") {
     if (!isDateKey(spec.dateKey)) return "";
+    const seed = spec.mode === "sprint" ? sprintSeedFor(spec.dateKey) : dailySeedFor(spec.dateKey);
+    if (dailyMapFor(seed) !== spec.mapId || dailyVehicleFor(seed) !== spec.vehicleId) return "";
+  }
+  if (spec.mode === "sprint") {
     const ms = Math.round((spec.duration ?? 0) * 1000);
-    if (!Number.isFinite(ms) || ms < 100 || ms > MAX_SPRINT_MS) return "";
-    return `${QR_CHALLENGE_PREFIX}t.${spec.dateKey}.${ms}`;
+    if (spec.distance !== SPRINT_DISTANCE || !Number.isFinite(ms) || ms < 100 || ms > MAX_SPRINT_MS) return "";
+    return `${QR_CHALLENGE_PREFIX}t.${spec.mapId}.${spec.dateKey}.${ms}`;
   }
   const dist = Math.floor(spec.distance);
   if (!Number.isFinite(dist) || dist < 1 || dist > MAX_GHOST_DISTANCE) return "";
-  if (spec.mode === "daily") {
-    if (!isDateKey(spec.dateKey)) return "";
-    return `${QR_CHALLENGE_PREFIX}d.${spec.dateKey}.${dist}`;
-  }
-  if (!VEHICLE_ORDER.includes(spec.vehicleId)) return "";
-  return `${QR_CHALLENGE_PREFIX}s.${spec.vehicleId}.${dist}`;
+  return spec.mode === "daily"
+    ? `${QR_CHALLENGE_PREFIX}d.${spec.mapId}.${spec.dateKey}.${dist}`
+    : `${QR_CHALLENGE_PREFIX}s.${spec.mapId}.${spec.vehicleId}.${dist}`;
 }
 
 /** Pull the first `RRQ.…` token out of a code, hash or full URL. */
@@ -550,60 +560,27 @@ export function decodeTargetChallengeCode(input: string): GhostRecord | null {
   const token = extractTargetChallengeCode(input);
   if (!token) return null;
   const parts = token.slice(QR_CHALLENGE_PREFIX.length).split(".");
-  if (parts.length !== 3) return null;
-  const [kind, second, third] = parts;
-  if (!/^\d+$/.test(third!)) return null;
-  const value = Number(third);
-  if (kind === "t") {
-    if (!isDateKey(second)) return null;
-    if (!Number.isInteger(value) || value < 100 || value > MAX_SPRINT_MS) return null;
-    const seed = sprintSeedFor(second);
-    return {
-      version: 1,
-      mode: "sprint",
-      seed,
-      terrainVersion: CURRENT_TERRAIN_VERSION,
-      dateKey: second,
-      vehicleId: dailyVehicleFor(seed),
-      distance: SPRINT_DISTANCE,
-      frames: [],
-      duration: value / 1000,
-      targetOnly: true,
-    };
-  }
-  const distance = value;
-  if (!Number.isInteger(distance) || distance < 1 || distance > MAX_GHOST_DISTANCE) {
-    return null;
-  }
-  if (kind === "d") {
-    if (!isDateKey(second)) return null;
-    const seed = dailySeedFor(second);
-    return {
-      version: 1,
-      mode: "daily",
-      seed,
-      terrainVersion: CURRENT_TERRAIN_VERSION,
-      dateKey: second,
-      vehicleId: dailyVehicleFor(seed),
-      distance,
-      frames: [],
-      targetOnly: true,
-    };
-  }
+  const [kind, mapId, key, score] = parts;
+  if (parts.length !== 4 || !isMapId(mapId) || !/^\d+$/.test(score!)) return null;
+  const value = Number(score);
+  if (kind === "t" ? value < 100 || value > MAX_SPRINT_MS : value < 1 || value > MAX_GHOST_DISTANCE) return null;
+  const target = {
+    version: 1, mapId, terrainVersion: CURRENT_TERRAIN_VERSION,
+    frames: [] as number[], targetOnly: true,
+  } as const;
   if (kind === "s") {
-    if (!VEHICLE_ORDER.includes(second as VehicleId)) return null;
-    return {
-      version: 1,
-      mode: "standard",
-      seed: 0,
-      terrainVersion: CURRENT_TERRAIN_VERSION,
-      vehicleId: second as VehicleId,
-      distance,
-      frames: [],
-      targetOnly: true,
-    };
+    if (!VEHICLE_ORDER.includes(key as VehicleId)) return null;
+    return { ...target, mode: "standard", seed: 0, vehicleId: key as VehicleId, distance: value };
   }
-  return null;
+  if ((kind !== "d" && kind !== "t") || !isDateKey(key)) return null;
+  const seed = kind === "t" ? sprintSeedFor(key) : dailySeedFor(key);
+  if (dailyMapFor(seed) !== mapId) return null;
+  return {
+    ...target, seed, dateKey: key, vehicleId: dailyVehicleFor(seed),
+    ...(kind === "t"
+      ? { mode: "sprint", distance: SPRINT_DISTANCE, duration: value / 1000 }
+      : { mode: "daily", distance: value }),
+  };
 }
 
 /** Serialise a record into a shareable `RR2.` ghost code (or `RRQ.` if target-only). */
@@ -655,7 +632,7 @@ function decodeChallengeCodeInner(input: string): GhostRecord | null {
 
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const wireVersion = view.getUint8(0);
-  if (wireVersion !== 4) return null;
+  if (wireVersion !== WIRE_VERSION) return null;
   const modeByte = view.getUint8(1);
   if (modeByte > 2) return null;
   const mode: GhostMode = modeByte === 2 ? "sprint" : modeByte === 1 ? "daily" : "standard";
@@ -665,7 +642,7 @@ function decodeChallengeCodeInner(input: string): GhostRecord | null {
   const vehicleId = VEHICLE_ORDER[view.getUint8(6)];
   if (!vehicleId) return null;
 
-  const baseHeader = 20;
+  const baseHeader = HEADER_SIZE;
   if (bytes.length < baseHeader + 12) return null;
   const stride = view.getUint16(7, true);
   if (stride < 1 || stride > MAX_GHOST_STRIDE) return null;
@@ -675,6 +652,8 @@ function decodeChallengeCodeInner(input: string): GhostRecord | null {
   if (frameCount < 1 || frameCount > GHOST_MAX_FRAMES) return null;
   const duration = view.getUint32(15, true) / 1000;
   const terrainVersion = view.getUint8(19);
+  const mapId = MAP_ORDER[view.getUint8(20)];
+  if (!mapId || view.getUint16(21, true) !== 0) return null;
   if (!isTerrainVersion(terrainVersion)) return null;
 
   // Validate the exact payload size before touching any frame/date bytes.
@@ -727,6 +706,7 @@ function decodeChallengeCodeInner(input: string): GhostRecord | null {
   const record: GhostRecord = {
     version: 1,
     mode,
+    mapId,
     seed,
     dateKey,
     vehicleId,
@@ -767,6 +747,8 @@ function isValidGhostPayload(record: GhostRecord): boolean {
   if (!Number.isInteger(record.seed) || record.seed < 0 || record.seed > 0xffffffff) {
     return false;
   }
+  if (!isMapId(record.mapId)) return false;
+  if (record.mode !== "standard" && dailyMapFor(record.seed) !== record.mapId) return false;
   if (record.mode === "standard" && record.seed !== 0) return false;
   if (record.mode === "daily") {
     if (!isDateKey(record.dateKey)) return false;
@@ -855,7 +837,7 @@ function isValidGhostPayload(record: GhostRecord): boolean {
 export function sanitizeGhostRecord(raw: unknown): GhostRecord | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const source = raw as Record<string, unknown>;
-  if (Number(source.version) !== 1) return null;
+  if (Number(source.version) !== 1 || source.targetOnly || !isMapId(source.mapId)) return null;
   const mode: GhostMode | null =
     source.mode === "sprint"
       ? "sprint"
@@ -905,7 +887,7 @@ export function sanitizeGhostRecord(raw: unknown): GhostRecord | null {
   }
 
   const terrainVersion = source.terrainVersion;
-  if (terrainVersion !== undefined && !isTerrainVersion(terrainVersion)) return null;
+  if (!isTerrainVersion(terrainVersion)) return null;
 
   let dateKey: string | undefined;
   if (mode === "daily" || mode === "sprint") {
@@ -918,6 +900,7 @@ export function sanitizeGhostRecord(raw: unknown): GhostRecord | null {
   const record: GhostRecord = {
     version: 1,
     mode,
+    mapId: source.mapId,
     seed: seed >>> 0,
     dateKey,
     vehicleId,

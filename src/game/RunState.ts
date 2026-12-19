@@ -5,6 +5,7 @@ import {
   VEHICLES,
 } from "../constants";
 import {
+  dailyMapFor,
   dailySeedFor,
   dailyTerrainVersionFor,
   dailyVehicleFor,
@@ -18,6 +19,7 @@ import {
   type GhostPose,
 } from "../ghost/GhostSystem";
 import { newPropState, type PropState } from "../physics/trackProps";
+import { DEFAULT_MAP, MAPS } from "../physics/maps";
 import { stageInfoAt } from "../physics/biomes";
 import type {
   FrameFxState,
@@ -29,6 +31,7 @@ import type {
   HudSnapshot,
   Item,
   JumpState,
+  MapId,
   RunMode,
   TerrainVersion,
   UpgradeLevels,
@@ -36,6 +39,7 @@ import type {
 } from "../types";
 
 export interface RunConfig {
+  mapId: MapId;
   seed: number;
   terrainVersion: TerrainVersion;
   vehicleId: VehicleId;
@@ -248,9 +252,11 @@ export function resolveRunConfig(
     const dateKey = save.dailyDate;
     const seed = dailySeedFor(dateKey);
     const vehicleId = dailyVehicleFor(seed);
+    const mapId = dailyMapFor(seed);
     const config = VEHICLES[vehicleId];
     return {
       seed,
+      mapId,
       terrainVersion: dailyTerrainVersionFor(dateKey),
       vehicleId,
       upgrades: fairUpgrades(),
@@ -259,16 +265,18 @@ export function resolveRunConfig(
       recordMode: "daily",
       sprintDistance: 0,
       dateKey,
-      modeLabel: `每日试炼 · #${config.number} ${config.name}`,
+      modeLabel: `每日试炼 · ${MAPS[mapId].name} · #${config.number}`,
     };
   }
   if (mode === "sprint") {
     const dateKey = save.sprintDate || save.dailyDate;
     const seed = sprintSeedFor(dateKey);
     const vehicleId = dailyVehicleFor(seed);
+    const mapId = dailyMapFor(seed);
     const config = VEHICLES[vehicleId];
     return {
       seed,
+      mapId,
       terrainVersion: dailyTerrainVersionFor(dateKey),
       vehicleId,
       upgrades: fairUpgrades(),
@@ -277,7 +285,7 @@ export function resolveRunConfig(
       recordMode: "sprint",
       sprintDistance: SPRINT_DISTANCE,
       dateKey,
-      modeLabel: `800m冲刺 · #${config.number} ${config.name}`,
+      modeLabel: `800m冲刺 · ${MAPS[mapId].name} · #${config.number}`,
     };
   }
   if (mode === "challenge" && rivals && rivals.length > 0) {
@@ -295,6 +303,7 @@ export function resolveRunConfig(
       : `${primary.distance}m`;
     return {
       seed: primary.seed,
+      mapId: primary.mapId,
       terrainVersion: ghostTerrainVersion(primary),
       vehicleId,
       upgrades: fair ? fairUpgrades() : save.upgrades[vehicleId],
@@ -303,15 +312,16 @@ export function resolveRunConfig(
       recordMode: primary.mode,
       sprintDistance: sprint ? SPRINT_DISTANCE : 0,
       dateKey: fair ? primary.dateKey : undefined,
-      modeLabel: `战书${packSuffix} · #${config.number} · ${fair ? "公平Lv.5" : "自备车辆"} ${targetTag}`,
+      modeLabel: `战书${packSuffix} · ${MAPS[primary.mapId].name} · #${config.number} · ${fair ? "公平Lv.5" : "自备车辆"} ${targetTag}`,
     };
   }
   return {
     seed: 0,
+    mapId: DEFAULT_MAP,
     terrainVersion: CURRENT_TERRAIN_VERSION,
     vehicleId: save.selectedVehicle,
     upgrades: save.upgrades[save.selectedVehicle],
-    ghosts: save.bestGhost ? [save.bestGhost] : [],
+    ghosts: save.bestGhost?.mapId === DEFAULT_MAP ? [save.bestGhost] : [],
     ghostKind: "pb",
     recordMode: "standard",
     sprintDistance: 0,
@@ -351,7 +361,7 @@ export function buildHudSnapshot(params: {
   cameraScale: number;
 }): HudSnapshot {
   const { session, save, runMode, runConfig } = params;
-  const stage = stageInfoAt(session.distance);
+  const stage = stageInfoAt(session.distance, runConfig.mapId);
   return {
     distance: session.distance,
     best: runMode === "daily" ? save.dailyBest : save.best,

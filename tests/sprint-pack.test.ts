@@ -9,6 +9,7 @@ import {
   START_X,
 } from "../src/constants.ts";
 import {
+  dailyMapFor,
   dailySeedFor,
   dailyVehicleFor,
   refreshDaily,
@@ -35,6 +36,7 @@ function recordStandardRun(distance: number, vehicleId: "rally" | "moto" | "truc
   const recorder = new GhostRecorder();
   recorder.reset({
     mode: "standard",
+    mapId: "alpine",
     seed: 0,
     terrainVersion: CURRENT_TERRAIN_VERSION,
     vehicleId,
@@ -54,6 +56,7 @@ function recordSprintRun(dateKey: string, durationSeconds: number) {
   const recorder = new GhostRecorder();
   recorder.reset({
     mode: "sprint",
+    mapId: dailyMapFor(seed),
     seed,
     dateKey,
     terrainVersion: CURRENT_TERRAIN_VERSION,
@@ -119,7 +122,7 @@ test("800m sprint seed, settlement, formatting, and UTC rollover stay determinis
   assert.equal(save.coins, 500);
 });
 
-test("sprint ghosts round-trip in RR2. binary wire v4 and RRQ.t. QR target codes", () => {
+test("sprint ghosts round-trip in RR2. binary wire v5 and RRQ.t. QR target codes", () => {
   const dateKey = "2026-12-18";
   const sprintGhost = recordSprintRun(dateKey, 43.25);
   const fullCode = encodeChallengeCode(sprintGhost);
@@ -136,11 +139,12 @@ test("sprint ghosts round-trip in RR2. binary wire v4 and RRQ.t. QR target codes
   const qrCode = encodeTargetChallengeCode({
     mode: "sprint",
     vehicleId: sprintGhost.vehicleId,
+    mapId: sprintGhost.mapId,
     distance: SPRINT_DISTANCE,
     dateKey,
     duration: 43.25,
   });
-  assert.equal(qrCode, "RRQ.t.2026-12-18.43250");
+  assert.equal(qrCode, `RRQ.t.${dailyMapFor(sprintSeedFor(dateKey))}.2026-12-18.43250`);
   const qrDecoded = decodeChallengeCode(qrCode);
   assert.ok(qrDecoded);
   assert.equal(qrDecoded.mode, "sprint");
@@ -157,6 +161,10 @@ test("multi-ghost pack supports up to 4 compatible rivals, pack URL round-trip, 
   const r5 = recordStandardRun(1100, "moto");
   const mismatchedDaily = recordSprintRun("2026-12-18", 44.5);
 
+  const foreign = { ...r1, mapId: "medley" as const };
+  assert.equal(mergeRivalsIntoPack([r1], [foreign]).mismatched, 1);
+  assert.equal(challengesFromHash(buildChallengeHash([r1, foreign])).length, 1);
+  assert.equal(mergeRivalsIntoPack([r1], [decodeChallengeCode("RRQ.s.canyon.moto.500")!]).mismatched, 1);
   const merged = mergeRivalsIntoPack([], [r1, r2, r2, mismatchedDaily, r3, r4, r5]);
   assert.equal(merged.pack.length, MAX_RIVAL_GHOSTS);
   assert.equal(merged.added, 4);
@@ -174,7 +182,7 @@ test("multi-ghost pack supports up to 4 compatible rivals, pack URL round-trip, 
   );
 
   // Extract multi-line pasted codes mixing RR2. and RRQ.
-  const mixedText = `${encodeChallengeCode(r1)}\nRRQ.s.truck.777`;
+  const mixedText = `${encodeChallengeCode(r1)}\nRRQ.s.alpine.truck.777`;
   assert.equal(extractAllChallengeCodes(mixedText).length, 2);
 
   // Endless pack ranking: 700m beats 420, 510, 680 (3/4 rivals) -> Rank 2 / 5
