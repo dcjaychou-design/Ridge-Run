@@ -82,6 +82,7 @@ export type RenderQualityTier = "high" | "balanced" | "lite";
 export type RenderQualitySetting = "auto" | RenderQualityTier;
 
 export interface GameSave {
+  /** Maximum standard map PB, used only for mileage unlocks. */
   best: number;
   coins: number;
   muted: boolean;
@@ -90,7 +91,12 @@ export interface GameSave {
   selectedVehicle: VehicleId;
   unlockedVehicles: VehicleId[];
   upgrades: Record<VehicleId, UpgradeLevels>;
-  bestGhost: GhostRecord | null;
+  selectedMap: MapId;
+  unlockedMaps: MapId[];
+  mapBests: Partial<Record<MapId, number>>;
+  mapGhosts: Partial<Record<MapId, GhostRecord>>;
+  mapSprintBests: Partial<Record<MapId, number>>;
+  autoNitroAssist: boolean;
   dailyDate: string;
   dailyBest: number;
   dailyFirstClaimed: boolean;

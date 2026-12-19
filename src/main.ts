@@ -45,6 +45,7 @@ import {
   buildHudSnapshot,
   createRunSession,
   resetRunSession,
+  settleMapBest,
   resolveRunConfig as resolveRunConfigFor,
   type ActiveGhostEntry,
   type RunConfig,
@@ -53,6 +54,7 @@ import { StuntSystem } from "./game/StuntSystem";
 import { WorldRenderer } from "./game/WorldRenderer";
 import { evaluatePackRanking } from "./ghost/GhostPack";
 import {
+  compactGhost,
   GhostRecorder,
   encodeGhostCode,
   ghostProgress,
@@ -63,6 +65,7 @@ import {
   missionTitle,
   settleCompletedMissions,
 } from "./missions";
+import { MAPS } from "./physics/maps";
 import { VehiclePhysics } from "./physics/VehiclePhysics";
 import { stageInfoAt, surfaceAt } from "./physics/biomes";
 import { fuelBurnRate } from "./physics/fuel";
@@ -567,6 +570,13 @@ function startRun(mode: RunMode = runMode): void {
     hud.showToast("尚无战书", "先在首页载入好友的挑战码");
     return;
   }
+  const rival = loadedPack[0];
+  if (mode === "challenge" && rival?.mode === "standard" && !save.unlockedMaps.includes(rival.mapId)) {
+    const map = MAPS[rival.mapId];
+    audio.deny();
+    hud.showToast(`先解锁${map.name}`, `常规最佳 ${map.unlockBest}m 或 ${map.unlockCoins} 金币`, "high");
+    return;
+  }
   const fromMenu = state === "intro";
   const previousDailyDate = save.dailyDate;
   runMode = mode;
@@ -708,10 +718,7 @@ function endRun(reason: RunEndReason): void {
 
   const customRun = session.runCustomTuned || isLiveTuningModified();
   if (!customRun) {
-    if (mode === "standard") {
-      record = finalDistance > save.best;
-      if (record) save.best = finalDistance;
-    } else if (mode === "daily") {
+    if (mode === "daily") {
       const settlement = settleDaily(save, runConfig.dateKey, finalDistance);
       dailyRecord = settlement.dailyRecord;
       endBounty += settlement.bounty;
@@ -725,10 +732,6 @@ function endRun(reason: RunEndReason): void {
     } else if (mode === "challenge" && packStanding) {
       challengeWin = packStanding.beatAll;
       if (challengeWin) endBounty += CHALLENGE_WIN_BOUNTY;
-      if (standardChallenge) {
-        record = finalDistance > save.best;
-        if (record) save.best = finalDistance;
-      }
     }
   }
 
@@ -739,13 +742,11 @@ function endRun(reason: RunEndReason): void {
   if (finishedGhost && finishedSprint) {
     finishedGhost.duration = finishMs / 1000;
   }
-  if (finishedGhost) {
-    if ((mode === "standard" || standardChallenge) && record) {
-      save.bestGhost = finishedGhost;
-    }
-    if (mode === "daily" && dailyRecord) save.dailyGhost = finishedGhost;
-    if (mode === "sprint" && sprintRecord) save.sprintGhost = finishedGhost;
+  if (!customRun && (mode === "standard" || standardChallenge)) {
+    record = settleMapBest(save, runConfig.mapId, finalDistance, finishedGhost);
   }
+  if (mode === "daily" && dailyRecord) save.dailyGhost = finishedGhost ? compactGhost(finishedGhost) : null;
+  if (mode === "sprint" && sprintRecord) save.sprintGhost = finishedGhost ? compactGhost(finishedGhost) : null;
 
   settleMissions();
 
@@ -814,7 +815,7 @@ function endRun(reason: RunEndReason): void {
     }
   }
 
-  const resultBest = mode === "daily" ? save.dailyBest : save.best;
+  const resultBest = mode === "daily" ? save.dailyBest : save.mapBests[runConfig.mapId] ?? 0;
   const bountyTotal = session.missionEarnings + endBounty;
   const summary: RunSummary = {
     mode,
@@ -862,7 +863,7 @@ function endRun(reason: RunEndReason): void {
   input.clearPressed();
   audio.updateEngine(false, false, 0, false);
   hud.setMode("over");
-  hud.updateMeta(save.best, save.coins);
+  hud.updateMeta(save.mapBests[save.selectedMap] ?? 0, save.coins);
   hud.update(snapshot(), true);
   const result: RunResult = {
     distance: finalDistance,
@@ -880,7 +881,7 @@ function endRun(reason: RunEndReason): void {
     bounty: bountyTotal,
     rescueUsed: session.rescueUsed,
     finishMs: finishedSprint ? finishMs : undefined,
-    bestMs: isSprintRun ? save.sprintBestMs : undefined,
+    bestMs: mode === "sprint" ? save.sprintBestMs : save.mapSprintBests[runConfig.mapId],
     rivalMs: rivalMs > 0 ? rivalMs : undefined,
     sprintDistance: isSprintRun ? runConfig.sprintDistance : undefined,
     sprintRecord,
@@ -909,7 +910,7 @@ function goHome(): void {
   overlays.hideNotice();
   hud.setMode("intro");
   hud.setModeChip("", "standard");
-  hud.updateMeta(save.best, save.coins);
+  hud.updateMeta(save.mapBests[save.selectedMap] ?? 0, save.coins);
   hud.update(snapshot(), true);
   overlays.showIntro();
   updateHomeModes();
@@ -1456,7 +1457,7 @@ const garage = new GarageModal(save, {
     if (kind === "upgrade") audio.upgrade();
     else if (kind === "unlock") audio.unlock();
     else audio.select();
-    hud.updateMeta(save.best, save.coins);
+    hud.updateMeta(save.mapBests[save.selectedMap] ?? 0, save.coins);
     hud.update(snapshot(), true);
     if (kind !== "upgrade" && state === "intro") {
       runConfig = resolveRunConfig("standard");
@@ -1467,7 +1468,7 @@ const garage = new GarageModal(save, {
     }
   },
   onClose: () => {
-    hud.updateMeta(save.best, save.coins);
+    hud.updateMeta(save.mapBests[save.selectedMap] ?? 0, save.coins);
     hud.update(snapshot(), true);
     requestSceneRefresh();
   },
@@ -1536,7 +1537,7 @@ function boot(): void {
     save.cameraWidth,
     effectiveCameraWidth(W, camera.scale, save.cameraWidth),
   );
-  hud.updateMeta(save.best, save.coins);
+  hud.updateMeta(save.mapBests[save.selectedMap] ?? 0, save.coins);
 
   overlays.hidePause();
   overlays.hideResult();
@@ -1583,7 +1584,7 @@ function boot(): void {
       "high",
     );
   } else if (startupReport.recordsReset) {
-    hud.showToast("新版纪录已启用", "旧纪录已保留在原始存档中，金币和车库进度不变", "high");
+    hud.showToast("新版纪录已启用", "旧档已备份，金币、车库和设置不变", "high");
   } else if (startupReport.repairedFields.length > 0) {
     hud.showToast(
       "存档字段已修复",

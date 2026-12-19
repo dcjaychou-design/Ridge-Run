@@ -11,7 +11,7 @@ import {
   SAVE_BACKUP_KEY,
   SAVE_KEY,
 } from "../src/constants.ts";
-import { dailyMapFor, dailySeedFor, dailyVehicleFor } from "../src/daily.ts";
+import { dailyMapFor, dailySeedFor, dailyVehicleFor, sprintSeedFor } from "../src/daily.ts";
 import { GhostRecorder } from "../src/ghost/GhostSystem.ts";
 import { defaultSave, type SaveWriterManager } from "../src/storage.ts";
 import { MissionTracker } from "../src/missions.ts";
@@ -107,6 +107,7 @@ test("backs up and resets old records once while keeping the career and today's 
   old.coins = 415;
   old.muted = true;
   old.cameraWidth = 41;
+  old.graphicsQuality = "lite";
   old.selectedVehicle = "moto";
   old.unlockedVehicles = ["rally", "moto"];
   old.upgrades.moto.engine = 7;
@@ -121,9 +122,15 @@ test("backs up and resets old records once while keeping the career and today's 
     recorder.tick(0.15, 12, -0.8, 0);
     return recorder.finish(6, 12, -0.8, 0)!;
   };
-  old.bestGhost = record("standard", 0);
+  const oldGhost = record("standard", 0);
   old.dailyGhost = record("daily", dailySeedFor(old.dailyDate));
-  const legacy = JSON.stringify({ ...old, ruleset: undefined });
+  assert.equal(CURRENT_RULESET, 5);
+  assert.equal(RULESET_BACKUP_KEY, "ridge-run-v2-ruleset-5-backup");
+  const legacy = JSON.stringify({
+    ...old, ruleset: 4, bestGhost: { ...oldGhost, mapId: undefined, terrainVersion: 5 },
+    selectedMap: undefined, unlockedMaps: undefined, mapBests: undefined, mapGhosts: undefined,
+    mapSprintBests: undefined, autoNitroAssist: undefined,
+  }, null, 2);
   store.setItem(SAVE_KEY, legacy);
   store.setItem(SAVE_BACKUP_KEY, "previous recovery backup");
 
@@ -135,19 +142,20 @@ test("backs up and resets old records once while keeping the career and today's 
     assert.equal(store.getItem(SAVE_BACKUP_KEY), "previous recovery backup");
     assert.deepEqual(save, {
       ...old,
-      best: 0, bestGhost: null, dailyBest: 0, dailyGhost: null,
+      best: 0, dailyBest: 0, dailyGhost: null,
       unlockedVehicles: ["rally", "moto", "truck"],
     });
     assert.deepEqual(JSON.parse(store.getItem(SAVE_KEY)!), save);
     save.best = 6;
-    save.bestGhost = old.bestGhost;
+    save.mapBests.alpine = 6;
+    save.mapGhosts.alpine = oldGhost;
     session.persistSave(save, true);
   });
   await withMockStorage(store, (session) => {
     const before = store.writes;
     const save = session.loadSave();
     assert.equal(save.best, 6);
-    assert.equal(save.bestGhost?.distance, 6);
+    assert.equal(save.mapGhosts.alpine?.distance, 6);
     assert.equal(session.getSaveReport().recordsReset, false);
     assert.equal(store.writes, before);
     assert.equal(store.getItem(RULESET_BACKUP_KEY), legacy);
@@ -155,7 +163,7 @@ test("backs up and resets old records once while keeping the career and today's 
 });
 
 test("keeps primary bytes if the balance migration cannot back them up", async () => {
-  const raw = JSON.stringify({ best: 740, dailyBest: 320, coins: 415 });
+  const raw = JSON.stringify({ ruleset: 4, best: 740, dailyBest: 320, coins: 415 });
   const store = new MemoryStorage();
   store.setItem(SAVE_KEY, raw);
   store.failSetKeys.add(RULESET_BACKUP_KEY);
@@ -317,8 +325,8 @@ test("rejects stale ghosts whose distance exceeds saved best or dailyBest", asyn
     SAVE_KEY,
     JSON.stringify({
       ruleset: CURRENT_RULESET,
-      best: 300,
-      bestGhost: buildGhost("standard", 0, "rally", 520),
+      mapBests: { alpine: 300 },
+      mapGhosts: { alpine: buildGhost("standard", 0, "rally", 520) },
       dailyDate,
       dailyBest: 200,
       dailyGhost: buildGhost("daily", dailySeed, dailyVehicle, 480, dailyDate),
@@ -328,9 +336,9 @@ test("rejects stale ghosts whose distance exceeds saved best or dailyBest", asyn
   await withMockStorage(inconsistent, async ({ loadSave, getSaveReport, getLastWriteError, onStorageError, persistSave, flushSave }) => {
     const save = loadSave();
     const report = getSaveReport();
-    assert.equal(save.bestGhost, null);
+    assert.equal(save.mapGhosts.alpine, undefined);
     assert.equal(save.dailyGhost, null);
-    assert.ok(report.repairedFields.includes("bestGhost"));
+    assert.ok(report.repairedFields.includes("mapGhosts.alpine"));
     assert.ok(report.repairedFields.includes("dailyGhost"));
   });
 
@@ -339,8 +347,8 @@ test("rejects stale ghosts whose distance exceeds saved best or dailyBest", asyn
     SAVE_KEY,
     JSON.stringify({
       ruleset: CURRENT_RULESET,
-      best: 520,
-      bestGhost: buildGhost("standard", 0, "rally", 520),
+      mapBests: { alpine: 520 },
+      mapGhosts: { alpine: buildGhost("standard", 0, "rally", 520) },
       dailyDate,
       dailyBest: 480,
       dailyGhost: buildGhost("daily", dailySeed, dailyVehicle, 480, dailyDate),
@@ -350,7 +358,7 @@ test("rejects stale ghosts whose distance exceeds saved best or dailyBest", asyn
   await withMockStorage(consistent, async ({ loadSave, getSaveReport, getLastWriteError, onStorageError, persistSave, flushSave }) => {
     const save = loadSave();
     const report = getSaveReport();
-    assert.equal(save.bestGhost?.distance, 520);
+    assert.equal(save.mapGhosts.alpine?.distance, 520);
     assert.equal(save.dailyGhost?.distance, 480);
     assert.equal(report.repairedFields.length, 0);
   });
@@ -565,4 +573,56 @@ test("wheelie targets survive a reload and award once at their saved threshold",
       assert.equal((await newSession()).loadSave().missions[0]?.target, target);
     }
   });
+});
+
+test("map records hydrate separately, derive mileage unlocks and quarantine foreign or target ghosts", async () => {
+  const store = new MemoryStorage();
+  const rec = new GhostRecorder();
+  rec.reset({ mode: "standard", mapId: "medley", seed: 0, vehicleId: "rally" });
+  for (let i = 0; i <= 660; i++) rec.tick(0.15, 6 + i, -0.8, 0);
+  const pb = rec.finish(660, 666, -0.8, 0)!;
+  store.setItem(SAVE_KEY, JSON.stringify({
+    ...defaultSave(), selectedMap: "canyon", unlockedMaps: ["medley", "fake", "cavern"],
+    mapBests: { alpine: 660, medley: 660, fake: 9999, glacier: -1 }, best: 10000,
+    mapSprintBests: { glacier: 40000, summit: 1 }, autoNitroAssist: true,
+    mapGhosts: { medley: pb, alpine: pb, glacier: { ...pb, targetOnly: true } },
+  }));
+  await withMockStorage(store, (session) => {
+    const save = session.loadSave();
+    assert.deepEqual(save.mapBests, { alpine: 660, medley: 660 });
+    assert.equal(save.best, 660);
+    assert.deepEqual(save.unlockedMaps, ["alpine", "glacier", "medley", "cavern"]);
+    assert.equal(save.selectedMap, "alpine");
+    assert.equal(save.autoNitroAssist, true);
+    assert.deepEqual(save.mapSprintBests, { glacier: 40000 });
+    assert.deepEqual(Object.keys(save.mapGhosts), ["medley"]);
+    assert.ok(save.mapGhosts.medley!.frames.length <= 240 * 3);
+    assert.equal(save.mapGhosts.medley!.duration, pb.duration);
+    for (const key of ["mapGhosts.alpine", "mapBests.fake", "mapBests.glacier", "mapSprintBests.summit", "selectedMap"]) {
+      assert.ok(session.getSaveReport().repairedFields.includes(key));
+    }
+    save.selectedMap = "medley";
+    session.persistSave(save, true);
+    assert.deepEqual(session.loadSave(), save);
+  });
+});
+
+test("invalid controls and inconsistent sprint ghosts never overwrite legitimate settings or times", async () => {
+  const store = new MemoryStorage();
+  const sprintDate = "2026-12-18";
+  const seed = sprintSeedFor(sprintDate);
+  const rec = new GhostRecorder();
+  rec.reset({ mode: "sprint", mapId: dailyMapFor(seed), seed, dateKey: sprintDate, vehicleId: dailyVehicleFor(seed) });
+  for (let i = 0; i < 300; i++) rec.tick(0.15, 6 + 800 * i / 299, -0.8, 0);
+  const sprintGhost = rec.finish(800, 806, -0.8, 0)!;
+  for (const ms of [44000, 45000, 46000]) {
+    store.setItem(SAVE_KEY, JSON.stringify({ ...defaultSave(), autoNitroAssist: "yes", sprintDate, sprintBestMs: ms, sprintGhost }));
+    await withMockStorage(store, (session) => {
+      const save = session.loadSave();
+      assert.equal(save.sprintBestMs, ms);
+      assert.equal(Boolean(save.sprintGhost), ms === 45000);
+      assert.equal(save.autoNitroAssist, false);
+      assert.ok(session.getSaveReport().repairedFields.includes("autoNitroAssist"));
+    });
+  }
 });

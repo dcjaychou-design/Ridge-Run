@@ -15,6 +15,8 @@ import {
   GhostPlayback,
   GhostRecorder,
   challengeFromHash,
+  compactGhost,
+  decodeGhostFrames,
   decodeChallengeCode,
   decodeTargetChallengeCode,
   encodeChallengeCode,
@@ -371,6 +373,7 @@ test("thinning a long ghost preserves its peak-distance frame even after reversi
   // briefly to a peak that falls off the thinning grid, then reverse 100 m back.
   for (let i = 0; i < 310; i++) {
     if (i < 240) x += 1.5;
+    else if (i === 240) x = START_X + 240 * 1.5; // hold before the spike, not a reverse step
     else if (i === 241) x += 12; // sharp peak at odd index
     else if (i === 242) x -= 12;
     else x -= 1.4;
@@ -383,6 +386,12 @@ test("thinning a long ghost preserves its peak-distance frame even after reversi
   assert.ok(code.startsWith("RR2."));
   const decoded = decodeChallengeCode(code);
   assert.ok(decoded, "thinned ghost after late rollback must still decode cleanly");
+  const local = compactGhost(record);
+  assert.equal(local.duration, record.duration);
+  assert.ok(local.frames.length <= 240 * 3);
+  assert.equal(Math.max(...decodeGhostFrames(local).map(f => f.x)), START_X + peakDistance);
+  assert.deepEqual(decodeGhostFrames(local).at(-1), decodeGhostFrames(record).at(-1));
+  assert.equal(encodeChallengeCode(local), code);
   assert.equal(decoded.distance, peakDistance);
 });
 

@@ -88,6 +88,10 @@ test("800m sprint seed, settlement, formatting, and UTC rollover stay determinis
   assert.equal(save.sprintDate, dateKey);
   assert.equal(save.sprintBestMs, 0);
 
+  for (const invalid of [0, -1, 3_600_001, NaN]) {
+    assert.equal(settleSprint(save, dateKey, invalid).sprintRecord, false);
+  }
+  assert.deepEqual(save.mapSprintBests, {});
   // First sprint finish pays first-completion bounty and records time
   const first = settleSprint(save, dateKey, 45200);
   assert.equal(first.sprintRecord, true);
@@ -120,6 +124,8 @@ test("800m sprint seed, settlement, formatting, and UTC rollover stay determinis
   assert.equal(save.sprintBestMs, 0);
   assert.equal(save.sprintFirstClaimed, false);
   assert.equal(save.coins, 500);
+  assert.deepEqual(save.mapSprintBests, { [dailyMapFor(sprintSeed)]: 41950 });
+  assert.deepEqual(save.mapBests, {});
 });
 
 test("sprint ghosts round-trip in RR2. binary wire v5 and RRQ.t. QR target codes", () => {

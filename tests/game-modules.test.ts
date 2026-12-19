@@ -12,6 +12,7 @@ import {
   createRunSession,
   resetRunSession,
   resolveRunConfig,
+  settleMapBest,
 } from "../src/game/RunState.ts";
 import { StuntSystem } from "../src/game/StuntSystem.ts";
 import { GhostRecorder } from "../src/ghost/GhostSystem.ts";
@@ -112,4 +113,31 @@ test("track rewards preserve combo, cap nitro and reset spent IDs only on a new 
   session.props.spent.add(1);
   resetRunSession(session, 82, false, []);
   assert.equal(session.props.spent.size, 0);
+});
+
+test("standard PB, rival route and garage mileage use different scopes", () => {
+  const save = defaultSave();
+  const recorder = new GhostRecorder();
+  recorder.reset({ mode: "standard", seed: 0, mapId: "medley", vehicleId: "moto" });
+  for (let i = 0; i <= 450; i++) recorder.tick(0.15, START_X + i, -1, 0);
+  const rival = recorder.finish(450, START_X + 450, -1, 0)!;
+  assert.equal(settleMapBest(save, "canyon", 999, null), false);
+  const pack = resolveRunConfig(save, "challenge", [rival]);
+  assert.equal(settleMapBest(save, pack.mapId, 450.3, rival), true);
+  assert.equal(save.selectedMap, "alpine");
+  assert.ok(save.unlockedMaps.includes("glacier"));
+  assert.equal(settleMapBest(save, "alpine", 200, null), true);
+  assert.equal(settleMapBest(save, "alpine", 199, null), false);
+  assert.equal(save.best, 450);
+  assert.equal(resolveRunConfig(save, "standard").ghosts.length, 0);
+  save.selectedMap = "medley";
+  const selected = resolveRunConfig(save, "standard");
+  assert.equal(selected.mapId, "medley");
+  assert.equal(selected.ghosts[0]?.distance, 450);
+  assert.ok(selected.ghosts[0]!.frames.length <= 240 * 3);
+  assert.equal(settleMapBest(save, "medley", 450.99, null), false);
+  assert.equal(settleMapBest(save, "medley", 1000, null), true);
+  assert.equal(save.unlockedMaps.length, 6);
+  assert.equal(save.mapGhosts.medley, undefined);
+  assert.equal(save.mapBests.alpine, 200);
 });

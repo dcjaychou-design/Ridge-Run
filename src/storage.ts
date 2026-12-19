@@ -17,7 +17,8 @@ import {
   VEHICLE_ORDER,
 } from "./constants";
 import { dailySeedFor, isDateKey, sprintSeedFor } from "./daily";
-import { sanitizeGhostRecord } from "./ghost/GhostSystem";
+import { DEFAULT_MAP, MAP_ORDER, MAPS, isMapId } from "./physics/maps";
+import { compactGhost, sanitizeGhostRecord } from "./ghost/GhostSystem";
 import {
   defaultMissions,
   rollMissions,
@@ -67,7 +68,12 @@ export function defaultSave(): GameSave {
       moto: defaultUpgradeLevels(),
       truck: defaultUpgradeLevels(),
     },
-    bestGhost: null,
+    selectedMap: DEFAULT_MAP,
+    unlockedMaps: MAP_ORDER.filter(id => MAPS[id].unlockBest === 0),
+    mapBests: {},
+    mapGhosts: {},
+    mapSprintBests: {},
+    autoNitroAssist: false,
     dailyDate: "",
     dailyBest: 0,
     dailyFirstClaimed: false,
@@ -245,11 +251,56 @@ function parseSaveObject(raw: string): Record<string, unknown> | null {
   }
 }
 
+function normalizeMaps(save: GameSave, source: Record<string, unknown>, repaired: string[]): void {
+  const owned = new Set(save.unlockedMaps);
+  if (Array.isArray(source.unlockedMaps)) {
+    for (const id of source.unlockedMaps) {
+      if (isMapId(id)) owned.add(id);
+      else repaired.push("unlockedMaps");
+    }
+  } else if (source.unlockedMaps !== undefined) repaired.push("unlockedMaps");
+
+  for (const field of ["mapBests", "mapSprintBests"] as const) {
+    const raw = source[field];
+    if (raw === undefined) continue;
+    if (!isPlainObject(raw)) { repaired.push(field); continue; }
+    for (const [id, value] of Object.entries(raw)) {
+      const key = `${field}.${id}`;
+      if (!isMapId(id)) { repaired.push(key); continue; }
+      const sprint = field === "mapSprintBests";
+      const n = normalizeNonNegInt(value, key, repaired, sprint ? MAX_SPRINT_MS : MAX_SAVE_INT);
+      if (sprint && n > 0 && n < 100) repaired.push(key);
+      else if (n > 0) save[field][id] = n;
+    }
+  }
+  save.best = Math.max(0, ...Object.values(save.mapBests));
+  save.unlockedMaps = MAP_ORDER.filter(id => owned.has(id) || save.best >= MAPS[id].unlockBest);
+  if (isMapId(source.selectedMap) && save.unlockedMaps.includes(source.selectedMap)) {
+    save.selectedMap = source.selectedMap;
+  } else if (source.selectedMap !== undefined) repaired.push("selectedMap");
+
+  if (typeof source.autoNitroAssist === "boolean") save.autoNitroAssist = source.autoNitroAssist;
+  else if (source.autoNitroAssist !== undefined) repaired.push("autoNitroAssist");
+
+  if (isPlainObject(source.mapGhosts)) {
+    for (const [id, raw] of Object.entries(source.mapGhosts)) {
+      const ghost = isMapId(id) ? sanitizeGhostRecord(raw) : null;
+      if (!ghost || ghost.mapId !== id || ghost.mode !== "standard" || ghost.distance !== save.mapBests[ghost.mapId]) {
+        repaired.push(`mapGhosts.${id}`);
+        continue;
+      }
+      save.mapGhosts[ghost.mapId] = compactGhost(ghost);
+    }
+  } else if (source.mapGhosts !== undefined) repaired.push("mapGhosts");
+}
+
 function normalize(source: Record<string, unknown>, repaired: string[]): GameSave {
   const save = defaultSave();
   save.ruleset = Math.max(CURRENT_RULESET, readRuleset(source));
 
-  save.best = normalizeNonNegInt(source.best, "best", repaired);
+  const migrating = readRuleset(source) < CURRENT_RULESET;
+  if (migrating) save.best = normalizeNonNegInt(source.best, "best", repaired);
+  else normalizeMaps(save, source, repaired);
   save.coins = normalizeNonNegInt(source.coins, "coins", repaired);
   if (source.muted !== undefined && typeof source.muted !== "boolean") {
     repaired.push("muted");
@@ -289,6 +340,10 @@ function normalize(source: Record<string, unknown>, repaired: string[]): GameSav
       else repaired.push("unlockedVehicles");
     }
   }
+  if (migrating) {
+    // Redeem earned ownership before validating a selected but unclaimed vehicle.
+    for (const id of VEHICLE_ORDER) if (save.best >= VEHICLES[id].unlockBest) unlocked.add(id);
+  }
   save.unlockedVehicles = VEHICLE_ORDER.filter((id) => unlocked.has(id));
 
   if (source.selectedVehicle !== undefined && !isVehicleId(source.selectedVehicle)) {
@@ -310,21 +365,6 @@ function normalize(source: Record<string, unknown>, repaired: string[]): GameSav
     save.upgrades[id] = normalizeUpgrades(upgrades[id], id, repaired);
   }
 
-  // v2.1 additions: ghosts, daily board and pit contracts. Older saves simply
-  // keep their coins / best / garage and receive the new defaults.
-  const bestGhost = sanitizeGhostRecord(source.bestGhost);
-  save.bestGhost =
-    bestGhost && bestGhost.mode === "standard" && bestGhost.distance <= save.best
-      ? bestGhost
-      : null;
-  if (
-    source.bestGhost !== undefined &&
-    source.bestGhost !== null &&
-    save.bestGhost === null
-  ) {
-    repaired.push("bestGhost");
-  }
-
   if (
     source.dailyDate !== undefined &&
     source.dailyDate !== "" &&
@@ -342,17 +382,17 @@ function normalize(source: Record<string, unknown>, repaired: string[]): GameSav
   }
   save.dailyFirstClaimed = source.dailyFirstClaimed === true;
 
-  const dailyGhost = sanitizeGhostRecord(source.dailyGhost);
+  const dailyGhost = migrating ? null : sanitizeGhostRecord(source.dailyGhost);
   save.dailyGhost =
     dailyGhost &&
     dailyGhost.mode === "daily" &&
     dailyGhost.dateKey === save.dailyDate &&
     dailyGhost.seed === dailySeedFor(save.dailyDate) &&
-    dailyGhost.distance <= save.dailyBest
-      ? dailyGhost
+    dailyGhost.distance === save.dailyBest
+      ? compactGhost(dailyGhost)
       : null;
   if (
-    source.dailyGhost !== undefined &&
+    !migrating && source.dailyGhost !== undefined &&
     source.dailyGhost !== null &&
     save.dailyGhost === null
   ) {
@@ -381,7 +421,11 @@ function normalize(source: Record<string, unknown>, repaired: string[]): GameSav
   }
   save.sprintFirstClaimed = source.sprintFirstClaimed === true;
 
-  const sprintGhost = sanitizeGhostRecord(source.sprintGhost);
+  if (save.sprintBestMs > 0 && save.sprintBestMs < 100) {
+    save.sprintBestMs = 0;
+    repaired.push("sprintBestMs");
+  }
+  const sprintGhost = migrating ? null : sanitizeGhostRecord(source.sprintGhost);
   save.sprintGhost =
     sprintGhost &&
     sprintGhost.mode === "sprint" &&
@@ -390,11 +434,11 @@ function normalize(source: Record<string, unknown>, repaired: string[]): GameSav
     sprintGhost.distance === SPRINT_DISTANCE &&
     save.sprintBestMs > 0 &&
     sprintGhost.duration !== undefined &&
-    Math.round(sprintGhost.duration * 1000) >= save.sprintBestMs - 5
-      ? sprintGhost
+    Math.round(sprintGhost.duration * 1000) === save.sprintBestMs
+      ? compactGhost(sprintGhost)
       : null;
   if (
-    source.sprintGhost !== undefined &&
+    !migrating && source.sprintGhost !== undefined &&
     source.sprintGhost !== null &&
     save.sprintGhost === null
   ) {
@@ -425,15 +469,10 @@ function normalize(source: Record<string, unknown>, repaired: string[]): GameSav
   return save;
 }
 
-/** Turn an earned free unlock into garage ownership before clearing the PB. */
+/** Called once for pre-map saves after ownership has been redeemed. */
 function resetOldRecords(save: GameSave, report: SaveReport): void {
-  report.recordsReset = save.best > 0 || save.dailyBest > 0 || save.sprintBestMs > 0 ||
-    save.bestGhost !== null || save.dailyGhost !== null || save.sprintGhost !== null;
-  save.unlockedVehicles = VEHICLE_ORDER.filter(
-    (id) => save.unlockedVehicles.includes(id) || save.best >= VEHICLES[id].unlockBest,
-  );
+  report.recordsReset = save.best > 0 || save.dailyBest > 0 || save.sprintBestMs > 0;
   save.best = 0;
-  save.bestGhost = null;
   save.dailyBest = 0;
   save.dailyGhost = null;
   save.sprintBestMs = 0;
@@ -738,14 +777,14 @@ export function loadSave(): GameSave {
       if (storedRuleset > CURRENT_RULESET) {
         report.preserveRawPrimary = true;
       } else if (storedRuleset < CURRENT_RULESET) {
-        resetOldRecords(save, report);
         if (canWrite()) {
           report.backupSaved = backupRawPayload(storage, SAVE_KEY, RULESET_BACKUP_KEY, raw);
-          if (report.backupSaved) persistSave(save, true);
-          else if (!report.writeConflict) markWriterBlocked(new Error("backup-write-failed"));
+          if (!report.backupSaved && !report.writeConflict) markWriterBlocked(new Error("backup-write-failed"));
         } else {
           report.preserveRawPrimary = true;
         }
+        resetOldRecords(save, report);
+        if (report.backupSaved) persistSave(save, true);
       }
       return save;
     }

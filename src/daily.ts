@@ -5,6 +5,7 @@ import {
   DAILY_FIRST_MIN_DISTANCE,
   DAILY_RECORD_BOUNTY,
   DAILY_RECORD_MIN_DISTANCE,
+  MAX_SPRINT_MS,
   SPRINT_DAILY_BOUNTY,
   SPRINT_RECORD_BOUNTY,
   VEHICLE_ORDER,
@@ -174,8 +175,8 @@ export function settleSprint(
   if (!runDateKey || save.sprintDate !== runDateKey) {
     return { sprintRecord: false, firstClaim: false, bounty: 0 };
   }
-  const ms = Number.isFinite(finishMs) ? Math.max(100, Math.round(finishMs)) : 0;
-  if (ms <= 0) return { sprintRecord: false, firstClaim: false, bounty: 0 };
+  const ms = Math.round(finishMs);
+  if (!Number.isFinite(ms) || ms < 100 || ms > MAX_SPRINT_MS) return { sprintRecord: false, firstClaim: false, bounty: 0 };
   const prevBest = Number.isFinite(save.sprintBestMs) && save.sprintBestMs > 0
     ? Math.round(save.sprintBestMs)
     : 0;
@@ -191,5 +192,7 @@ export function settleSprint(
     bounty += SPRINT_RECORD_BOUNTY;
   }
   if (sprintRecord) save.sprintBestMs = ms;
+  const mapId = dailyMapFor(sprintSeedFor(runDateKey));
+  save.mapSprintBests[mapId] = Math.min(save.mapSprintBests[mapId] ?? ms, ms);
   return { sprintRecord, firstClaim, bounty };
 }

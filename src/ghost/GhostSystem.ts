@@ -394,22 +394,13 @@ function clampInt16(value: number): number {
   return clamp(Math.round(value), -32768, 32767);
 }
 
-function encodeBinary(record: GhostRecord, maxFrames: number): string {
-  const absolute = decodeGhostFrames(record);
-  if (!absolute.length || !isMapId(record.mapId) || !isTerrainVersion(ghostTerrainVersion(record))) return "";
-  if (record.mode !== "standard" && record.mapId !== dailyMapFor(record.seed)) return "";
-
+function thinReplay(record: GhostRecord, absolute: GhostFrame[], maxFrames: number) {
   // The incoming record may already have been thinned: its frames then
   // represent `record.stride` sample ticks each. Keep that time base when
   // thinning again, otherwise a re-shared code replays too fast.
   const baseStride = Math.max(1, Math.floor(record.stride ?? 1));
   const thinStep = Math.max(1, Math.ceil(absolute.length / maxFrames));
   const encodedStride = clamp(baseStride * thinStep, 1, MAX_GHOST_STRIDE);
-  const terrainVersion = ghostTerrainVersion(record);
-  const hasDuration =
-    typeof record.duration === "number" &&
-    Number.isFinite(record.duration) &&
-    record.duration >= 0;
   const kept: GhostFrame[] = [];
   for (let i = 0; i < absolute.length; i += thinStep) kept.push(absolute[i]!);
   const trueLast = absolute[absolute.length - 1]!;
@@ -426,12 +417,38 @@ function encodeBinary(record: GhostRecord, maxFrames: number): string {
     const peak = absolute[peakIdx]!;
     let keptMaxX = Number.NEGATIVE_INFINITY;
     for (const frame of kept) if (frame.x > keptMaxX) keptMaxX = frame.x;
-    if (peak.x > keptMaxX + 0.1) {
+    if (peak.x > keptMaxX) {
       const slot = clamp(Math.round(peakIdx / thinStep), 1, kept.length - 2);
       kept[slot] = peak;
     }
   }
 
+  return { kept, encodedStride };
+}
+
+/** Shared local/share budget. Keep the original duration and the last partial tick. */
+export function compactGhost(record: GhostRecord): GhostRecord {
+  if (record.frames.length <= GHOST_SHARE_MAX_FRAMES * 3) return record;
+  const absolute = decodeGhostFrames(record);
+  const { kept, encodedStride } = thinReplay(record, absolute, GHOST_SHARE_MAX_FRAMES);
+  return {
+    ...record, frames: encodeFrames(kept), stride: encodedStride,
+    duration: record.duration ?? (absolute.length - 1) * (record.stride ?? 1) * GHOST_SAMPLE_INTERVAL,
+  };
+}
+
+function encodeBinary(record: GhostRecord, maxFrames: number): string {
+  const absolute = decodeGhostFrames(record);
+  if (!absolute.length || !isMapId(record.mapId) || !isTerrainVersion(ghostTerrainVersion(record))) return "";
+  if (record.mode !== "standard" && record.mapId !== dailyMapFor(record.seed)) return "";
+
+  const { kept, encodedStride } = thinReplay(record, absolute, maxFrames);
+  const baseStride = record.stride ?? 1;
+  const terrainVersion = ghostTerrainVersion(record);
+  const hasDuration =
+    typeof record.duration === "number" &&
+    Number.isFinite(record.duration) &&
+    record.duration >= 0;
   const bytes: number[] = [];
   const u8 = (value: number): void => {
     bytes.push(value & 0xff);

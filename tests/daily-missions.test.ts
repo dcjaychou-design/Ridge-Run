@@ -192,7 +192,7 @@ test("all six mission templates scale targets and rewards across three tiers", (
     progress: 0,
     done: false,
   };
-  assert.equal(missionTitle(summitStage), "驶入极夜山巅");
+  assert.equal(missionTitle(summitStage), "驶入第 4 赛段");
   assert.match(missionDetail(summitStage), /1500m/);
 });
 

@@ -14,12 +14,13 @@ import {
 } from "../daily";
 import { rivalColorAt, rivalTagAt } from "../ghost/GhostPack";
 import {
+  compactGhost,
   GhostPlayback,
   ghostTerrainVersion,
   type GhostPose,
 } from "../ghost/GhostSystem";
 import { newPropState, type PropState } from "../physics/trackProps";
-import { DEFAULT_MAP, MAPS } from "../physics/maps";
+import { MAP_ORDER, MAPS } from "../physics/maps";
 import { stageInfoAt } from "../physics/biomes";
 import type {
   FrameFxState,
@@ -315,18 +316,34 @@ export function resolveRunConfig(
       modeLabel: `战书${packSuffix} · ${MAPS[primary.mapId].name} · #${config.number} · ${fair ? "公平Lv.5" : "自备车辆"} ${targetTag}`,
     };
   }
+  const mapId = save.selectedMap;
+  const ghost = save.mapGhosts[mapId];
   return {
     seed: 0,
-    mapId: DEFAULT_MAP,
+    mapId,
     terrainVersion: CURRENT_TERRAIN_VERSION,
     vehicleId: save.selectedVehicle,
     upgrades: save.upgrades[save.selectedVehicle],
-    ghosts: save.bestGhost?.mapId === DEFAULT_MAP ? [save.bestGhost] : [],
+    ghosts: ghost?.mapId === mapId ? [ghost] : [],
     ghostKind: "pb",
     recordMode: "standard",
     sprintDistance: 0,
     modeLabel: "",
   };
+}
+
+/** Standard and standard rival runs share only the launch map's board. */
+export function settleMapBest(save: GameSave, mapId: MapId, distance: number, ghost: GhostRecord | null): boolean {
+  if (!save.unlockedMaps.includes(mapId) || !Number.isFinite(distance)) return false;
+  const metres = Math.floor(distance);
+  if (metres <= (save.mapBests[mapId] ?? 0)) return false;
+  save.mapBests[mapId] = metres;
+  save.best = Math.max(save.best, metres);
+  save.unlockedMaps = MAP_ORDER.filter(id => save.unlockedMaps.includes(id) || save.best >= MAPS[id].unlockBest);
+  if (ghost && ghost.mode === "standard" && ghost.mapId === mapId && ghost.distance === metres && !ghost.targetOnly && ghost.frames.length >= 3) {
+    save.mapGhosts[mapId] = compactGhost(ghost);
+  } else delete save.mapGhosts[mapId];
+  return true;
 }
 
 export function buildActiveGhosts(runConfig: RunConfig): ActiveGhostEntry[] {
@@ -364,7 +381,7 @@ export function buildHudSnapshot(params: {
   const stage = stageInfoAt(session.distance, runConfig.mapId);
   return {
     distance: session.distance,
-    best: runMode === "daily" ? save.dailyBest : save.best,
+    best: runMode === "daily" ? save.dailyBest : save.mapBests[runConfig.mapId] ?? 0,
     coins: save.coins,
     runCoins: session.runCoins,
     fuel: session.fuel,

@@ -196,7 +196,7 @@ export class Overlays {
         : `${result.distance}<small>m</small>`;
     this.resultCoins.textContent = String(result.coins);
     if (isSprint) {
-      this.resultBestLabel.textContent = "今日最快";
+      this.resultBestLabel.textContent = result.mode === "sprint" ? "今日最快" : "本图最快";
       this.resultBest.innerHTML =
         result.bestMs && result.bestMs > 0
           ? formatRaceTime(result.bestMs)
@@ -204,7 +204,7 @@ export class Overlays {
     } else {
       this.resultBest.innerHTML = `${result.best}<small>m</small>`;
       this.resultBestLabel.textContent =
-        result.mode === "daily" ? "今日最佳" : "个人最佳";
+        result.mode === "daily" ? "今日最佳" : "本图最佳";
     }
     this.resultStunt.textContent = result.highlightStunt || "—";
     this.resultGhost.textContent = result.ghostOutcome || "—";

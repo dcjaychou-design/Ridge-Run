@@ -93,7 +93,7 @@ export const SAVE_KEY = "ridge-run-v2";
 export const LEGACY_SAVE_KEY = "ridge-run-v1";
 export const SAVE_BACKUP_KEY = "ridge-run-v2-backup";
 export const LEGACY_BACKUP_KEY = "ridge-run-v1-backup";
-export const RULESET_BACKUP_KEY = "ridge-run-v2-ruleset-4-backup";
+export const RULESET_BACKUP_KEY = "ridge-run-v2-ruleset-5-backup";
 export const MAX_UPGRADE_LEVEL = 10;
 export const MAX_SAVE_INT = 100_000_000;
 /**
@@ -101,7 +101,7 @@ export const MAX_SAVE_INT = 100_000_000;
  * save written under an older ruleset clears best distances and saved ghosts
  * once (after backing up the raw save), while keeping coins, upgrades & unlocks.
  */
-export const CURRENT_RULESET = 4;
+export const CURRENT_RULESET = 5;
 
 /* ---------- stunt scoring ---------- */
 export const JUMP_STAGES = [

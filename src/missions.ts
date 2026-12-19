@@ -1,4 +1,4 @@
-import { MISSION_SLOTS } from "./constants";
+import { MISSION_SLOTS, STAGE_LENGTH } from "./constants";
 import type { MissionKind, MissionState } from "./types";
 import { clamp, mulberry32 } from "./utils";
 
@@ -87,8 +87,7 @@ function tierFor(kind: MissionKind, completed: number): number {
 
 export function missionTitle(mission: MissionState): string {
   if (mission.kind === "stage") {
-    if (mission.target >= 1500) return "驶入极夜山巅";
-    return mission.target >= 1000 ? "驶入赤岩峡谷" : "驶入高寒冰川";
+    return `驶入第 ${Math.floor(mission.target / STAGE_LENGTH) + 1} 赛段`;
   }
   return MISSION_TEMPLATES[mission.kind].label;
 }
@@ -107,10 +106,7 @@ export function missionDetail(mission: MissionState): string {
     case "wheelie":
       return `单局累计单轮平衡 ${mission.target}s`;
     case "stage":
-      if (mission.target >= 1500) return "单局驶入极夜山巅（1500m）";
-      return mission.target >= 1000
-        ? "单局驶入赤岩峡谷（1000m）"
-        : "单局驶入高寒冰川（500m）";
+      return `任意地图单局${missionTitle(mission)}（${mission.target}m）`;
     default:
       return `${template.label} ${mission.target}${template.unit}`;
   }
