@@ -255,8 +255,8 @@ export function resolveRunConfig(
   if (mode === "daily") {
     const dateKey = save.dailyDate;
     const seed = dailySeedFor(dateKey);
-    const vehicleId = dailyVehicleFor(seed);
-    const mapId = dailyMapFor(seed);
+    const vehicleId = dailyVehicleFor(seed, dateKey);
+    const mapId = dailyMapFor(seed, dateKey);
     const config = VEHICLES[vehicleId];
     return {
       seed,
@@ -275,8 +275,8 @@ export function resolveRunConfig(
   if (mode === "sprint") {
     const dateKey = save.sprintDate || save.dailyDate;
     const seed = sprintSeedFor(dateKey);
-    const vehicleId = dailyVehicleFor(seed);
-    const mapId = dailyMapFor(seed);
+    const vehicleId = dailyVehicleFor(seed, dateKey);
+    const mapId = dailyMapFor(seed, dateKey);
     const config = VEHICLES[vehicleId];
     return {
       seed,
@@ -298,7 +298,7 @@ export function resolveRunConfig(
     const daily = primary.mode === "daily";
     const fair = daily || sprint;
     const vehicleId = fair
-      ? dailyVehicleFor(primary.seed)
+      ? dailyVehicleFor(primary.seed, primary.dateKey)
       : save.selectedVehicle;
     const config = VEHICLES[vehicleId];
     const packSuffix = rivals.length > 1 ? ` · ${rivals.length}人混战` : "";

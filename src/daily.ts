@@ -8,9 +8,7 @@ import {
   MAX_SPRINT_MS,
   SPRINT_DAILY_BOUNTY,
   SPRINT_RECORD_BOUNTY,
-  VEHICLE_ORDER,
 } from "./constants";
-import { MAP_ORDER } from "./physics/maps";
 import type { GameSave, MapId, TerrainVersion, UpgradeLevels, VehicleId } from "./types";
 
 const DATE_KEY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
@@ -58,17 +56,67 @@ export function sprintSeedFor(dateKey: string): number {
   return dailySeedFor(`sprint:${dateKey}`);
 }
 
-/** Each themed course has two slots; the nostalgic medley has one. */
-const ROTATION = MAP_ORDER.flatMap(id => id === "medley" ? [id] : [id, id]);
-
-export function dailyMapFor(seed: number): MapId {
-  return ROTATION[(seed >>> 0) % ROTATION.length]!;
+export interface DailyRosterEra {
+  /** First UTC date (inclusive, YYYY-MM-DD) this roster takes effect. */
+  readonly effectiveFrom: string;
+  readonly maps: readonly MapId[];
+  readonly vehicles: readonly VehicleId[];
 }
 
-/** The official daily machine: the seed itself picks one of the three rigs. */
-export function dailyVehicleFor(seed: number): VehicleId {
-  const index = (seed >>> 0) % VEHICLE_ORDER.length;
-  return VEHICLE_ORDER[index]!;
+/**
+ * Dated daily/sprint roster snapshots. Append a new era when a future release
+ * adds maps or vehicles; never mutate earlier eras so shared RR2./RRQ. daily
+ * and sprint codes remain verifiable on historical dates.
+ */
+export const DAILY_ROSTER_ERAS: readonly DailyRosterEra[] = [
+  {
+    effectiveFrom: "0000-01-01",
+    maps: ["alpine", "glacier", "canyon", "summit", "medley", "cavern"],
+    vehicles: ["rally", "moto", "truck"],
+  },
+];
+
+function weightedMapRotation(maps: readonly MapId[]): readonly MapId[] {
+  return maps.flatMap(id => id === "medley" ? [id] : [id, id]);
+}
+
+const ERA_ROTATIONS = DAILY_ROSTER_ERAS.map(era => weightedMapRotation(era.maps));
+
+/** Resolve the frozen roster active on a UTC date, defaulting to the latest era. */
+export function dailyRosterForDate(
+  dateKey?: string,
+  eras: readonly DailyRosterEra[] = DAILY_ROSTER_ERAS,
+): DailyRosterEra {
+  if (!dateKey || !isDateKey(dateKey)) return eras[eras.length - 1]!;
+  let active = eras[0]!;
+  for (let i = 1; i < eras.length; i++) {
+    const era = eras[i]!;
+    if (era.effectiveFrom <= dateKey) active = era;
+    else break;
+  }
+  return active;
+}
+
+export function dailyMapFor(
+  seed: number,
+  dateKey?: string,
+  eras: readonly DailyRosterEra[] = DAILY_ROSTER_ERAS,
+): MapId {
+  const era = dailyRosterForDate(dateKey, eras);
+  const eraIndex = eras === DAILY_ROSTER_ERAS ? DAILY_ROSTER_ERAS.indexOf(era) : -1;
+  const rotation = eraIndex >= 0 ? ERA_ROTATIONS[eraIndex]! : weightedMapRotation(era.maps);
+  return rotation[(seed >>> 0) % rotation.length]!;
+}
+
+/** The official daily machine: the seed picks from the era's vehicle roster. */
+export function dailyVehicleFor(
+  seed: number,
+  dateKey?: string,
+  eras: readonly DailyRosterEra[] = DAILY_ROSTER_ERAS,
+): VehicleId {
+  const { vehicles } = dailyRosterForDate(dateKey, eras);
+  const index = (seed >>> 0) % vehicles.length;
+  return vehicles[index]!;
 }
 
 /** Everyone races the daily in the same Lv.5 spec, even locked vehicles. */
@@ -192,7 +240,7 @@ export function settleSprint(
     bounty += SPRINT_RECORD_BOUNTY;
   }
   if (sprintRecord) save.sprintBestMs = ms;
-  const mapId = dailyMapFor(sprintSeedFor(runDateKey));
+  const mapId = dailyMapFor(sprintSeedFor(runDateKey), runDateKey);
   save.mapSprintBests[mapId] = Math.min(save.mapSprintBests[mapId] ?? ms, ms);
   return { sprintRecord, firstClaim, bounty };
 }

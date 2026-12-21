@@ -232,20 +232,20 @@ export class ChallengeController {
     const { save } = this.deps;
     const dateKey = save.dailyDate || utcDateKey();
     const seed = dailySeedFor(dateKey);
-    const vehicle = VEHICLES[dailyVehicleFor(seed)];
+    const vehicle = VEHICLES[dailyVehicleFor(seed, dateKey)];
     const bestLine = save.dailyBest > 0 ? ` · 今日最佳 ${save.dailyBest}m` : "";
-    this.dailyBtnMeta.textContent = `${MAPS[dailyMapFor(seed)].name} · #${vehicle.number}`;
+    this.dailyBtnMeta.textContent = `${MAPS[dailyMapFor(seed, dateKey)].name} · #${vehicle.number}`;
     byId("dailyBtn").title = `${dateKey} · ${this.dailyBtnMeta.textContent} ${vehicle.name}${bestLine}`;
 
     if (this.sprintBtnMeta) {
       const sDate = save.sprintDate || dateKey;
       const sSeed = sprintSeedFor(sDate);
-      const sVehicle = VEHICLES[dailyVehicleFor(sSeed)];
+      const sVehicle = VEHICLES[dailyVehicleFor(sSeed, sDate)];
       const sBest =
         save.sprintBestMs > 0
           ? ` · 今日最快 ${formatRaceTime(save.sprintBestMs)}`
           : ` · ${SPRINT_DISTANCE}m 限时冲刺`;
-      this.sprintBtnMeta.textContent = `${MAPS[dailyMapFor(sSeed)].name} · #${sVehicle.number}`;
+      this.sprintBtnMeta.textContent = `${MAPS[dailyMapFor(sSeed, sDate)].name} · #${sVehicle.number}`;
       byId("sprintBtn").title = `${sDate} · ${this.sprintBtnMeta.textContent} ${sVehicle.name}${sBest}`;
     }
 
@@ -258,7 +258,7 @@ export class ChallengeController {
       const locked = !fair && !save.unlockedMaps.includes(primary.mapId);
       byId("challengeStartBtn").textContent = locked ? "解锁赛道" : "应战发车";
       const ruleVehicle = fair
-        ? dailyVehicleFor(primary.seed)
+        ? dailyVehicleFor(primary.seed, primary.dateKey)
         : primary.vehicleId;
       const config = VEHICLES[ruleVehicle];
       const modeName = sprint ? "800m冲刺" : daily ? "每日" : "常规";

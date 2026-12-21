@@ -440,7 +440,7 @@ export function compactGhost(record: GhostRecord): GhostRecord {
 function encodeBinary(record: GhostRecord, maxFrames: number): string {
   const absolute = decodeGhostFrames(record);
   if (!absolute.length || !isMapId(record.mapId) || !isTerrainVersion(ghostTerrainVersion(record))) return "";
-  if (record.mode !== "standard" && record.mapId !== dailyMapFor(record.seed)) return "";
+  if (record.mode !== "standard" && record.mapId !== dailyMapFor(record.seed, record.dateKey)) return "";
 
   const { kept, encodedStride } = thinReplay(record, absolute, maxFrames);
   const baseStride = record.stride ?? 1;
@@ -541,7 +541,7 @@ export function encodeTargetChallengeCode(spec: {
   if (spec.mode !== "standard") {
     if (!isDateKey(spec.dateKey)) return "";
     const seed = spec.mode === "sprint" ? sprintSeedFor(spec.dateKey) : dailySeedFor(spec.dateKey);
-    if (dailyMapFor(seed) !== spec.mapId || dailyVehicleFor(seed) !== spec.vehicleId) return "";
+    if (dailyMapFor(seed, spec.dateKey) !== spec.mapId || dailyVehicleFor(seed, spec.dateKey) !== spec.vehicleId) return "";
   }
   if (spec.mode === "sprint") {
     const ms = Math.round((spec.duration ?? 0) * 1000);
@@ -591,9 +591,9 @@ export function decodeTargetChallengeCode(input: string): GhostRecord | null {
   }
   if ((kind !== "d" && kind !== "t") || !isDateKey(key)) return null;
   const seed = kind === "t" ? sprintSeedFor(key) : dailySeedFor(key);
-  if (dailyMapFor(seed) !== mapId) return null;
+  if (dailyMapFor(seed, key) !== mapId) return null;
   return {
-    ...target, seed, dateKey: key, vehicleId: dailyVehicleFor(seed),
+    ...target, seed, dateKey: key, vehicleId: dailyVehicleFor(seed, key),
     ...(kind === "t"
       ? { mode: "sprint", distance: SPRINT_DISTANCE, duration: value / 1000 }
       : { mode: "daily", distance: value }),
@@ -765,17 +765,17 @@ function isValidGhostPayload(record: GhostRecord): boolean {
     return false;
   }
   if (!isMapId(record.mapId)) return false;
-  if (record.mode !== "standard" && dailyMapFor(record.seed) !== record.mapId) return false;
+  if (record.mode !== "standard" && dailyMapFor(record.seed, record.dateKey) !== record.mapId) return false;
   if (record.mode === "standard" && record.seed !== 0) return false;
   if (record.mode === "daily") {
     if (!isDateKey(record.dateKey)) return false;
     if (record.seed !== dailySeedFor(record.dateKey)) return false;
-    if (record.vehicleId !== dailyVehicleFor(record.seed)) return false;
+    if (record.vehicleId !== dailyVehicleFor(record.seed, record.dateKey)) return false;
   }
   if (record.mode === "sprint") {
     if (!isDateKey(record.dateKey)) return false;
     if (record.seed !== sprintSeedFor(record.dateKey)) return false;
-    if (record.vehicleId !== dailyVehicleFor(record.seed)) return false;
+    if (record.vehicleId !== dailyVehicleFor(record.seed, record.dateKey)) return false;
     if (record.distance !== SPRINT_DISTANCE) return false;
     if (record.duration === undefined || record.duration < 0.1 || record.duration * 1000 > MAX_SPRINT_MS) {
       return false;
