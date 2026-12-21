@@ -74,6 +74,11 @@ export const DAILY_ROSTER_ERAS: readonly DailyRosterEra[] = [
     maps: ["alpine", "glacier", "canyon", "summit", "medley", "cavern"],
     vehicles: ["rally", "moto", "truck"],
   },
+  {
+    effectiveFrom: "2026-12-21",
+    maps: ["alpine", "glacier", "canyon", "summit", "medley", "cavern", "fjord", "trestle"],
+    vehicles: ["rally", "moto", "truck", "glider", "crawler"],
+  },
 ];
 
 function weightedMapRotation(maps: readonly MapId[]): readonly MapId[] {
@@ -81,6 +86,11 @@ function weightedMapRotation(maps: readonly MapId[]): readonly MapId[] {
 }
 
 const ERA_ROTATIONS = DAILY_ROSTER_ERAS.map(era => weightedMapRotation(era.maps));
+
+function rotationFor(era: DailyRosterEra): readonly MapId[] {
+  const index = DAILY_ROSTER_ERAS.indexOf(era);
+  return ERA_ROTATIONS[index] ?? weightedMapRotation(era.maps);
+}
 
 /** Resolve the frozen roster active on a UTC date, defaulting to the latest era. */
 export function dailyRosterForDate(
@@ -102,21 +112,20 @@ export function dailyMapFor(
   dateKey?: string,
   eras: readonly DailyRosterEra[] = DAILY_ROSTER_ERAS,
 ): MapId {
-  const era = dailyRosterForDate(dateKey, eras);
-  const eraIndex = eras === DAILY_ROSTER_ERAS ? DAILY_ROSTER_ERAS.indexOf(era) : -1;
-  const rotation = eraIndex >= 0 ? ERA_ROTATIONS[eraIndex]! : weightedMapRotation(era.maps);
+  const rotation = rotationFor(dailyRosterForDate(dateKey, eras));
   return rotation[(seed >>> 0) % rotation.length]!;
 }
 
-/** The official daily machine: the seed picks from the era's vehicle roster. */
+/** v6.0 used seed % 3. For later eras use the quotient after selecting the
+ * map, so 15 weighted slots and 5 vehicles don't lock each other in step. */
 export function dailyVehicleFor(
   seed: number,
   dateKey?: string,
   eras: readonly DailyRosterEra[] = DAILY_ROSTER_ERAS,
 ): VehicleId {
-  const { vehicles } = dailyRosterForDate(dateKey, eras);
-  const index = (seed >>> 0) % vehicles.length;
-  return vehicles[index]!;
+  const era = dailyRosterForDate(dateKey, eras);
+  const divisor = era.effectiveFrom === "0000-01-01" ? 1 : rotationFor(era).length;
+  return era.vehicles[Math.floor((seed >>> 0) / divisor) % era.vehicles.length]!;
 }
 
 /** Everyone races the daily in the same Lv.5 spec, even locked vehicles. */

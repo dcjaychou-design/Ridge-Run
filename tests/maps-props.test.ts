@@ -17,9 +17,9 @@ import type { Item } from "../src/types.ts";
 
 test.afterEach(() => setWorldSeed(0));
 
-test("six distinct C1 routes keep a flat launch and isolated samplers through ten loops", () => {
+test("all C1 routes keep a flat launch and isolated samplers through ten loops", () => {
   assert.equal(CURRENT_TERRAIN_VERSION, 6);
-  assert.equal(MAP_ORDER.length, 6);
+  assert.deepEqual(MAP_ORDER, ["alpine", "glacier", "canyon", "summit", "medley", "cavern", "fjord", "trestle"]);
   assert.ok(!isMapId("constructor") && !isMapId("__proto__"));
   const profiles = new Set<string>();
   for (const id of MAP_ORDER) {
@@ -40,7 +40,24 @@ test("six distinct C1 routes keep a flat launch and isolated samplers through te
       assert.equal(getWorldMap(), "alpine");
     }
   }
-  assert.equal(profiles.size, 6);
+  assert.equal(profiles.size, MAP_ORDER.length);
+});
+
+test("trestle provides an early deep valley and both kinds of spans on every seeded sprint", () => {
+  for (const seed of [0, 1, 57, 1234, 0xffffffff]) {
+    const route = createTerrainSampler(seed, CURRENT_TERRAIN_VERSION, "trestle");
+    const spans = new Set<string>();
+    for (let d = TERRAIN_SEGMENT_LENGTH; d + TERRAIN_SEGMENT_LENGTH <= SPRINT_DISTANCE; d += TERRAIN_SEGMENT_LENGTH) {
+      const start = START_X + d;
+      const kind = route.segmentKindAt(start);
+      if (d === TERRAIN_SEGMENT_LENGTH) assert.equal(kind, "basin");
+      if (kind !== "basin" && kind !== "summitGap") continue;
+      const bankHeight = (route.heightAt(start) + route.heightAt(start + TERRAIN_SEGMENT_LENGTH)) / 2;
+      assert.ok(route.heightAt(start + TERRAIN_SEGMENT_LENGTH / 2) - bankHeight > 2.5, `shallow span at ${d}m`);
+      spans.add(kind);
+    }
+    assert.deepEqual(spans, new Set(["basin", "summitGap"]));
+  }
 });
 
 test("four local moods blend over seams while only medley changes biome", () => {
@@ -126,7 +143,7 @@ test("only local mine tunnels have solid rock, with lifted portals and clear pic
   assert.ok(items.every(item => item.y > ceilingAt(item.x) + 0.5));
 });
 
-test("roof probes warn and crash exactly once; all three rigs can be rescued in a tunnel", () => {
+test("roof probes warn and crash exactly once; all rigs can be rescued in a tunnel", () => {
   setWorldSeed(0, undefined, "cavern");
   const x = START_X + 1.5 * TERRAIN_SEGMENT_LENGTH;
   for (const config of Object.values(VEHICLES)) {
@@ -261,7 +278,7 @@ test("adjusting live relief cannot reroll slots or alter an official poster samp
   } finally { resetLiveTuning(); }
 });
 
-test("fair-spec rally can run 800m on all six maps with real fuel, tyre contacts and track interactions", () => {
+test("fair-spec rally can run 800m on all maps with real fuel, tyre contacts and track interactions", () => {
   const stats = deriveVehicleStats(fairUpgrades());
   for (const id of MAP_ORDER) {
     setWorldSeed(0, undefined, id);

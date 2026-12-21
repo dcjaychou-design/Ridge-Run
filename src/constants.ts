@@ -215,7 +215,7 @@ export const VEHICLES: Record<VehicleId, VehicleConfig> = {
     englishName: "ALPINE RALLY",
     tagline: "均衡 · 四轮驱动",
     blurb:
-      "为山脊试炼打磨的经典双门拉力车。重心居中，抓地与姿态都足够宽容，是熟悉赛道的可靠伙伴。",
+      "【拉力节奏】完美落地的判定角度放宽 15%，顺坡加速提高 40%。对准落坡，接连抢出弯道。",
     accent: "#f0b15e",
     mass: 155,
     inertia: 158,
@@ -254,7 +254,7 @@ export const VEHICLES: Record<VehicleId, VehicleConfig> = {
     englishName: "RIDGE RUNNER",
     tagline: "轻量 · 空翻专家",
     blurb:
-      "钢管车架与俯冲骑手的全地形轻骑。车轻、起速快，空中旋转扭矩极高，敢在断崖上多翻半圈。",
+      "【空中杂技】安全落地时，每圈空翻额外充入 0.4 秒氮气。单轮平衡更稳，加速更快也更省油。",
     accent: "#89d8c8",
     mass: 108,
     inertia: 86,
@@ -291,7 +291,7 @@ export const VEHICLES: Record<VehicleId, VehicleConfig> = {
     englishName: "POLAR HAULER",
     tagline: "重载 · 六轮三轴",
     blurb:
-      "方头工业重卡，三轴六轮全时驱动。车身沉稳，大倾角坡面与泥泞洼地都能贴地前行。",
+      "【钢铁破障】撞碎路障时少损失 75% 的速度，泥地滚阻降低 35%。遇上深泥和栅栏也能稳住节奏。",
     accent: "#9ec7b4",
     mass: 252,
     inertia: 280,
@@ -324,9 +324,87 @@ export const VEHICLES: Record<VehicleId, VehicleConfig> = {
     exhaustDir: { x: -0.34, y: -0.94 },
     headlightPoint: { x: 1.62, y: -0.05 },
   },
+  glider: {
+    id: "glider",
+    number: "24",
+    name: "气动滑翔越野车",
+    englishName: "AERO GLIDER",
+    tagline: "轻翼 · 借风滑翔",
+    blurb:
+      "【展开滑翔翼】腾空按住主动键或同时踩下双踏板，展开折翼减缓下落。借 1.6 倍上升气流飞越深谷。",
+    accent: "#79c7ff",
+    mass: 137,
+    inertia: 139,
+    wheelRadius: 0.43,
+    engineBase: 695,
+    topSpeed: 17.1,
+    wheelPositions: [-1.12, 1.12],
+    wheelLocalY: 0.34,
+    wheelShares: [0.54, 0.46],
+    rotTorque: 3.8,
+    unlockCoins: 750,
+    unlockBest: 1000,
+    chassisPoints: [
+      { x: -1.57, y: 0.19 },
+      { x: 0, y: 0.28 },
+      { x: 1.6, y: 0.16 },
+    ],
+    // The rigid wing cassette, canopy and nose; fabric is not a crash probe.
+    roofPoints: [
+      { x: -1.18, y: -0.48 },
+      { x: -0.58, y: -0.78 },
+      { x: 0.28, y: -0.78 },
+      { x: 0.93, y: -0.33 },
+    ],
+    displayLength: 3.8,
+    displayHeight: 2,
+    exhaustPoint: { x: -1.57, y: 0.08 },
+    exhaustDir: { x: -0.985, y: -0.174 },
+    headlightPoint: { x: 1.49, y: -0.11 },
+  },
+  crawler: {
+    id: "crawler",
+    number: "55",
+    name: "履带雪地工程车",
+    englishName: "SNOW CRAWLER",
+    tagline: "履带 · 低速强扭",
+    blurb:
+      "【全地形履带】抵消 80% 冰面和泥地抓地惩罚，破障减速减免 75%。爬陡坡稳健，极速较低，空中转向偏沉。",
+    accent: "#ffad58",
+    mass: 275,
+    inertia: 320,
+    // Four independently sprung road wheels per side, radius includes the belt.
+    wheelRadius: 0.39,
+    engineBase: 1580,
+    topSpeed: 13,
+    wheelPositions: [-1.38, -0.46, 0.46, 1.38],
+    wheelLocalY: 0.37,
+    wheelShares: [0.24, 0.26, 0.26, 0.24],
+    rotTorque: 2,
+    unlockCoins: 650,
+    unlockBest: 800,
+    chassisPoints: [
+      { x: -1.81, y: 0.22 },
+      { x: 0, y: 0.34 },
+      { x: 1.89, y: 0.18 },
+    ],
+    // Low engine deck behind the cab, roof corners and windscreen base.
+    roofPoints: [
+      { x: -1.64, y: -0.6 },
+      { x: -0.3, y: -1.07 },
+      { x: 0.93, y: -1.07 },
+      { x: 1.47, y: -0.53 },
+    ],
+    displayLength: 4.3,
+    displayHeight: 2.3,
+    exhaustPoint: { x: -1.66, y: -0.48 },
+    exhaustDir: { x: -0.94, y: -0.34 },
+    headlightPoint: { x: 1.62, y: -0.22 },
+  },
 };
 
-export const VEHICLE_ORDER: VehicleId[] = ["rally", "moto", "truck"];
+/** Permanent RR2 wire indices. New vehicles must be appended. */
+export const VEHICLE_ORDER: readonly VehicleId[] = ["rally", "moto", "truck", "glider", "crawler"];
 
 /* ---------- upgrades ---------- */
 export const UPGRADES: UpgradeDefinition[] = [

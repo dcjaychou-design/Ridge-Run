@@ -254,18 +254,23 @@ test("game entry coalesces end and restart frames, keeps UTC entry dates and rou
     await import("../src/main.ts");
     assert.deepEqual(h.tick(), { paints: 1, pending: 0 });
     h.node("prevStageBtn").click();
-    assert.equal(h.node("previewName").textContent, "废弃矿洞");
+    assert.equal(h.node("previewName").textContent, "断裂索道");
     assert.equal(h.node("previewStage").textContent, "未解锁");
     assert.equal(h.node("startLabel").textContent, "查看解锁");
-    assert.equal(getWorldMap(), "cavern");
+    assert.equal(getWorldMap(), "trestle");
     h.key("KeyD", h.body);
     assert.equal(h.node("mapOverlay").classList.contains("is-hidden"), false);
     assert.equal(h.node("gasBtn").classList.contains("is-pressed"), false);
     assert.equal(h.save().coins, 500);
     h.key("ArrowLeft", h.body);
+    assert.equal(getWorldMap(), "fjord");
+    assert.equal(h.node("previewName").textContent, "风暴峡湾");
+    h.key("ArrowLeft", h.body);
+    assert.equal(getWorldMap(), "cavern");
+    h.key("ArrowLeft", h.body);
     assert.equal(getWorldMap(), "medley");
     h.key("Escape");
-    assert.equal(getWorldMap(), "cavern");
+    assert.equal(getWorldMap(), "trestle");
     assert.equal(h.save().coins, 500);
     assert.deepEqual(h.tick(), { paints: 1, pending: 0 });
     h.node("nextStageBtn").click();
@@ -284,7 +289,11 @@ test("game entry coalesces end and restart frames, keeps UTC entry dates and rou
     h.key("Escape", h.body);
     h.node("pauseHomeBtn").click();
     h.node("challengeClearBtn").click();
-    h.node("nextStageBtn").click();
+    for (const preview of ["fjord", "trestle", "alpine"]) {
+      h.node("nextStageBtn").click();
+      assert.equal(getWorldMap(), preview);
+      assert.equal(h.save().selectedMap, preview === "alpine" ? "alpine" : "cavern");
+    }
     assert.equal(h.save().selectedMap, "alpine");
     const boost = h.node("boostBtn");
     const assist = h.node("settingsNitroBtn");

@@ -102,6 +102,9 @@ function segmentKindFor(seg: number, route: Route): TerrainSegmentKind {
   if (mapId === "cavern" && seg % 5 === 1) return "tunnel";
   if (mapId === "canyon" && seg % 4 === 1) return "basin";
   if (mapId === "summit" && seg % 4 === 1) return "summitGap";
+  // Leave two approach blocks between spans. Both valley shapes start and
+  // finish on the same C1 spine as the rest of the lower route.
+  if (mapId === "trestle" && seg % 3 === 1) return seg % 6 === 1 ? "basin" : "summitGap";
   if (seg === 1 && seed === 0) return "rolling";
   if (seg === 2 && seed === 0) return "launch";
   const table = themeFor((seg + 0.5) * TERRAIN_SEGMENT_LENGTH, mapId).segments;

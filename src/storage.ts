@@ -16,7 +16,8 @@ import {
   VEHICLES,
   VEHICLE_ORDER,
 } from "./constants";
-import { dailySeedFor, isDateKey, sprintSeedFor } from "./daily";
+import { DAILY_ROSTER_ERAS, dailyMapFor, dailySeedFor, dailyVehicleFor, isDateKey, sprintSeedFor } from "./daily";
+import { FACTORY_PARTS, isPartId, isTire } from "./physics/parts";
 import { DEFAULT_MAP, MAP_ORDER, MAPS, isMapId } from "./physics/maps";
 import { compactGhost, sanitizeGhostRecord } from "./ghost/GhostSystem";
 import {
@@ -63,11 +64,11 @@ export function defaultSave(): GameSave {
     graphicsQuality: "auto",
     selectedVehicle: "rally",
     unlockedVehicles: ["rally"],
-    upgrades: {
-      rally: defaultUpgradeLevels(),
-      moto: defaultUpgradeLevels(),
-      truck: defaultUpgradeLevels(),
-    },
+    upgrades: Object.fromEntries(VEHICLE_ORDER.map(id => [id, defaultUpgradeLevels()])) as GameSave["upgrades"],
+    unlockedParts: [FACTORY_PARTS.tire, FACTORY_PARTS.mod],
+    equippedParts: Object.fromEntries(VEHICLE_ORDER.map(id => [id, { ...FACTORY_PARTS }])) as GameSave["equippedParts"],
+    totalDistance: 0,
+    sprintFinishes: 0,
     selectedMap: DEFAULT_MAP,
     unlockedMaps: MAP_ORDER.filter(id => MAPS[id].unlockBest === 0),
     mapBests: {},
@@ -308,6 +309,42 @@ function normalizeMaps(save: GameSave, source: Record<string, unknown>, repaired
   } else if (source.mapGhosts !== undefined) repaired.push("mapGhosts");
 }
 
+function normalizeParts(save: GameSave, source: Record<string, unknown>, repaired: string[]): void {
+  // Old saves prove at least one finish per sprint board and one run per map PB.
+  save.totalDistance = Math.max(normalizeNonNegInt(source.totalDistance, "totalDistance", repaired),
+    Math.min(MAX_SAVE_INT, Object.values(save.mapBests).reduce((sum, d) => sum + d, 0)));
+  save.sprintFinishes = Math.max(normalizeNonNegInt(source.sprintFinishes, "sprintFinishes", repaired),
+    Object.keys(save.mapSprintBests).length);
+  if (Array.isArray(source.unlockedParts)) {
+    for (const id of source.unlockedParts) {
+      if (!isPartId(id)) repaired.push("unlockedParts");
+      else if (!save.unlockedParts.includes(id)) save.unlockedParts.push(id);
+    }
+  } else if (source.unlockedParts !== undefined) repaired.push("unlockedParts");
+  if (source.equippedParts === undefined) return;
+  if (!isPlainObject(source.equippedParts)) { repaired.push("equippedParts"); return; }
+  for (const [id, raw] of Object.entries(source.equippedParts)) {
+    if (!isVehicleId(id) || !isPlainObject(raw)) { repaired.push(`equippedParts.${id}`); continue; }
+    for (const slot of ["tire", "mod"] as const) {
+      const part = raw[slot];
+      if (part === undefined) continue;
+      if (isPartId(part) && save.unlockedParts.includes(part)) {
+        if (slot === "tire" && isTire(part)) { save.equippedParts[id].tire = part; continue; }
+        if (slot === "mod" && !isTire(part)) { save.equippedParts[id].mod = part; continue; }
+      }
+      repaired.push(`equippedParts.${id}.${slot}`);
+    }
+  }
+}
+
+/** Old clients may still race on a new era's date. Compare each board separately. */
+function legacyBoardChanged(date: string, seed: number): boolean {
+  if (!date || date < DAILY_ROSTER_ERAS[1]!.effectiveFrom) return false;
+  const legacy = [DAILY_ROSTER_ERAS[0]!];
+  return dailyMapFor(seed, date, legacy) !== dailyMapFor(seed, date) ||
+    dailyVehicleFor(seed, date, legacy) !== dailyVehicleFor(seed, date);
+}
+
 function normalize(source: Record<string, unknown>, repaired: string[]): GameSave {
   const save = defaultSave();
   save.ruleset = Math.max(CURRENT_RULESET, readRuleset(source));
@@ -356,7 +393,7 @@ function normalize(source: Record<string, unknown>, repaired: string[]): GameSav
   }
   if (migrating) {
     // Redeem earned ownership before validating a selected but unclaimed vehicle.
-    for (const id of VEHICLE_ORDER) if (save.best >= VEHICLES[id].unlockBest) unlocked.add(id);
+    for (const id of DAILY_ROSTER_ERAS[0]!.vehicles) if (save.best >= VEHICLES[id].unlockBest) unlocked.add(id);
   }
   save.unlockedVehicles = VEHICLE_ORDER.filter((id) => unlocked.has(id));
 
@@ -378,6 +415,7 @@ function normalize(source: Record<string, unknown>, repaired: string[]): GameSav
   for (const id of VEHICLE_ORDER) {
     save.upgrades[id] = normalizeUpgrades(upgrades[id], id, repaired);
   }
+  if (!migrating) normalizeParts(save, source, repaired);
 
   if (
     source.dailyDate !== undefined &&
@@ -457,6 +495,18 @@ function normalize(source: Record<string, unknown>, repaired: string[]): GameSav
     save.sprintGhost === null
   ) {
     repaired.push("sprintGhost");
+  }
+
+  // Only quarantine incompatible v6.0 event scores, never lifetime PBs or claims.
+  if (readRuleset(source) === CURRENT_RULESET && source.unlockedParts === undefined && source.equippedParts === undefined) {
+    if (legacyBoardChanged(save.dailyDate, dailySeedFor(save.dailyDate))) {
+      save.dailyBest = 0;
+      save.dailyGhost = null;
+    }
+    if (legacyBoardChanged(save.sprintDate, sprintSeedFor(save.sprintDate))) {
+      save.sprintBestMs = 0;
+      save.sprintGhost = null;
+    }
   }
 
   save.completedMissions = normalizeNonNegInt(

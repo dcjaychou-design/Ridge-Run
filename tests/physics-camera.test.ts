@@ -243,22 +243,18 @@ test("coasting drag is a shared deceleration rather than a per-wheel force", () 
     return 10 - physics.car.vx;
   };
   // Rolling resistance + coasting drag is expressed as m/s^2, so axle count and
-  // mass must not change it: the six-wheel hauler matches the two-wheel rigs.
+  // mass must not change it, even with four contact patches on each track.
   const rallyDrop = coast(VEHICLES.rally);
-  const motoDrop = coast(VEHICLES.moto);
-  const truckDrop = coast(VEHICLES.truck);
   assert.ok(
     rallyDrop > 0.7 && rallyDrop < 1.6,
     `coasting should slow naturally without slamming brakes, dropped ${rallyDrop.toFixed(2)} m/s`,
   );
-  assert.ok(
-    Math.abs(truckDrop - rallyDrop) < 0.03,
-    `3-axle truck coasting should match the 2-wheel rally car, got ${truckDrop.toFixed(3)} vs ${rallyDrop.toFixed(3)}`,
-  );
-  assert.ok(
-    Math.abs(motoDrop - rallyDrop) < 0.03,
-    `light bike coasting should match the rally car, got ${motoDrop.toFixed(3)} vs ${rallyDrop.toFixed(3)}`,
-  );
+  for (const config of Object.values(VEHICLES)) {
+    if (config.id === "rally") continue;
+    const drop = coast(config);
+    assert.ok(Math.abs(drop - rallyDrop) < 0.03,
+      `${config.id} coasting should match the rally car, got ${drop.toFixed(3)} vs ${rallyDrop.toFixed(3)}`);
+  }
 });
 
 test("updated roofPoints trigger crashes when inverted and forceCrash transitions cleanly", () => {
@@ -289,6 +285,26 @@ test("updated roofPoints trigger crashes when inverted and forceCrash transition
 const idleInput = { throttle: false, brake: false, gasHeld: false, brakeHeld: false, canDrive: true };
 const gasInput = { ...idleInput, throttle: true, gasHeld: true };
 const brakeInput = { ...idleInput, brake: true, brakeHeld: true };
+
+test("each rig seats every wheel, shares one drivetrain and keeps rigid probes clear of the apron", () => {
+  setWorldSeed(0);
+  const rig = new VehiclePhysics(VEHICLES.rally);
+  for (const config of Object.values(VEHICLES)) {
+    const { wheelPositions, wheelShares, wheelRadius, wheelLocalY, chassisPoints, roofPoints } = config;
+    assert.equal(wheelPositions.length, wheelShares.length);
+    assert.ok(wheelShares.every(share => share > 0));
+    assert.ok(Math.abs(wheelShares.reduce((sum, share) => sum + share, 0) - 1) < 1e-9);
+    assert.ok(wheelPositions.every((x, i) => i === 0 || x > wheelPositions[i - 1]!));
+    assert.ok(chassisPoints.every(p => p.y < wheelLocalY + wheelRadius - SUSPENSION_TRAVEL));
+    assert.ok(roofPoints.every(p => p.y < 0 && Math.abs(p.x) < config.displayLength / 2));
+    rig.setVehicle(config);
+    rig.reset();
+    const atRest = stepPhysics(rig, 180, idleInput);
+    assert.equal(atRest.bodyContact, false);
+    assert.equal(rig.car.contactCount, wheelPositions.length, config.id);
+    for (const wheel of rig.car.wheelWorld) assert.ok(Math.abs(wheel.y + wheelRadius) < 1e-6);
+  }
+});
 
 test("the rally light rack catches an inverted landing at the new roof line", () => {
   setWorldSeed(0);

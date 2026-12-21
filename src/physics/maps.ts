@@ -1,7 +1,9 @@
 import type { BiomeId, MapId, TerrainSegmentKind } from "../types";
 
 /** Permanent wire order. Never reorder when adding a course. */
-export const MAP_ORDER: readonly MapId[] = ["alpine", "glacier", "canyon", "summit", "medley", "cavern"];
+export const MAP_ORDER: readonly MapId[] = [
+  "alpine", "glacier", "canyon", "summit", "medley", "cavern", "fjord", "trestle",
+];
 export const DEFAULT_MAP: MapId = "alpine";
 export const SEASONS = ["alpine", "glacier", "canyon", "summit"] as const;
 
@@ -48,6 +50,16 @@ export const MAPS: Record<MapId, MapDefinition> = {
     hint: "矿灯下方岩顶低，收油压头贴坡", stages: ["矿坑洞口", "枕木深井", "荧光晶洞", "熔脉暗厅"],
     unlockBest: 600, unlockCoins: 400, salt: 0x70ff43bd,
   },
+  fjord: {
+    name: "风暴峡湾", english: "STORM FJORD", accent: "#8bd9fa", tags: "顺逆阵风 · 风向袋",
+    hint: "看红色风向袋，借顺风飞越海崖", stages: ["雾港堤岸", "迎风峭壁", "狂风海崖", "雷暴灯塔"],
+    unlockBest: 900, unlockCoins: 600, salt: 0x18a7c39e,
+  },
+  trestle: {
+    name: "断裂索道", english: "BROKEN TRESTLE", accent: "#f5c387", tags: "承重栈桥 · 双路线",
+    hint: "加速上桥或沿谷底通行，重车别在桥上久留", stages: ["林间索站", "悬空栈桥", "断梁峡谷", "云端铁索"],
+    unlockBest: 1100, unlockCoins: 750, salt: 0xb1dc8547,
+  },
 };
 
 export const TERRAIN_THEMES: Record<BiomeId, { span: number; segments: TerrainSegmentKind[] }> = {
@@ -56,6 +68,8 @@ export const TERRAIN_THEMES: Record<BiomeId, { span: number; segments: TerrainSe
   canyon: { span: 3.3, segments: ["basin", "climb", "whoops", "basin", "launch", "climb"] },
   summit: { span: 3.6, segments: ["summitGap", "launch", "climb", "summitGap", "whoops", "launch"] },
   cavern: { span: 2.4, segments: ["rolling", "tunnel", "whoops", "climb", "launch", "tunnel"] },
+  fjord: { span: 3.1, segments: ["rolling", "launch", "climb", "summitGap", "whoops", "launch"] },
+  trestle: { span: 2.7, segments: ["rolling", "launch", "climb", "whoops"] },
 };
 
 export function isMapId(value: unknown): value is MapId {

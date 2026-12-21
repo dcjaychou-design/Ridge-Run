@@ -144,12 +144,12 @@ test("motor follows load, gear hysteresis, air revs and each rig's timbre", (t) 
   ac.currentTime += 0.31;
   audio.updateEngine(true, false, threshold * 0.7);
   assert.ok(ac.sources.length > shift, "downshift on deceleration");
-  const rates = (["truck", "rally", "moto"] as const).map(id => {
+  const rates = (["crawler", "truck", "rally", "glider", "moto"] as const).map(id => {
     ac.currentTime += 1;
     audio.updateEngine(true, true, VEHICLES[id].topSpeed * 0.5, false, id);
     return motor.playbackRate.value;
   });
-  assert.ok(rates[0] < rates[1] && rates[1] < rates[2]);
+  assert.ok(rates.every((rate, i) => !i || rates[i - 1] < rate));
   ac.currentTime += 0.1;
   audio.updateEngine(true, true, NaN, false, "moto", { load: Infinity });
   assert.ok(Number.isFinite(motor.playbackRate.value));

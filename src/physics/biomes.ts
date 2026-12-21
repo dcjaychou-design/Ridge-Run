@@ -212,6 +212,18 @@ const MINE = grade(CANYON, SUMMIT, 0.8, {
   rim: "#ecaf78", rimHalo: "#d97e54", rimSoft: "#ffe6be", nightFactor: 1,
 });
 
+const FJORD = grade(SUMMIT, GLACIER, 0.68, {
+  skyTop: "#326478", skyHorizon: "#d8f4ee", sunAlpha: 0.32, hazeAlpha: 0.34,
+  cloudAlpha: 1, treeAlpha: 0.14, aurora: 0, nightFactor: 0,
+  groundTop: "#4c7180", groundUpper: "#304956", rim: "#abf2ee", rimHalo: "#56bbc8",
+});
+
+const TRESTLE = grade(ALPINE, GLACIER, 0.35, {
+  skyTop: "#316968", skyHorizon: "#fff1b4", treeColor: "#122f2c", treeAlpha: 0.78,
+  midTop: "#51796b", nearTop: "#28574d", nearBottom: "#112e2c", hazeColor: "#f6dc99",
+  groundTop: "#795237", groundUpper: "#483a32", rim: "#ffcf7d", rimHalo: "#da8245",
+});
+
 const PALETTES: Record<MapId, readonly [BiomePalette, BiomePalette, BiomePalette, BiomePalette]> = {
   medley: [ALPINE, GLACIER, CANYON, SUMMIT],
   alpine: [
@@ -243,6 +255,18 @@ const PALETTES: Record<MapId, readonly [BiomePalette, BiomePalette, BiomePalette
     grade(MINE, SUMMIT, 0.25, { skyTop: "#040811", skyHorizon: "#382f36", sunAlpha: 0, rim: "#da9552" }),
     grade(MINE, SUMMIT, 0.5, { skyTop: "#0e0a29", skyHorizon: "#313977", rim: "#83f7ef", rimHalo: "#8057e8", sunAlpha: 0 }),
     grade(MINE, CANYON, 0.42, { skyTop: "#240d19", skyHorizon: "#921f28", rim: "#ff9258", rimHalo: "#fa4521", sunAlpha: 0, nightFactor: 1 }),
+  ],
+  fjord: [
+    FJORD,
+    grade(FJORD, GLACIER, 0.24, { skyTop: "#254968", skyHorizon: "#a3e8ed", hazeAlpha: 0.17, treeAlpha: 0.06 }),
+    grade(FJORD, SUMMIT, 0.48, { skyTop: "#12293e", skyMid: "#455e79", cloudAlpha: 1, birdAlpha: 0, treeAlpha: 0 }),
+    grade(FJORD, SUMMIT, 0.82, { skyTop: "#110f2d", skyHorizon: "#b399d0", sunCore: "#ffdc89", rim: "#c5deff", cloudAlpha: 1, starAlpha: 0.05 }),
+  ],
+  trestle: [
+    TRESTLE,
+    grade(TRESTLE, ALPINE, 0.38, { skyTop: "#38658c", skyHorizon: "#ffcd85", treeAlpha: 0.52, hazeAlpha: 0.24 }),
+    grade(TRESTLE, CANYON, 0.69, { skyTop: "#643540", skyHorizon: "#f8b570", treeAlpha: 0.22, rim: "#ffbb72" }),
+    grade(TRESTLE, GLACIER, 0.64, { skyTop: "#4b5892", skyHorizon: "#ffecca", hazeAlpha: 0.39, treeAlpha: 0.12, snowCap: 0.33 }),
   ],
 };
 

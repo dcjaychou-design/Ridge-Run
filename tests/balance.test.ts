@@ -18,6 +18,7 @@ import {
   RESCUE_FUEL_COST,
   START_X,
   TERRAIN_RAMP_START,
+  VEHICLE_ORDER,
   VEHICLES,
   deriveVehicleStats,
   upgradeCost,
@@ -143,6 +144,15 @@ function driveRidge(vehicle: VehicleId, level: number, technique: "hold" | "trim
   return { distance, time80, firstJump, perfect, fuelPer100: 100 * fuel / distance };
 }
 
+test("v6.1 rigs append to the permanent vehicle order with independent mileage and coin prices", () => {
+  assert.deepEqual(VEHICLE_ORDER, ["rally", "moto", "truck", "glider", "crawler"]);
+  assert.deepEqual(VEHICLE_ORDER.map(id => VEHICLES[id].number), ["07", "12", "88", "24", "55"]);
+  assert.deepEqual([VEHICLES.glider.unlockBest, VEHICLES.glider.unlockCoins], [1000, 750]);
+  assert.deepEqual([VEHICLES.crawler.unlockBest, VEHICLES.crawler.unlockCoins], [800, 650]);
+  assert.equal(VEHICLES.glider.wheelPositions.length, 2);
+  assert.equal(VEHICLES.crawler.wheelPositions.length, 4);
+});
+
 test("stock Lv.1 vehicles launch calmly with readable hill-climb pacing", () => {
   setWorldSeed(0);
   for (const config of Object.values(VEHICLES)) {
@@ -179,7 +189,7 @@ test("vehicles roll naturally downhill and roll back on steep uphills in neutral
   const uphill = steepestSlopeIn(50, 500, -1);
   const stats = deriveVehicleStats(upgrades(1));
 
-  for (const vehicle of ["rally", "moto", "truck"] as const) {
+  for (const vehicle of VEHICLE_ORDER) {
     const down = atSpeed(vehicle, downhill.x, 0);
     let maxRoll = 0;
     for (let i = 0; i < 360; i++) {
@@ -214,11 +224,11 @@ test("vehicles roll naturally downhill and roll back on steep uphills in neutral
   }
 });
 
-test("all three vehicles including the 6x6 truck can reverse up a steep slope", () => {
+test("every vehicle can reverse up a steep slope", () => {
   setWorldSeed(0);
   const downhill = steepestSlopeIn(50, 500, 1); // slope > 0 => reversing climbs uphill
   const stats = deriveVehicleStats(upgrades(1));
-  for (const vehicle of ["rally", "moto", "truck"] as const) {
+  for (const vehicle of VEHICLE_ORDER) {
     const physics = atSpeed(vehicle, downhill.x, 0);
     for (let i = 0; i < 240; i++) {
       physics.solve(
@@ -233,6 +243,30 @@ test("all three vehicles including the 6x6 truck can reverse up a steep slope", 
       `${vehicle} should reverse uphill instead of sliding down, dx=${(physics.car.x - downhill.x).toFixed(2)}m`,
     );
   }
+});
+
+test("the crawler trades cruise speed and airborne agility for a stronger uphill start", () => {
+  setWorldSeed(0);
+  const uphill = steepestSlopeIn(50, 500, -1);
+  assert.ok(uphill.slope < -0.35);
+  const stats = deriveVehicleStats(upgrades(1));
+  const gas = { throttle: true, brake: false, gasHeld: true, brakeHeld: false, canDrive: true };
+  function climb(vehicle: VehicleId) {
+    const rig = atSpeed(vehicle, uphill.x, 0);
+    for (let i = 0; i < 2 / STEP; i++) rig.solve(STEP, gas, stats, { nitro: false });
+    assert.equal(rig.car.crashed, false);
+    return rig.car.x - uphill.x;
+  }
+  function pitch(vehicle: VehicleId) {
+    const rig = atSpeed(vehicle, START_X, 0);
+    rig.car.y -= 10;
+    for (let i = 0; i < 0.5 / STEP; i++) rig.solve(STEP, gas, stats, { nitro: false });
+    return Math.abs(rig.car.angle);
+  }
+  assert.ok(climb("crawler") > climb("truck") + 1);
+  assert.ok(pitch("crawler") < pitch("truck"));
+  assert.ok(pitch("crawler") < pitch("glider"));
+  assert.equal(VEHICLES.crawler.topSpeed, 13);
 });
 
 test("vehicles differentiate naturally in top speed and engine upgrades raise cruise speed", () => {
@@ -264,11 +298,13 @@ test("vehicles differentiate naturally in top speed and engine upgrades raise cr
     }
     return peak;
   };
+  const crawlerLv1 = cruiseSpeed("crawler", 1);
   const truckLv1 = cruiseSpeed("truck", 1);
   const rallyLv1 = cruiseSpeed("rally", 1);
   const motoLv1 = cruiseSpeed("moto", 1);
   const rallyLv10 = cruiseSpeed("rally", MAX_UPGRADE_LEVEL);
-  assert.ok(truckLv1 < rallyLv1 && rallyLv1 < motoLv1, `${truckLv1} < ${rallyLv1} < ${motoLv1}`);
+  assert.ok(crawlerLv1 < truckLv1 && truckLv1 < rallyLv1 && rallyLv1 < motoLv1,
+    `${crawlerLv1} < ${truckLv1} < ${rallyLv1} < ${motoLv1}`);
   assert.ok(rallyLv10 > rallyLv1 * 1.25, `Lv.10 upgrades must visibly transform cruise speed (${rallyLv10.toFixed(1)} vs ${rallyLv1.toFixed(1)})`);
 });
 

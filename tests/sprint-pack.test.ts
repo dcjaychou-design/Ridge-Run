@@ -30,9 +30,10 @@ import {
   encodeTargetChallengeCode,
 } from "../src/ghost/GhostSystem.ts";
 import { defaultSave } from "../src/storage.ts";
+import type { VehicleId } from "../src/types.ts";
 import { formatRaceTime } from "../src/utils.ts";
 
-function recordStandardRun(distance: number, vehicleId: "rally" | "moto" | "truck" = "rally") {
+function recordStandardRun(distance: number, vehicleId: VehicleId = "rally") {
   const recorder = new GhostRecorder();
   recorder.reset({
     mode: "standard",
@@ -52,11 +53,11 @@ function recordStandardRun(distance: number, vehicleId: "rally" | "moto" | "truc
 
 function recordSprintRun(dateKey: string, durationSeconds: number) {
   const seed = sprintSeedFor(dateKey);
-  const vehicleId = dailyVehicleFor(seed);
+  const vehicleId = dailyVehicleFor(seed, dateKey);
   const recorder = new GhostRecorder();
   recorder.reset({
     mode: "sprint",
-    mapId: dailyMapFor(seed),
+    mapId: dailyMapFor(seed, dateKey),
     seed,
     dateKey,
     terrainVersion: CURRENT_TERRAIN_VERSION,
@@ -124,7 +125,7 @@ test("800m sprint seed, settlement, formatting, and UTC rollover stay determinis
   assert.equal(save.sprintBestMs, 0);
   assert.equal(save.sprintFirstClaimed, false);
   assert.equal(save.coins, 500);
-  assert.deepEqual(save.mapSprintBests, { [dailyMapFor(sprintSeed)]: 41950 });
+  assert.deepEqual(save.mapSprintBests, { [dailyMapFor(sprintSeed, dateKey)]: 41950 });
   assert.deepEqual(save.mapBests, {});
 });
 
@@ -150,7 +151,7 @@ test("sprint ghosts round-trip in RR2. binary wire v5 and RRQ.t. QR target codes
     dateKey,
     duration: 43.25,
   });
-  assert.equal(qrCode, `RRQ.t.${dailyMapFor(sprintSeedFor(dateKey))}.2026-12-18.43250`);
+  assert.equal(qrCode, "RRQ.t.alpine.2026-12-18.43250");
   const qrDecoded = decodeChallengeCode(qrCode);
   assert.ok(qrDecoded);
   assert.equal(qrDecoded.mode, "sprint");
@@ -159,12 +160,30 @@ test("sprint ghosts round-trip in RR2. binary wire v5 and RRQ.t. QR target codes
   assert.equal(qrDecoded.targetOnly, true);
 });
 
+test("v6.1 sprint packs resolve both new courses and vehicles from their own board dates", () => {
+  for (const [date, map, vehicle] of [["2026-12-26", "fjord", "glider"], ["2027-01-15", "trestle", "crawler"]] as const) {
+    const ghost = recordSprintRun(date, 43.25);
+    const target = decodeChallengeCode(`RRQ.t.${map}.${date}.44000`);
+    assert.ok(target);
+    const pack = challengesFromHash(buildChallengeHash([ghost, target]));
+    assert.equal(pack.length, 2);
+    for (const record of pack) {
+      assert.equal(record.mapId, map);
+      assert.equal(record.vehicleId, vehicle);
+    }
+    const save = defaultSave();
+    refreshDaily(save, date);
+    settleSprint(save, date, 43250);
+    assert.deepEqual(save.mapSprintBests, { [map]: 43250 });
+  }
+});
+
 test("multi-ghost pack supports up to 4 compatible rivals, pack URL round-trip, and ranking", () => {
   const r1 = recordStandardRun(420, "rally");
   const r2 = recordStandardRun(680, "moto");
   const r3 = recordStandardRun(510, "truck");
-  const r4 = recordStandardRun(920, "rally");
-  const r5 = recordStandardRun(1100, "moto");
+  const r4 = recordStandardRun(920, "glider");
+  const r5 = recordStandardRun(1100, "crawler");
   const mismatchedDaily = recordSprintRun("2026-12-18", 44.5);
 
   const foreign = { ...r1, mapId: "medley" as const };

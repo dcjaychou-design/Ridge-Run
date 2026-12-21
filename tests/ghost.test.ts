@@ -25,7 +25,7 @@ import {
   ghostTerrainVersion,
   sanitizeGhostRecord,
 } from "../src/ghost/GhostSystem.ts";
-import type { GhostRecord } from "../src/types.ts";
+import type { GhostRecord, VehicleId } from "../src/types.ts";
 
 function buildWireFixture(options: {
   wireVersion: 1 | 2 | 3 | 4 | 5;
@@ -35,7 +35,7 @@ function buildWireFixture(options: {
   terrainVersion?: number;
   mode: "standard" | "daily";
   seed: number;
-  vehicleId: "rally" | "moto" | "truck";
+  vehicleId: VehicleId;
   stride: number;
   distance: number;
   dateKey?: string;
@@ -171,8 +171,8 @@ test("long runs exceeding 1200 frames compact via stride doubling without finish
   const recorder = new GhostRecorder();
   const dateKey = "2026-11-15";
   const seed = dailySeedFor(dateKey);
-  const vehicleId = dailyVehicleFor(seed);
-  recorder.reset({ mode: "daily", mapId: dailyMapFor(seed), seed, dateKey, vehicleId });
+  const vehicleId = dailyVehicleFor(seed, dateKey);
+  recorder.reset({ mode: "daily", mapId: dailyMapFor(seed, dateKey), seed, dateKey, vehicleId });
 
   const dt = 0.05;
   const durationSeconds = 420; // 7 minutes -> 2800 samples at 0.15s -> stride 4
@@ -225,9 +225,9 @@ test("rejects obsolete pre-v5 wire challenge codes and round-trips v5 route + du
 
   const dateKey = "2026-12-18";
   const seed = dailySeedFor(dateKey);
-  const mapIndex = MAP_ORDER.indexOf(dailyMapFor(seed));
-  const daily = { ...fixture, wireVersion: 5, mapIndex, mode: "daily", seed, vehicleId: dailyVehicleFor(seed), dateKey } as const;
-  for (const bad of [{ mapIndex: 255 }, { mapIndex: (mapIndex + 1) % 6 }, { flags: 1 }, { terrainVersion: 5 }]) {
+  const mapIndex = MAP_ORDER.indexOf(dailyMapFor(seed, dateKey));
+  const daily = { ...fixture, wireVersion: 5, mapIndex, mode: "daily", seed, vehicleId: dailyVehicleFor(seed, dateKey), dateKey } as const;
+  for (const bad of [{ mapIndex: 255 }, { mapIndex: (mapIndex + 1) % MAP_ORDER.length }, { flags: 1 }, { terrainVersion: 5 }]) {
     assert.equal(decodeChallengeCode(buildWireFixture({ ...daily, ...bad })), null);
   }
   assert.equal(decodeChallengeCode(buildWireFixture({ ...daily, wireVersion: 4, terrainVersion: 5 })), null);
@@ -235,7 +235,7 @@ test("rejects obsolete pre-v5 wire challenge codes and round-trips v5 route + du
   const record = decodeChallengeCode(v5);
   assert.ok(record);
   assert.equal(record.dateKey, dateKey);
-  assert.equal(record.mapId, dailyMapFor(seed));
+  assert.equal(record.mapId, dailyMapFor(seed, dateKey));
   assert.equal(record.terrainVersion, CURRENT_TERRAIN_VERSION);
   assert.equal(ghostTerrainVersion(record), CURRENT_TERRAIN_VERSION);
   assert.equal(record.duration, 0.573);
@@ -328,18 +328,18 @@ test("lightweight RRQ. target challenge codes round-trip via hash and stay disti
   const dateKey = "2026-12-18";
   const dailyCode = encodeTargetChallengeCode({
     mode: "daily",
-    mapId: dailyMapFor(dailySeedFor(dateKey)),
-    vehicleId: dailyVehicleFor(dailySeedFor(dateKey)),
+    mapId: dailyMapFor(dailySeedFor(dateKey), dateKey),
+    vehicleId: dailyVehicleFor(dailySeedFor(dateKey), dateKey),
     distance: 1120,
     dateKey,
   });
-  assert.equal(dailyCode, `RRQ.d.${dailyMapFor(dailySeedFor(dateKey))}.2026-12-18.1120`);
+  assert.equal(dailyCode, "RRQ.d.alpine.2026-12-18.1120");
   const fromUrl = challengeFromHash(`#challenge=${encodeURIComponent(dailyCode)}`);
   assert.ok(fromUrl);
   assert.equal(fromUrl.mode, "daily");
   assert.equal(fromUrl.dateKey, dateKey);
   assert.equal(fromUrl.seed, dailySeedFor(dateKey));
-  assert.equal(fromUrl.vehicleId, dailyVehicleFor(fromUrl.seed));
+  assert.equal(fromUrl.vehicleId, dailyVehicleFor(fromUrl.seed, dateKey));
   assert.equal(fromUrl.distance, 1120);
   assert.equal(fromUrl.targetOnly, true);
 
@@ -395,19 +395,51 @@ test("thinning a long ghost preserves its peak-distance frame even after reversi
   assert.equal(decoded.distance, peakDistance);
 });
 
-test("Wire v5 binds every standard route to a stable map byte and rejects absent identities", () => {
+test("v6.0 daily and sprint challenge bytes remain valid after roster expansion", () => {
+  // Fixed samples captured from v6.0.1, not produced by the current roster.
+  for (const [full, target, map] of [
+    ["RR2.BQGOMSRIAgIABwAAAAMAPQIAAAYCAAAyMDI2LTEyLTIwPAAAAPj___8AACgA_v8FAB4AAgADAOj7", "RRQ.d.canyon.2026-12-20.7", "canyon"],
+    ["RR2.BQLmx9tHAowAIAMAAAMAEKQAAAYDAAAyMDI2LTEyLTIwPAAAAPj___8AAKAP_v8FAKAPAgADAJHe", "RRQ.t.summit.2026-12-20.42000", "summit"],
+  ] as const) {
+    const record = decodeChallengeCode(full);
+    assert.ok(record);
+    assert.equal(record.vehicleId, "truck");
+    assert.equal(record.mapId, map);
+    assert.equal(encodeChallengeCode(record), full);
+    assert.equal(encodeTargetChallengeCode(record), target);
+    assert.equal(decodeChallengeCode(target)?.vehicleId, "truck");
+    assert.deepEqual(sanitizeGhostRecord(record), record);
+    const wrong = { ...record, vehicleId: "crawler" as const };
+    assert.equal(encodeChallengeCode(wrong), "");
+    assert.equal(encodeTargetChallengeCode(wrong), "");
+    assert.equal(sanitizeGhostRecord(wrong), null);
+  }
+});
+
+test("Wire v5 binds every standard route and vehicle to stable bytes and rejects absent identities", () => {
+  assert.deepEqual(MAP_ORDER.slice(0, 8), ["alpine", "glacier", "canyon", "summit", "medley", "cavern", "fjord", "trestle"]);
+  assert.deepEqual(VEHICLE_ORDER.slice(0, 5), ["rally", "moto", "truck", "glider", "crawler"]);
   for (const [index, mapId] of MAP_ORDER.entries()) {
     const recorder = new GhostRecorder();
     recorder.reset({ mode: "standard", mapId, vehicleId: "rally", seed: 0 });
     recorder.tick(0, START_X, 0, 0);
     recorder.tick(0.15, START_X + 3, 0, 0);
     const record = recorder.finish(3, START_X + 3, 0, 0)!;
-    const code = encodeChallengeCode(record);
-    const bytes = Buffer.from(code.slice(4), "base64url");
-    assert.equal(bytes[0], 5);
-    assert.equal(bytes[19], 6);
-    assert.equal(bytes[20], index);
-    assert.equal(decodeChallengeCode(code)?.mapId, mapId);
+    for (const [vehicleIndex, vehicleId] of VEHICLE_ORDER.entries()) {
+      const spec = { ...record, vehicleId };
+      const code = encodeChallengeCode(spec);
+      const bytes = Buffer.from(code.slice(4), "base64url");
+      assert.equal(bytes[0], 5);
+      assert.equal(bytes[6], vehicleIndex);
+      assert.equal(bytes[19], 6);
+      assert.equal(bytes[20], index);
+      assert.equal(bytes.readUInt16LE(21), 0);
+      for (const token of [code, encodeTargetChallengeCode(spec)]) {
+        const decoded = decodeChallengeCode(token);
+        assert.equal(decoded?.mapId, mapId);
+        assert.equal(decoded?.vehicleId, vehicleId);
+      }
+    }
     assert.equal(sanitizeGhostRecord({ ...record, mapId: undefined }), null);
     assert.equal(sanitizeGhostRecord({ ...record, targetOnly: true }), null);
   }

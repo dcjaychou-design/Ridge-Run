@@ -15,6 +15,7 @@ import { dailyMapFor, dailySeedFor, dailyVehicleFor, sprintSeedFor } from "../sr
 import { GhostRecorder } from "../src/ghost/GhostSystem.ts";
 import { defaultSave, type SaveWriterManager } from "../src/storage.ts";
 import { MissionTracker } from "../src/missions.ts";
+import type { GameSave } from "../src/types.ts";
 
 type SaveSession = typeof import("../src/storage.ts");
 let sessionId = 0;
@@ -78,6 +79,79 @@ async function withMockStorage(storage: Storage, fn: (session: SaveSession) => v
   }
 }
 
+test("ruleset 5 fills absent garages and credits provable progress without rewriting old PBs", async () => {
+  const store = new MemoryStorage();
+  const old = { ruleset: 5, coins: 402, mapBests: { glacier: 500, alpine: 1200, canyon: 777 },
+    mapSprintBests: { summit: 51000, medley: 49000 }, selectedVehicle: "moto", unlockedVehicles: ["rally", "moto"],
+    upgrades: { moto: { engine: 8 } }, dailyDate: "2026-12-20", dailyBest: 725 };
+  store.setItem(SAVE_KEY, JSON.stringify(old));
+  await withMockStorage(store, session => {
+    const save = session.loadSave();
+    assert.deepEqual(session.getSaveReport().repairedFields, []);
+    assert.equal(session.getSaveReport().recordsReset, false);
+    assert.equal(store.writes, 1);
+    assert.equal(save.dailyBest, 725);
+    assert.deepEqual(save.mapBests, old.mapBests);
+    assert.deepEqual(save.mapSprintBests, old.mapSprintBests);
+    assert.equal(save.totalDistance, 2477);
+    assert.equal(save.sprintFinishes, 2);
+    assert.equal(save.upgrades.moto.engine, 8);
+    assert.deepEqual(save.unlockedParts, ["stock", "standard"]);
+    for (const id of ["glider", "crawler"] as const) {
+      assert.deepEqual(save.upgrades[id], session.defaultUpgradeLevels());
+      assert.deepEqual(save.equippedParts[id], { tire: "stock", mod: "standard" });
+    }
+    save.unlockedParts.push("studs");
+    save.equippedParts.moto.tire = "studs";
+    session.persistSave(save, true);
+    assert.deepEqual(session.loadSave(), save);
+    assert.equal(save.equippedParts.rally.tire, "stock");
+  });
+});
+
+test("v6.0 event scores survive roster expansion only on matching map and vehicle draws", async () => {
+  for (const [date, dailyBest, sprintBestMs] of [
+    ["2026-12-20", 725, 49000], // Historical boards.
+    ["2026-12-21", 0, 0],      // Both maps changed, same daily vehicle.
+    ["2027-01-30", 0, 49000],  // Only the sprint still draws summit / rally.
+    ["2027-02-17", 725, 0],    // Only the trial still draws summit / rally.
+  ] as const) {
+    const store = new MemoryStorage();
+    const old = { ruleset: 5, dailyDate: date, dailyBest: 725, dailyFirstClaimed: true,
+      sprintDate: date, sprintBestMs: 49000, sprintFirstClaimed: true,
+      mapBests: { alpine: 800 }, mapSprintBests: { medley: 49000 } };
+    store.setItem(SAVE_KEY, JSON.stringify(old));
+    await withMockStorage(store, session => {
+      const save = session.loadSave();
+      assert.equal(save.dailyBest, dailyBest, date);
+      assert.equal(save.sprintBestMs, sprintBestMs, date);
+      assert.equal(save.dailyFirstClaimed && save.sprintFirstClaimed, true);
+      assert.deepEqual(save.mapBests, old.mapBests);
+      assert.deepEqual(save.mapSprintBests, old.mapSprintBests);
+      assert.equal(session.getSaveReport().recordsReset, false);
+      save.dailyBest = 850;
+      save.sprintBestMs = 42000;
+      session.persistSave(save, true);
+      assert.deepEqual(session.loadSave(), save, "new event scores survive subsequent loads");
+    });
+  }
+});
+
+test("corrupt, cross-slot and unowned parts cannot silently grant equipment", async () => {
+  const store = new MemoryStorage();
+  store.setItem(SAVE_KEY, JSON.stringify({ ruleset: 5, unlockedParts: ["cage", "cage", "constructor"],
+    equippedParts: { rally: { tire: "cage", mod: "cage" }, moto: { mod: "wing" }, bad: {} }, totalDistance: -1 }));
+  await withMockStorage(store, session => {
+    const save = session.loadSave();
+    assert.deepEqual(save.unlockedParts, ["stock", "standard", "cage"]);
+    assert.deepEqual(save.equippedParts.rally, { tire: "stock", mod: "cage" });
+    assert.equal(save.equippedParts.moto.mod, "standard");
+    for (const key of ["totalDistance", "unlockedParts", "equippedParts.rally.tire", "equippedParts.moto.mod", "equippedParts.bad"]) {
+      assert.ok(session.getSaveReport().repairedFields.includes(key));
+    }
+  });
+});
+
 test("migrates v1 save into v2 with stock garage and career progress preserved", async () => {
   const store = new MemoryStorage();
   // A v1 save predates the current balance ruleset, so its fastest-ever
@@ -117,7 +191,7 @@ test("backs up and resets old records once while keeping the career and today's 
   old.completedMissions = 6;
   const record = (mode: "standard" | "daily", seed: number) => {
     const recorder = new GhostRecorder();
-    recorder.reset({ mode, mapId: seed ? dailyMapFor(seed) : "alpine", seed, dateKey: old.dailyDate, vehicleId: seed ? dailyVehicleFor(seed) : "rally" });
+    recorder.reset({ mode, mapId: seed ? dailyMapFor(seed, old.dailyDate) : "alpine", seed, dateKey: old.dailyDate, vehicleId: seed ? dailyVehicleFor(seed, old.dailyDate) : "rally" });
     recorder.tick(0, 6, -0.8, 0);
     recorder.tick(0.15, 12, -0.8, 0);
     return recorder.finish(6, 12, -0.8, 0)!;
@@ -304,12 +378,12 @@ test("rejects stale ghosts whose distance exceeds saved best or dailyBest", asyn
   const buildGhost = (
     mode: "standard" | "daily",
     seed: number,
-    vehicleId: "rally" | "moto" | "truck",
+    vehicleId: GameSave["selectedVehicle"],
     distance: number,
     dateKey?: string,
   ) => {
     const rec = new GhostRecorder();
-    rec.reset({ mode, mapId: seed ? dailyMapFor(seed) : "alpine", seed, dateKey, vehicleId });
+    rec.reset({ mode, mapId: seed ? dailyMapFor(seed, dateKey) : "alpine", seed, dateKey, vehicleId });
     for (let i = 0; i <= 10; i++) {
       rec.tick(0.15, 6 + (distance * i) / 10, 0, 0);
     }
@@ -318,7 +392,7 @@ test("rejects stale ghosts whose distance exceeds saved best or dailyBest", asyn
 
   const dailyDate = "2026-11-18";
   const dailySeed = dailySeedFor(dailyDate);
-  const dailyVehicle = dailyVehicleFor(dailySeed);
+  const dailyVehicle = dailyVehicleFor(dailySeed, dailyDate);
 
   const inconsistent = new MemoryStorage();
   inconsistent.setItem(
@@ -612,7 +686,7 @@ test("invalid controls and inconsistent sprint ghosts never overwrite legitimate
   const sprintDate = "2026-12-18";
   const seed = sprintSeedFor(sprintDate);
   const rec = new GhostRecorder();
-  rec.reset({ mode: "sprint", mapId: dailyMapFor(seed), seed, dateKey: sprintDate, vehicleId: dailyVehicleFor(seed) });
+  rec.reset({ mode: "sprint", mapId: dailyMapFor(seed, sprintDate), seed, dateKey: sprintDate, vehicleId: dailyVehicleFor(seed, sprintDate) });
   for (let i = 0; i < 300; i++) rec.tick(0.15, 6 + 800 * i / 299, -0.8, 0);
   const sprintGhost = rec.finish(800, 806, -0.8, 0)!;
   for (const ms of [44000, 45000, 46000]) {

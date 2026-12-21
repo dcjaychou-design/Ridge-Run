@@ -45,7 +45,7 @@ test("dailySeedFor and dailyVehicleFor are deterministic and non-zero", () => {
   assert.equal(s1, s2);
   assert.notEqual(s1, 0);
   assert.notEqual(s1, s3);
-  assert.ok(VEHICLE_ORDER.includes(dailyVehicleFor(s1)));
+  assert.ok(VEHICLE_ORDER.includes(dailyVehicleFor(s1, "2026-11-15")));
   assert.deepEqual(fairUpgrades(), {
     engine: 5,
     suspension: 5,
@@ -200,23 +200,59 @@ test("all six mission templates scale targets and rewards across three tiers", (
   assert.match(missionDetail(summitStage), /1500m/);
 });
 
-test("daily and sprint seeds cover all six courses with one medley slot and two per theme", () => {
-  const rotation = Array.from({ length: 11 }, (_, i) => dailyMapFor(i + 1));
+test("v6.0 daily and sprint seeds keep their exact six-map rotation and direct vehicle draw", () => {
+  const rotation = Array.from({ length: 11 }, (_, i) => dailyMapFor(i + 1, "2026-12-20"));
   assert.deepEqual(rotation.slice().sort(), ["alpine", "alpine", "canyon", "canyon", "cavern", "cavern", "glacier", "glacier", "medley", "summit", "summit"]);
   for (const seedFor of [dailySeedFor, sprintSeedFor]) {
     const seen = new Set();
     for (let day = 1; day <= 180; day++) {
       const date = utcDateKey(new Date(Date.UTC(2026, 0, day)));
-      const id = dailyMapFor(seedFor(date), date);
-      assert.equal(id, dailyMapFor(seedFor(date), date));
+      const seed = seedFor(date);
+      const id = dailyMapFor(seed, date);
+      assert.equal(id, rotation[(seed - 1) % 11]);
+      assert.equal(dailyVehicleFor(seed, date), ["rally", "moto", "truck"][seed % 3]);
       seen.add(id);
     }
     assert.equal(seen.size, 6);
   }
 });
 
+test("v6.1 keeps half-weight medley while drawing every vehicle on every official course", () => {
+  const date = "2026-12-21";
+  const era = dailyRosterForDate(date);
+  assert.equal(era.effectiveFrom, date);
+  assert.deepEqual(era.maps, ["alpine", "glacier", "canyon", "summit", "medley", "cavern", "fjord", "trestle"]);
+  assert.deepEqual(era.vehicles, ["rally", "moto", "truck", "glider", "crawler"]);
+  const weights = new Map<string, number>();
+  for (let seed = 1; seed <= 75; seed++) {
+    const map = dailyMapFor(seed, date);
+    const vehicle = dailyVehicleFor(seed, date);
+    assert.equal(vehicle, era.vehicles[Math.floor(seed / 15) % 5]);
+    const key = `${map}/${vehicle}`;
+    weights.set(key, (weights.get(key) ?? 0) + 1);
+  }
+  for (const map of era.maps) {
+    for (const vehicle of era.vehicles) {
+      assert.equal(weights.get(`${map}/${vehicle}`), map === "medley" ? 1 : 2);
+    }
+  }
+  for (const seedFor of [dailySeedFor, sprintSeedFor]) {
+    const seen = new Set<string>();
+    for (let day = 0; day < 365; day++) {
+      const key = utcDateKey(new Date(Date.UTC(2026, 11, 21 + day)));
+      const seed = seedFor(key);
+      seen.add(`${dailyMapFor(seed, key)}/${dailyVehicleFor(seed, key)}`);
+    }
+    assert.deepEqual(seen, new Set(weights.keys()));
+  }
+});
+
 test("dated daily roster eras freeze historical courses and vehicles across future expansions", () => {
-  assert.ok(DAILY_ROSTER_ERAS.length >= 1);
+  assert.deepEqual(DAILY_ROSTER_ERAS[0], {
+    effectiveFrom: "0000-01-01",
+    maps: ["alpine", "glacier", "canyon", "summit", "medley", "cavern"],
+    vehicles: ["rally", "moto", "truck"],
+  });
   for (let i = 1; i < DAILY_ROSTER_ERAS.length; i++) {
     assert.ok(DAILY_ROSTER_ERAS[i]!.effectiveFrom > DAILY_ROSTER_ERAS[i - 1]!.effectiveFrom);
   }
@@ -227,20 +263,21 @@ test("dated daily roster eras freeze historical courses and vehicles across futu
   const expanded: readonly DailyRosterEra[] = [
     ...DAILY_ROSTER_ERAS,
     {
-      effectiveFrom: "2027-01-01",
+      effectiveFrom: "2099-01-01",
       maps: ["alpine", "glacier", "canyon"],
       vehicles: ["rally", "moto"],
     },
   ];
   const oldDate = "2026-12-20";
-  const newDate = "2027-01-01";
+  const newDate = "2099-01-01";
+  const future = expanded.at(-1)!;
   const oldSeed = dailySeedFor(oldDate);
   const newSeed = dailySeedFor(newDate);
   assert.equal(dailyRosterForDate(oldDate, expanded), DAILY_ROSTER_ERAS[0]);
-  assert.equal(dailyRosterForDate(newDate, expanded), expanded[1]);
-  assert.equal(dailyRosterForDate(undefined, expanded), expanded[1]);
+  assert.equal(dailyRosterForDate(newDate, expanded), future);
+  assert.equal(dailyRosterForDate(undefined, expanded), future);
   assert.equal(dailyMapFor(oldSeed, oldDate, expanded), dailyMapFor(oldSeed, oldDate));
   assert.equal(dailyVehicleFor(oldSeed, oldDate, expanded), dailyVehicleFor(oldSeed, oldDate));
-  assert.ok(expanded[1]!.maps.includes(dailyMapFor(newSeed, newDate, expanded)));
-  assert.ok(expanded[1]!.vehicles.includes(dailyVehicleFor(newSeed, newDate, expanded)));
+  assert.ok(future.maps.includes(dailyMapFor(newSeed, newDate, expanded)));
+  assert.ok(future.vehicles.includes(dailyVehicleFor(newSeed, newDate, expanded)));
 });

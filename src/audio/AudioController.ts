@@ -16,6 +16,8 @@ const ENGINE = {
   rally: { pitch: 1, brightness: 1, shaft: 0.32 },
   moto: { pitch: 1.32, brightness: 1.24, shaft: 0.19 },
   truck: { pitch: 0.74, brightness: 0.75, shaft: 0.5 },
+  glider: { pitch: 1.15, brightness: 1.32, shaft: 0.21 },
+  crawler: { pitch: 0.61, brightness: 0.86, shaft: 0.66 },
 };
 // Acoustic shift points relative to rated cruise speed, not solver gears.
 const GEARS = [0.3, 0.54, 0.79, 1.06, 1.47];
@@ -30,6 +32,8 @@ const RIDGE = {
   canyon: { hz: 295, gain: 0.021 },
   summit: { hz: 720, gain: 0.022 },
   cavern: { hz: 165, gain: 0.024 },
+  fjord: { hz: 810, gain: 0.028 },
+  trestle: { hz: 410, gain: 0.019 },
 };
 const COINS = [784, 880, 988, 1175, 1319];
 const MASTER = 0.74;

@@ -31,13 +31,13 @@ test("RunState resolves configs, builds multi-ghost entries, and snapshots sprin
 
   const daily = resolveRunConfig(save, "daily");
   assert.equal(daily.seed, dailySeedFor("2026-12-18"));
-  assert.equal(daily.mapId, dailyMapFor(daily.seed));
-  assert.equal(daily.vehicleId, dailyVehicleFor(daily.seed));
+  assert.equal(daily.mapId, dailyMapFor(daily.seed, daily.dateKey));
+  assert.equal(daily.vehicleId, dailyVehicleFor(daily.seed, daily.dateKey));
   assert.equal(daily.upgrades.engine, 5);
 
   const sprint = resolveRunConfig(save, "sprint");
   assert.equal(sprint.seed, sprintSeedFor("2026-12-18"));
-  assert.equal(sprint.mapId, dailyMapFor(sprint.seed));
+  assert.equal(sprint.mapId, dailyMapFor(sprint.seed, sprint.dateKey));
   assert.equal(sprint.sprintDistance, SPRINT_DISTANCE);
   assert.equal(sprint.recordMode, "sprint");
 
@@ -139,7 +139,9 @@ test("standard PB, rival route and garage mileage use different scopes", () => {
   assert.ok(selected.ghosts[0]!.frames.length <= 240 * 3);
   assert.equal(settleMapBest(save, "medley", 450.99, null), false);
   assert.equal(settleMapBest(save, "medley", 1000, null), true);
-  assert.equal(save.unlockedMaps.length, 6);
+  assert.deepEqual(save.unlockedMaps, MAP_ORDER.filter(id => id !== "trestle"));
+  assert.equal(settleMapBest(save, "medley", 1100, null), true);
+  assert.deepEqual(save.unlockedMaps, MAP_ORDER);
   assert.equal(save.mapGhosts.medley, undefined);
   assert.equal(save.mapBests.alpine, 200);
 });

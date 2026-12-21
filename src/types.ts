@@ -1,6 +1,13 @@
 /* Shared domain types for Ridge Run. */
 
-export type VehicleId = "rally" | "moto" | "truck";
+export type VehicleId = "rally" | "moto" | "truck" | "glider" | "crawler";
+export type TireId = "stock" | "studs" | "mud" | "slick";
+export type ModId = "standard" | "cage" | "wing" | "tank" | "turbo";
+export type PartId = TireId | ModId;
+export interface EquippedParts {
+  tire: TireId;
+  mod: ModId;
+}
 
 export type UpgradeKey = "engine" | "suspension" | "tires" | "fuel";
 
@@ -96,6 +103,10 @@ export interface GameSave {
   selectedVehicle: VehicleId;
   unlockedVehicles: VehicleId[];
   upgrades: Record<VehicleId, UpgradeLevels>;
+  unlockedParts: PartId[];
+  equippedParts: Record<VehicleId, EquippedParts>;
+  totalDistance: number;
+  sprintFinishes: number;
   selectedMap: MapId;
   unlockedMaps: MapId[];
   mapBests: Partial<Record<MapId, number>>;
@@ -329,7 +340,7 @@ export type ParticleType =
   | "debris";
 
 /* ---------- biomes / surface hazards ---------- */
-export type BiomeId = "alpine" | "glacier" | "canyon" | "summit" | "cavern";
+export type BiomeId = "alpine" | "glacier" | "canyon" | "summit" | "cavern" | "fjord" | "trestle";
 export type MapId = BiomeId | "medley";
 export type SurfaceKind = "ground" | "ice" | "mud";
 export type DetailStyle = "pine" | "snow" | "rock" | "aurora";
