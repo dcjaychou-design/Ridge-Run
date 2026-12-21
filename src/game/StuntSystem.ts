@@ -10,6 +10,7 @@ import {
   LOW_FUEL_RATIO,
   MAGNET_DURATION,
   MAGNET_MAX_TIME,
+  MAGNET_RADIUS,
   MAX_LINEAR_SPEED,
   MAX_VERTICAL_SPEED,
   NITRO_MAX_SPEED,
@@ -26,6 +27,7 @@ import { updateWorldItems } from "../items";
 import { contactSlope, contactY, heightBelow } from "../physics/crossings";
 import { fuelAfterLanding } from "../physics/fuel";
 import { isWheelie, pitchError } from "../physics/landing";
+import { DEFAULT_MUTATORS, type RunMutators } from "../physics/mutators";
 import { flipCharge, nitroCapacity, perfectAngleFor, perfectImpulseFor, stuntCharge } from "../physics/parts";
 import type { TrackProp } from "../physics/trackProps";
 import type { ParticleSystem } from "../render/ParticleSystem";
@@ -49,6 +51,8 @@ export interface StuntDeps {
   car: CarState;
   getVehicleId: () => VehicleId;
   getStats: () => VehicleStats;
+  getMutators?: () => Readonly<RunMutators>;
+  onGatePass?: () => void;
   audio: AudioController;
   hud: HudController;
   particles: ParticleSystem;
@@ -90,27 +94,38 @@ export class StuntSystem {
     hud.bumpCoins();
   }
 
+  private mutators(): Readonly<RunMutators> {
+    return this.deps.getMutators?.() ?? DEFAULT_MUTATORS;
+  }
+
   readonly hitProp = (prop: TrackProp): void => {
     const { session, audio, particles, hud, addShake } = this.deps;
     const { x, y } = prop;
+    const mut = this.mutators();
     if (prop.kind === "gate") {
       const { jump } = session;
       const { mod } = this.deps.getStats().parts;
-      jump.nitroTime = Math.min(nitroCapacity(mod), jump.nitroTime + stuntCharge(GATE_NITRO_TIME, mod));
+      const cap = nitroCapacity(mod, mut);
+      jump.nitroTime = mut.gateResetNitro
+        ? cap
+        : Math.min(cap, jump.nitroTime + stuntCharge(GATE_NITRO_TIME, mod, mut));
       jump.flash = Math.max(jump.flash, 0.45);
       jump.flashColor = "#86fff3";
-      this.grantCoins(GATE_COINS);
+      const gateReward = Math.max(1, Math.round((GATE_COINS + mut.gateCoinBonus) * mut.coinMult));
+      this.grantCoins(gateReward);
+      this.deps.onGatePass?.();
       particles.spawnShockwave(x, y, jump.flashColor, 4.6);
       particles.spawnShockwave(x, y, "#ffe6a4", 2.9);
       audio.aerialGate();
-      hud.showToast(`高空穿环 +${GATE_COINS}`, `氮气充能 · ${jump.nitroTime.toFixed(1)}s`, "low");
+      hud.showToast(`高空穿环 +${gateReward}`, `氮气充能 · ${jump.nitroTime.toFixed(1)}s`, "low");
     } else if (prop.kind === "pad") {
       particles.spawnShockwave(x, y, "#92f6ed", 2.8);
       audio.boostPad();
     } else {
-      this.grantCoins(BARRIER_COINS);
+      const reward = Math.max(1, Math.round(BARRIER_COINS * mut.coinMult));
+      this.grantCoins(reward);
       particles.spawnDebris(x, y - 0.6, prop.material === "ice" ? "#a5ebff" : "#efa763");
-      particles.spawnCoinReward(x, y - 1, BARRIER_COINS);
+      particles.spawnCoinReward(x, y - 1, reward);
       addShake(0.15);
       audio.breakBarrier(prop.material === "ice");
     }
@@ -187,8 +202,10 @@ export class StuntSystem {
     const { session, car, particles, audio, addShake, getStats } = this.deps;
     const { jump } = session;
     const stats = getStats();
+    const mut = this.mutators();
     const vehicle = this.deps.getVehicleId();
     const { mod } = stats.parts;
+    const cap = nitroCapacity(mod, mut);
     const tier = jump.tier;
     const stage = tier ? JUMP_STAGES[(tier - 1) as number]! : null;
     const baseColor = stage ? stage.color : "#f0b15e";
@@ -224,7 +241,7 @@ export class StuntSystem {
     let recovered = 0;
     const landingY = contactY(car.x, session.props.bridges);
 
-    if (stage) reward += stage.reward;
+    if (stage) reward += Math.max(1, Math.round(stage.reward * mut.coinMult));
 
     if (!car.crashed) {
       const jumpScore = tier * 2;
@@ -233,14 +250,21 @@ export class StuntSystem {
         session.highestStunt = stage ? stage.title : "";
       }
 
-      if (flips > 0) {
-        const flipReward = FLIP_REWARD * flips;
+      if (flips > 0 && !mut.disableFlipReward) {
+        const flipReward = Math.max(1, Math.round(FLIP_REWARD * flips * mut.coinMult));
         reward += flipReward;
         session.runFlips += flips;
-        jump.nitroTime = Math.min(
-          nitroCapacity(mod),
-          jump.nitroTime + flipCharge(flips, vehicle, mod),
-        );
+        jump.nitroTime = mut.multiFlipFullNitro && flips >= 2
+          ? cap
+          : Math.min(cap, jump.nitroTime + flipCharge(flips, vehicle, mod, mut));
+        if (mut.flipFuelRebate > 0 && session.fuel > 0) {
+          const nextFuel = Math.min(stats.fuelCapacity, session.fuel + mut.flipFuelRebate * flips);
+          recovered += nextFuel - session.fuel;
+          session.fuel = nextFuel;
+          if (session.fuel / stats.fuelCapacity > LOW_FUEL_RATIO) {
+            session.lowFuelWarned = false;
+          }
+        }
         const direction = airRotation > 0 ? "前空翻" : "后空翻";
         const stuntScore = flips * 8 + tier;
         if (stuntScore > session.highestStuntScore) {
@@ -258,7 +282,7 @@ export class StuntSystem {
       const slopeAngle = Math.atan(slope);
       const angleDiff = Math.abs(pitchError(car.angle, slopeAngle));
       if (duration >= PERFECT_MIN_AIR) {
-        if (angleDiff < perfectAngleFor(vehicle)) {
+        if (angleDiff < perfectAngleFor(vehicle, mut)) {
           perfectLanded = true;
           jump.perfectCombo = Math.min(
             PERFECT_MAX_COMBO,
@@ -266,13 +290,13 @@ export class StuntSystem {
           );
           session.perfectLandings += 1;
           session.bestCombo = Math.max(session.bestCombo, jump.perfectCombo);
-          const perfectReward = 5 * jump.perfectCombo;
+          const perfectReward = Math.max(1, Math.round(5 * jump.perfectCombo * mut.coinMult));
           reward += perfectReward;
           jump.nitroTime = Math.min(
-            nitroCapacity(mod),
-            jump.nitroTime + NITRO_PERFECT_TIME,
+            cap,
+            jump.nitroTime + NITRO_PERFECT_TIME * mut.nitroChargeMult,
           );
-          const impulseX = perfectImpulseFor(vehicle) / Math.sqrt(1 + slope * slope);
+          const impulseX = perfectImpulseFor(vehicle, mut) / Math.sqrt(1 + slope * slope);
           if (session.fuel > 0) {
             const speedCap = throttle
               ? Math.max(NITRO_MAX_SPEED, car.vx)
@@ -288,8 +312,9 @@ export class StuntSystem {
             session.fuel,
             stats.fuelCapacity,
             jump.perfectCombo,
+            mut,
           );
-          recovered = nextFuel - session.fuel;
+          recovered += nextFuel - session.fuel;
           session.fuel = nextFuel;
           if (session.fuel / stats.fuelCapacity > LOW_FUEL_RATIO) {
             session.lowFuelWarned = false;
@@ -352,12 +377,20 @@ export class StuntSystem {
   collectItem(item: Item): void {
     const { save, session, audio, particles, hud, addShake, getStats } = this.deps;
     const stats = getStats();
+    const mut = this.mutators();
     const { jump } = session;
     item.alive = false;
     if (item.type === "coin") {
-      session.runCoins++;
+      const value = Math.max(1, Math.round(mut.coinMult));
+      session.runCoins += value;
       session.coinsCollected++;
-      save.coins++;
+      save.coins += value;
+      if (mut.magnetCoinNitro > 0 && (jump.magnetTime > 0 || mut.passiveMagnetRadius > 0)) {
+        jump.nitroTime = Math.min(
+          nitroCapacity(stats.parts.mod, mut),
+          jump.nitroTime + mut.magnetCoinNitro,
+        );
+      }
       persistSave(save);
       audio.coinPickup(session.runCoins);
       particles.spawnPickup(item.x, item.y, "#f4c76d");
@@ -366,7 +399,8 @@ export class StuntSystem {
     }
     if (item.type === "fuel") {
       const before = session.fuel;
-      session.fuel = Math.min(stats.fuelCapacity, session.fuel + FUEL_PICKUP_AMOUNT);
+      const amount = Math.max(10, FUEL_PICKUP_AMOUNT + mut.fuelPickupBonus);
+      session.fuel = Math.min(stats.fuelCapacity, session.fuel + amount);
       session.emptyTimer = 0;
       session.emptySlowTimer = 0;
       session.emptyWarned = false;
@@ -380,8 +414,8 @@ export class StuntSystem {
     }
     if (item.type === "nitro") {
       jump.nitroTime = Math.min(
-        nitroCapacity(stats.parts.mod),
-        jump.nitroTime + NITRO_PICKUP_TIME,
+        nitroCapacity(stats.parts.mod, mut),
+        jump.nitroTime + NITRO_PICKUP_TIME * mut.nitroChargeMult,
       );
       audio.nitro();
       particles.spawnPickup(item.x, item.y, "#89d8c8");
@@ -404,12 +438,18 @@ export class StuntSystem {
 
   updateItems(dt: number): void {
     const { session, car } = this.deps;
+    const mut = this.mutators();
+    const active = (session.jump.magnetTime > 0 || mut.passiveMagnetRadius > 0) && !car.crashed;
+    const radius = session.jump.magnetTime > 0
+      ? Math.max(MAGNET_RADIUS, mut.passiveMagnetRadius)
+      : mut.passiveMagnetRadius;
     updateWorldItems(
       session.items,
       car,
-      session.jump.magnetTime > 0 && !car.crashed,
+      active,
       dt,
       (item) => this.collectItem(item),
+      radius,
     );
   }
 

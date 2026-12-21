@@ -2,18 +2,30 @@ import { RESCUE_FUEL_COST, START_X } from "../constants";
 import { slopeAt } from "./terrain";
 
 export interface RescueState {
-  /** The run has already spent its single rollover rescue. */
+  /** The run has already spent its single rollover rescue (legacy boolean). */
   used: boolean;
+  /** Number of rescues already consumed in this run (for extra-rescue mutators). */
+  usedCount?: number;
+  /** Maximum rescues allowed (default 1). */
+  maxRescues?: number;
+  /** True when rescue costs 0 fuel. */
+  free?: boolean;
+  /** True when rescues are disabled (strict no-crash trials). */
+  disabled?: boolean;
   fuel: number;
 }
 
 /**
- * A run gets exactly one rollover rescue, and only while the tank can pay for
- * it. Keeping the decision pure makes the "second rollover ends the run" and
- * "too dry to rescue" rules directly testable.
+ * A run gets one rollover rescue by default (or 1 + extraRescues with mutators),
+ * and only while the tank can pay for it (unless freeRescue is active).
  */
 export function canRescue(state: RescueState): boolean {
-  return !state.used && state.fuel > RESCUE_FUEL_COST;
+  if (state.disabled) return false;
+  const max = state.maxRescues ?? 1;
+  const used = state.usedCount ?? (state.used ? 1 : 0);
+  if (used >= max) return false;
+  if (state.free) return state.fuel > 0;
+  return state.fuel > RESCUE_FUEL_COST;
 }
 
 /** Prefer a gentler spot a short distance behind the car. */

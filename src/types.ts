@@ -6,6 +6,8 @@ export type VehicleId = "rally" | "moto" | "truck" | "glider" | "crawler";
 export type TireId = "stock" | "studs" | "mud" | "slick";
 export type ModId = "standard" | "cage" | "wing" | "tank" | "turbo";
 export type PartId = TireId | ModId;
+export type LiveryId = "factory" | "rescue" | "carbon" | "ace";
+export type MedalTier = "bronze" | "silver" | "gold" | "ace";
 export interface EquippedParts {
   tire: TireId;
   mod: ModId;
@@ -26,7 +28,7 @@ export interface UpgradeLevels {
   fuel: number;
 }
 
-export type RunMode = "standard" | "daily" | "sprint" | "challenge";
+export type RunMode = "standard" | "daily" | "sprint" | "challenge" | "trial" | "roguelite" | "chase";
 
 export type GhostMode = "standard" | "daily" | "sprint";
 
@@ -107,6 +109,9 @@ export interface GameSave {
   upgrades: Record<VehicleId, UpgradeLevels>;
   unlockedParts: PartId[];
   equippedParts: Record<VehicleId, EquippedParts>;
+  unlockedLiveries: Record<VehicleId, LiveryId[]>;
+  equippedLivery: Record<VehicleId, LiveryId>;
+  trialMedals: Record<string, MedalTier>;
   totalDistance: number;
   sprintFinishes: number;
   selectedMap: MapId;
@@ -114,6 +119,8 @@ export interface GameSave {
   mapBests: Partial<Record<MapId, number>>;
   mapGhosts: Partial<Record<MapId, GhostRecord>>;
   mapSprintBests: Partial<Record<MapId, number>>;
+  mapRogueliteBests: Partial<Record<MapId, number>>;
+  mapChaseBests: Partial<Record<MapId, number>>;
   autoNitroAssist: boolean;
   /** Optional custom mobile boost-button offset above the right pedal (px). */
   boostPos?: BoostPosition;
@@ -221,6 +228,8 @@ export interface PhysicsModifiers {
   /** Fixed-step race clock and per-run damage shared with track rendering. */
   runTime?: number;
   bridges?: BridgeState;
+  /** Active rule/physics mutators (roguelite cards, trial constraints, future workshop). */
+  mutators?: Readonly<import("./physics/mutators").RunMutators>;
 }
 
 export interface BodyImpact {
@@ -477,9 +486,17 @@ export interface HudSnapshot {
   sprintTimeMs?: number;
   /** Target sprint distance in metres (0 for endless runs). */
   sprintTargetDistance?: number;
+  /** Optional trial objective readout shown under the distance block. */
+  trialObjective?: string;
+  /** Storm chase gap in metres (undefined outside storm runs). */
+  stormGap?: number;
+  /** Storm engulf progress [0, 1] when engulfed. */
+  stormEngulf?: number;
+  /** Number of roguelite draft cards collected in the current expedition. */
+  rogueliteCards?: number;
 }
 
-export type RunEndReason = "fuel" | "crash" | "finish";
+export type RunEndReason = "fuel" | "crash" | "finish" | "storm";
 
 /* ---------- pit bulletin / changelog ---------- */
 export type NoticeCategory = "update" | "bulletin";
@@ -535,6 +552,19 @@ export interface RunResult {
   packTotal?: number;
   /** Maps newly unlocked via mileage on this run. */
   unlockedMaps?: MapId[];
+  /** License trial settlement metadata when mode === "trial". */
+  trialId?: string;
+  trialName?: string;
+  trialMedal?: MedalTier | null;
+  trialBestMedal?: MedalTier | null;
+  trialImproved?: boolean;
+  trialMetricLabel?: string;
+  trialFailNote?: string;
+  trialHasNext?: boolean;
+  /** Roguelite card count collected during the expedition. */
+  rogueliteCardNames?: string[];
+  /** Newly unlocked honor liveries earned from this run. */
+  unlockedLiveries?: string[];
 }
 
 export type GameState = "intro" | "playing" | "paused" | "over";

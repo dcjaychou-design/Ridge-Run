@@ -54,6 +54,7 @@ import {
   heightBelow, newBridgeState, stepBridge, windAt, type Bridge, type BridgeState,
 } from "./crossings";
 import { isWheelie } from "./landing";
+import { DEFAULT_MUTATORS } from "./mutators";
 import { contactGrip, driveFactor, rollingFactor } from "./parts";
 import { ceilingAt, getWorldMap, heightAt, slopeAt } from "./terrain";
 import { getLiveTuning } from "./tuning";
@@ -361,6 +362,7 @@ export class VehiclePhysics {
     }
 
     const tuning = getLiveTuning();
+    const mut = modifiers.mutators ?? DEFAULT_MUTATORS;
     const { tire, mod } = stats.parts;
     const massFactor = mod === "cage" ? CAGE_MASS_FACTOR : 1;
     const mass = config.mass * massFactor;
@@ -373,7 +375,7 @@ export class VehiclePhysics {
     let bridgeWheels = 0, bridgeLoad = 0;
     // As with drive bias, read the last settled contact set before overwriting it.
     const wheelieAssist = config.id === "moto" && wasWheelGrounded && isWheelie(car, contactSlope(car.x, bridges));
-    const gravity = tuning.gravity;
+    const gravity = tuning.gravity * mut.gravityMult;
     let ax = 0;
     let ay = gravity;
     let alpha = 0;
@@ -423,10 +425,10 @@ export class VehiclePhysics {
           bridgeLoad += share;
         }
         const surface = onDeck ? GROUND_SURFACE : surfaceAt(wx, stats.gripFactor);
-        const rollingScale = rollingFactor(surface.kind, config.id, tire);
+        const rollingScale = rollingFactor(surface.kind, config.id, tire) * mut.rollingDragMult;
         const compression = Math.min(pen, SUSPENSION_TRAVEL);
         const bump = Math.max(0, pen - SUSPENSION_TRAVEL * 0.55);
-        const spring = SPRING * stats.springFactor * tuning.springMult * compression + BUMP_STOP * bump;
+        const spring = SPRING * stats.springFactor * tuning.springMult * mut.suspensionMult * compression + BUMP_STOP * bump;
         const damping = DAMPER * stats.damperFactor * tuning.damperMult * (vn > 0 ? REBOUND_DAMPING : 1);
         const fn = clamp(spring - damping * vn, 0, SPRING_FORCE_CAP);
         support += fn;
@@ -442,13 +444,14 @@ export class VehiclePhysics {
             config.topSpeed *
             stats.topSpeedFactor *
             tuning.topSpeedMult *
+            mut.topSpeedMult *
             (boosting ? NITRO_SPEED_MULT : 1);
           const driveGain = clamp(
             (driveLimit * 1.08 - vt) / (driveLimit * 0.43),
             0,
             1,
           );
-          const boost = boosting ? NITRO_THRUST : 1;
+          const boost = boosting ? NITRO_THRUST * mut.nitroThrustMult : 1;
           const gear = 1 + LOW_GEAR_GAIN * (1 - smoothstep(4, 15, vt));
           const loadShare = totalTravel > 0 ? car.wheelCompression[i]! / totalTravel : share;
           const driveShare = share * (1 - LOAD_BIAS) + loadShare * LOAD_BIAS;
@@ -457,6 +460,7 @@ export class VehiclePhysics {
             driveFactor(stats, surface.kind) *
             (wheelieAssist && i === 0 ? MOTO_WHEELIE_DRIVE : 1) *
             tuning.engineMult *
+            mut.engineMult *
             driveShare *
             boost *
             driveGain *
@@ -492,7 +496,7 @@ export class VehiclePhysics {
           ft -= Math.sign(vt) * mass * Math.min(decel, stopDecel) * share;
         }
         const grip = contactGrip(surface.grip, surface.kind, config.id, tire);
-        const traction = fn * 1.32 * stats.gripFactor * grip;
+        const traction = fn * 1.32 * stats.gripFactor * grip * mut.gripMult;
         const slip = throttle && ft > 0 ? Math.max(0, 1 - traction / ft) : 0;
         ft = clamp(ft, -traction, traction);
         ax += (tx * ft) / mass;
@@ -514,7 +518,7 @@ export class VehiclePhysics {
       }
     }
 
-    if (bridge) stepBridge(bridge, bridges, bridgeWheels, bridgeLoad, car.x, car.vx, mass, dt);
+    if (bridge) stepBridge(bridge, bridges, bridgeWheels, bridgeLoad, car.x, car.vx, mass, dt, mut.bridgeSafeLoad);
 
     // Soft chassis probes: rear bumper, belly and front bumper are a second
     // line of defence so sharp crests cannot clip straight through the body.
@@ -563,7 +567,10 @@ export class VehiclePhysics {
 
     const wheelGrounded = car.contactCount > 0;
     const grounded = wheelGrounded || bodyContact;
-    const wind = windAt(car.x, modifiers.runTime ?? 0) * (grounded ? WIND_GROUND_WEIGHT : 1);
+    if (!grounded && mut.airGravityMult !== 1) {
+      ay += gravity * (mut.airGravityMult - 1);
+    }
+    const wind = windAt(car.x, modifiers.runTime ?? 0) * mut.windMult * (grounded ? WIND_GROUND_WEIGHT : 1);
     ax += wind;
     alpha += wind * WIND_PITCH_FACTOR;
 
@@ -600,7 +607,7 @@ export class VehiclePhysics {
           ? lerp(0.15, 1.9, highJump)
           : lerp(AIR_CONTROL_GAIN, 1.9, counter ? 0 : highJump);
         const torque = input.canDrive
-          ? config.rotTorque * tuning.airControlMult * gain * (counter ? 1.25 : 1)
+          ? config.rotTorque * tuning.airControlMult * mut.airTorqueMult * gain * (counter ? 1.25 : 1)
           : 0.95;
         const turnFactor = mod === "wing" ? WING_TURN_FACTOR : mod === "tank" ? TANK_TURN_FACTOR : 1;
         alpha += pitch * torque * turnFactor;
@@ -610,7 +617,8 @@ export class VehiclePhysics {
       this.carriedThrottle = throttle;
       alpha -= car.omega * GROUND_DAMPING;
       if (wheelieAssist) alpha -= car.omega * MOTO_WHEELIE_DAMPING;
-      if (mod === "wing") ay += WING_DOWNFORCE * smoothstep(8, 22, Math.abs(car.vx));
+      const downforce = (mod === "wing" ? WING_DOWNFORCE : 0) + mut.downforceBonus;
+      if (downforce > 0) ay += downforce * smoothstep(8, 22, Math.abs(car.vx));
     }
 
     // The wing is mechanical: it needs neither nitro nor throttle, and folding it
@@ -620,7 +628,7 @@ export class VehiclePhysics {
     if (!grounded) {
       if (gliding) ay -= GLIDE_MAX_LIFT * smoothstep(0, GLIDE_FULL_SPEED, Math.abs(car.vx));
       const lift = updraftAt(car.x);
-      if (lift > 0) ay -= UPDRAFT_LIFT * lift * (gliding ? GLIDE_UPDRAFT_FACTOR : 1);
+      if (lift > 0) ay -= UPDRAFT_LIFT * lift * mut.updraftMult * (gliding ? GLIDE_UPDRAFT_FACTOR : 1);
     }
 
     // Real aerodynamic drag slows overspeed naturally on ground and in mid-air

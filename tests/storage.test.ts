@@ -716,3 +716,66 @@ test("invalid controls and inconsistent sprint ghosts never overwrite legitimate
     });
   }
 });
+
+test("v6.2 expansion keeps ruleset 5 progress intact and repairs invalid trials, liveries and mode bests", async () => {
+  const store = new MemoryStorage();
+  // A v6.1 save without v6.2 fields loads cleanly with zero repairedFields and preserves all records.
+  const v61 = {
+    ruleset: CURRENT_RULESET,
+    coins: 720,
+    mapBests: { alpine: 680, glacier: 520 },
+    mapSprintBests: { alpine: 42100 },
+    unlockedParts: ["stock", "standard", "studs"],
+    equippedParts: { rally: { tire: "studs", mod: "standard" } },
+  };
+  store.setItem(SAVE_KEY, JSON.stringify(v61));
+  await withMockStorage(store, (session) => {
+    const save = session.loadSave();
+    assert.deepEqual(session.getSaveReport().repairedFields, []);
+    assert.equal(session.getSaveReport().recordsReset, false);
+    assert.deepEqual(save.mapBests, { alpine: 680, glacier: 520 });
+    assert.deepEqual(save.trialMedals, {});
+    assert.deepEqual(save.mapRogueliteBests, {});
+    assert.deepEqual(save.mapChaseBests, {});
+    // Alpine 680m >= 600m unlocks rally rescue livery, Glacier 520m >= 500m unlocks crawler rescue livery.
+    assert.ok(save.unlockedLiveries.rally.includes("rescue"));
+    assert.ok(save.unlockedLiveries.crawler.includes("rescue"));
+    assert.equal(save.equippedLivery.rally, "factory");
+  });
+
+  // Invalid trial keys/tiers, unowned liveries and bad roguelite/chase bests are safely repaired.
+  store.setItem(SAVE_KEY, JSON.stringify({
+    ...defaultSave(),
+    trialMedals: { "C-01": "gold", "S-06": "ace", "Z-99": "gold", "C-02": "diamond" },
+    unlockedLiveries: { rally: ["factory", "carbon", "neon"], fake: ["ace"] },
+    equippedLivery: { rally: "carbon", moto: "ace", bad: "factory" },
+    mapRogueliteBests: { alpine: 1450, bogus: 999, glacier: -5 },
+    mapChaseBests: { fjord: 920, cavern: "NaN" },
+  }));
+  await withMockStorage(store, (session) => {
+    const save = session.loadSave();
+    const repaired = session.getSaveReport().repairedFields;
+    assert.deepEqual(save.trialMedals, { "C-01": "gold", "S-06": "ace" });
+    assert.deepEqual(save.unlockedLiveries.rally, ["factory", "carbon"]);
+    assert.equal(save.equippedLivery.rally, "carbon");
+    assert.equal(save.equippedLivery.moto, "factory");
+    assert.deepEqual(save.mapRogueliteBests, { alpine: 1450 });
+    assert.deepEqual(save.mapChaseBests, { fjord: 920 });
+    // Roguelite and chase bests never inflate save.best or unlock standard maps.
+    assert.equal(save.best, 0);
+    assert.equal(save.unlockedMaps.includes("fjord"), false);
+    for (const field of [
+      "trialMedals.Z-99",
+      "trialMedals.C-02",
+      "unlockedLiveries.rally",
+      "unlockedLiveries.fake",
+      "equippedLivery.moto",
+      "equippedLivery.bad",
+      "mapRogueliteBests.bogus",
+      "mapRogueliteBests.glacier",
+      "mapChaseBests.cavern",
+    ]) {
+      assert.ok(repaired.includes(field), `Expected repaired field: ${field}`);
+    }
+  });
+});

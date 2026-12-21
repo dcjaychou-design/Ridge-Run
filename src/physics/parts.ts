@@ -5,6 +5,8 @@ import {
   STUD_ROLL_FACTOR, TANK_CAPACITY_BONUS, TRUCK_MUD_REDUCTION, TURBO_CHARGE_FACTOR,
   TURBO_NITRO_CAPACITY, deriveVehicleStats,
 } from "../constants";
+import { countTrialMedals } from "../liveries";
+import type { RunMutators } from "./mutators";
 import type {
   EquippedParts, GameSave, MapId, ModId, PartId, SurfaceKind, TireId, UpgradeLevels,
   VehicleId, VehicleStats,
@@ -30,7 +32,8 @@ export const PARTS: Record<PartId, PartDefinition> = {
   slick: { name: "竞速半热熔胎", effect: "干地推力 +8%、极速 +5%，冰泥抓地 −15%", cost: 450,
     unlock: { label: "冲刺完赛", target: 3, progress: s => s.sprintFinishes } },
   standard: { name: "轻量化标准件", effect: "无额外负重，保留原厂操控", cost: 0 },
-  cage: { name: "强化防滚架", effect: "每程首翻免费弹正，保留救援；车重 +10%", cost: 500 },
+  cage: { name: "强化防滚架", effect: "每程首翻免费弹正，保留救援；车重 +10%", cost: 500,
+    unlock: { label: "考核奖牌", target: 5, progress: s => countTrialMedals(s.trialMedals) } },
   wing: { name: "空气动力尾翼", effect: "高速增加下压力，空中转向 −14%", cost: 450,
     unlock: { label: "矿洞里程", target: 600, progress: s => s.mapBests.cavern ?? 0 } },
   tank: { name: "副油箱支架", effect: "油箱容量 +35，重心略高，空翻稍沉", cost: 400,
@@ -87,26 +90,26 @@ export function rollingFactor(kind: SurfaceKind, vehicle: VehicleId, tire: TireI
   return factor;
 }
 
-export function perfectAngleFor(vehicle?: VehicleId): number {
-  return PERFECT_ANGLE * (vehicle === "rally" ? RALLY_ANGLE_FACTOR : 1);
+export function perfectAngleFor(vehicle?: VehicleId, mutators?: Readonly<RunMutators>): number {
+  return PERFECT_ANGLE * (vehicle === "rally" ? RALLY_ANGLE_FACTOR : 1) * (mutators?.perfectAngleMult ?? 1);
 }
 
-export function perfectImpulseFor(vehicle: VehicleId): number {
-  return PERFECT_IMPULSE * (vehicle === "rally" ? RALLY_IMPULSE_FACTOR : 1);
+export function perfectImpulseFor(vehicle: VehicleId, mutators?: Readonly<RunMutators>): number {
+  return PERFECT_IMPULSE * (vehicle === "rally" ? RALLY_IMPULSE_FACTOR : 1) * (mutators?.perfectImpulseMult ?? 1);
 }
 
-export function nitroCapacity(mod: ModId): number {
-  return mod === "turbo" ? TURBO_NITRO_CAPACITY : MAX_NITRO_TIME;
+export function nitroCapacity(mod: ModId, mutators?: Readonly<RunMutators>): number {
+  return (mod === "turbo" ? TURBO_NITRO_CAPACITY : MAX_NITRO_TIME) + (mutators?.nitroCapacityBonus ?? 0);
 }
 
-export function stuntCharge(amount: number, mod: ModId): number {
-  return amount * (mod === "turbo" ? TURBO_CHARGE_FACTOR : 1);
+export function stuntCharge(amount: number, mod: ModId, mutators?: Readonly<RunMutators>): number {
+  return amount * (mod === "turbo" ? TURBO_CHARGE_FACTOR : 1) * (mutators?.nitroChargeMult ?? 1);
 }
 
 /** A successful landing grants the base charge once; only the bike adds a per-turn bonus. */
-export function flipCharge(flips: number, vehicle: VehicleId, mod: ModId): number {
+export function flipCharge(flips: number, vehicle: VehicleId, mod: ModId, mutators?: Readonly<RunMutators>): number {
   if (flips < 1) return 0;
-  return stuntCharge(NITRO_FLIP_TIME + (vehicle === "moto" ? MOTO_FLIP_BONUS * flips : 0), mod);
+  return stuntCharge(NITRO_FLIP_TIME + (vehicle === "moto" ? MOTO_FLIP_BONUS * flips : 0), mod, mutators);
 }
 
 export function isPartId(value: unknown): value is PartId {

@@ -8,6 +8,7 @@ import type { CarState, Item, Vec2, VehicleConfig } from "../types";
 import { clamp, lerp, mulberry32 } from "../utils";
 import { newBridgeState, type BridgeState } from "./crossings";
 import { MAP_ORDER, themeAtStage } from "./maps";
+import type { RunMutators } from "./mutators";
 import {
   createTerrainSampler, cycleBoostFor, getLayoutSeed, getWorldMap, getWorldSeed, heightAt, onWorldSeedChange,
   segmentKindAt, slopeAt, terrainDifficultyAt,
@@ -121,6 +122,7 @@ function hitsBarrier(car: CarState, config: VehicleConfig, prop: TrackProp): boo
 export function stepTrackProps(
   state: PropState, car: CarState, config: VehicleConfig, previous: Vec2,
   time: number, dt: number, onHit: (prop: TrackProp) => void,
+  mutators?: Readonly<RunMutators>,
 ): void {
   if (!(dt > 0) || car.crashed) return;
   let touching: number | null = null;
@@ -138,14 +140,21 @@ export function stepTrackProps(
       if (state.padContact === prop.id || time < state.padUntil) continue;
       state.padUntil = time + PAD_COOLDOWN;
       const slope = slopeAt(prop.x);
-      const dx = PAD_IMPULSE / Math.hypot(1, slope);
+      const impulse = PAD_IMPULSE * (mutators?.padImpulseMult ?? 1);
+      const dx = impulse / Math.hypot(1, slope);
       car.vx = clamp(car.vx + dx, -MAX_SOLVER_SPEED, MAX_SOLVER_SPEED);
       car.vy = clamp(car.vy + dx * slope, -MAX_VERTICAL_SPEED, MAX_VERTICAL_SPEED);
     } else {
       if (!hitsBarrier(car, config, prop)) continue;
-      const reinforced = config.id === "truck" || config.id === "crawler";
-      const drag = BARRIER_DRAG * (reinforced ? 1 - TRUCK_BARRIER_REDUCTION : 1);
-      car.vx = Math.sign(car.vx) * Math.max(0, Math.abs(car.vx) - drag);
+      const boost = mutators?.barrierBoost ?? 0;
+      if (boost > 0) {
+        const dir = car.vx >= 0 ? 1 : -1;
+        car.vx = clamp(car.vx + dir * boost, -MAX_SOLVER_SPEED, MAX_SOLVER_SPEED);
+      } else {
+        const reinforced = config.id === "truck" || config.id === "crawler";
+        const drag = BARRIER_DRAG * (reinforced ? 1 - TRUCK_BARRIER_REDUCTION : 1) * (mutators?.barrierDragMult ?? 1);
+        car.vx = Math.sign(car.vx) * Math.max(0, Math.abs(car.vx) - drag);
+      }
     }
     if (prop.kind !== "pad") state.spent.add(prop.id);
     onHit(prop);

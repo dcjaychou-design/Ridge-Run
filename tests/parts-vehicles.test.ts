@@ -20,6 +20,8 @@ import {
 } from "../src/physics/parts.ts";
 import { heightAt, segmentKindAt, setWorldSeed, slopeAt } from "../src/physics/terrain.ts";
 import { newPropState, stepTrackProps } from "../src/physics/trackProps.ts";
+import { equipLivery, isLiveryEarned, syncUnlockedLiveries } from "../src/liveries.ts";
+import { clampMutators, DEFAULT_MUTATORS, MUTATOR_BOUNDS } from "../src/physics/mutators.ts";
 import { defaultSave } from "../src/storage.ts";
 import type { ModId, TireId, VehicleId } from "../src/types.ts";
 
@@ -45,6 +47,44 @@ test("unlock once across vehicles, switch freely and keep each build independent
   assert.equal(save.equippedParts.moto.mod, "cage");
   assert.equal(save.equippedParts.rally.mod, "standard");
   assert.equal(save.unlockedParts.filter(id => id === "cage").length, 1);
+});
+
+test("roll cage unlocks free at 5 trial medals while keeping coin purchase, and liveries stay pure cosmetic", () => {
+  const save = defaultSave();
+  save.coins = 100;
+  save.trialMedals = { "C-01": "bronze", "C-02": "silver", "C-03": "gold", "C-04": "bronze" };
+  assert.equal(partCost(save, "cage"), 500);
+  save.trialMedals["C-05"] = "bronze";
+  assert.equal(partCost(save, "cage"), 0);
+  assert.equal(equipPart(save, "rally", "cage"), true);
+  assert.equal(save.coins, 100);
+  assert.equal(save.equippedParts.rally.mod, "cage");
+
+  // 4 medals unlocks rescue livery for every vehicle without charging coins.
+  assert.equal(isLiveryEarned(save, "rally", "rescue"), true);
+  assert.equal(isLiveryEarned(save, "rally", "ace"), false);
+  const unlocked = syncUnlockedLiveries(save);
+  assert.ok(unlocked.includes("冰川救援"));
+  assert.equal(equipLivery(save, "rally", "rescue"), true);
+  assert.equal(save.equippedLivery.rally, "rescue");
+  assert.equal(save.coins, 100);
+  // Cannot equip on a locked vehicle or equip an unowned livery.
+  assert.equal(equipLivery(save, "moto", "rescue"), false);
+  assert.equal(equipLivery(save, "rally", "ace"), false);
+
+  // Mutator clamping prevents extreme numeric overflow or NaN.
+  const clamped = clampMutators({
+    gravityMult: -5,
+    engineMult: 99,
+    fuelBurnMult: Number.NaN,
+    nitroThrustMult: 50,
+    extraRescues: 99,
+  });
+  assert.equal(clamped.gravityMult, MUTATOR_BOUNDS.gravityMult[0]);
+  assert.equal(clamped.engineMult, MUTATOR_BOUNDS.engineMult[1]);
+  assert.equal(clamped.fuelBurnMult, DEFAULT_MUTATORS.fuelBurnMult);
+  assert.equal(clamped.nitroThrustMult, MUTATOR_BOUNDS.nitroThrustMult[1]);
+  assert.equal(clamped.extraRescues, MUTATOR_BOUNDS.extraRescues[1]);
 });
 
 test("free unlocks require their own map, career or finish thresholds", () => {

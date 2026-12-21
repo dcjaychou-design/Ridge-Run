@@ -9,6 +9,7 @@ import {
   TURBO_BURN_FACTOR,
 } from "../constants";
 import type { DriveInput } from "../types";
+import type { RunMutators } from "./mutators";
 import { getLiveTuning } from "./tuning";
 
 export interface FuelLoad {
@@ -24,7 +25,7 @@ export interface FuelLoad {
  * coasting speed. Releasing the throttle downhill or in mid-air drops burn
  * down to idle; tank efficiency upgrades reduce the entire engine burn.
  */
-export function fuelBurnRate(load: FuelLoad, efficiency: number): number {
+export function fuelBurnRate(load: FuelLoad, efficiency: number, mutators?: Readonly<RunMutators>): number {
   let burn = FUEL_BURN_IDLE;
   if (load.throttle) {
     burn += FUEL_BURN_THROTTLE;
@@ -33,13 +34,20 @@ export function fuelBurnRate(load: FuelLoad, efficiency: number): number {
     burn += FUEL_BURN_REVERSE;
   }
   if (load.wheelieAssist) burn *= MOTO_WHEELIE_BURN;
-  return burn * Math.max(0.25, efficiency) * getLiveTuning().fuelBurnMult;
+  return burn * Math.max(0.25, efficiency) * getLiveTuning().fuelBurnMult * (mutators?.fuelBurnMult ?? 1);
 }
 
 /** A streak rewards precision, but a dry engine still needs a real fuel can. */
-export function fuelAfterLanding(fuel: number, capacity: number, combo: number): number {
-  return fuel > 0 && combo >= PERFECT_FUEL_COMBO
-    ? Math.min(capacity, fuel + PERFECT_FUEL_REBATE)
+export function fuelAfterLanding(
+  fuel: number,
+  capacity: number,
+  combo: number,
+  mutators?: Readonly<RunMutators>,
+): number {
+  const minCombo = mutators?.perfectFuelMinCombo ?? PERFECT_FUEL_COMBO;
+  const rebate = PERFECT_FUEL_REBATE + (mutators?.perfectFuelBonus ?? 0);
+  return fuel > 0 && combo >= minCombo
+    ? Math.min(capacity, fuel + rebate)
     : fuel;
 }
 
@@ -49,6 +57,12 @@ export function requestNitro(drive: DriveInput, seconds: number, boostHeld: bool
 }
 
 /** Spend only on the fixed steps that actually delivered boost, including touchdown. */
-export function remainingNitro(seconds: number, active: boolean, dt: number): number {
-  return active && dt > 0 ? Math.max(0, seconds - dt) : seconds;
+export function remainingNitro(
+  seconds: number,
+  active: boolean,
+  dt: number,
+  mutators?: Readonly<RunMutators>,
+): number {
+  const burnRate = mutators?.nitroBurnMult ?? 1;
+  return active && dt > 0 ? Math.max(0, seconds - dt * burnRate) : seconds;
 }

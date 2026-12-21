@@ -6,6 +6,7 @@ import {
   START_X,
 } from "./constants";
 import { ceilingAt, getLayoutSeed, heightAt, segmentKindAt, type TerrainSampler } from "./physics/terrain";
+import type { RunMutators } from "./physics/mutators";
 import type { CarState, Item } from "./types";
 import { mulberry32, TAU } from "./utils";
 
@@ -20,6 +21,7 @@ const liveTerrain = { heightAt, ceilingAt, segmentKindAt };
 export function generateChunkItems(
   chunk: number, items: Item[],
   terrain: Pick<TerrainSampler, "heightAt" | "ceilingAt" | "segmentKindAt"> = liveTerrain,
+  mutators?: Readonly<RunMutators>,
 ): void {
   const { heightAt, ceilingAt, segmentKindAt } = terrain;
   const rng = mulberry32(
@@ -64,7 +66,9 @@ export function generateChunkItems(
   // Fuel spawns on evenly spaced even chunks (2, 8, 14...) so it never lands inside
   // odd-chunk coin arcs. Clean, fast driving sustains multi-loop runs while missing
   // a barrel, stalling in mud, or spending a rescue creates real fuel pressure.
-  if (chunk >= 2 && chunk % FUEL_CHUNK_INTERVAL === 2) {
+  const disableFuel = mutators?.disableFuelSpawns === true;
+  const fuelStep = Math.max(4, FUEL_CHUNK_INTERVAL + (mutators?.fuelIntervalOffset ?? 0) * 2);
+  if (!disableFuel && chunk >= 2 && (chunk - 2) % fuelStep === 0) {
     const x = baseX + 13 + rng() * 17;
     fuelX = x;
     items.push({
@@ -129,11 +133,12 @@ export function ensureChunksAhead(
   carX: number,
   chunkCursor: number,
   items: Item[],
+  mutators?: Readonly<RunMutators>,
 ): number {
   let cursor = chunkCursor;
   const target = carX + 310;
   while (START_X + cursor * CHUNK < target) {
-    generateChunkItems(cursor, items);
+    generateChunkItems(cursor, items, liveTerrain, mutators);
     cursor++;
   }
   if (items.length > 500) {
@@ -155,6 +160,7 @@ export function updateWorldItems(
   magnetActive: boolean,
   dt: number,
   onCollect: (item: Item) => void,
+  magnetRadius = MAGNET_RADIUS,
 ): void {
   let pruned = false;
   const pullK = 1 - Math.exp(-dt * 10);
@@ -171,12 +177,12 @@ export function updateWorldItems(
       continue;
     }
     if (!car.crashed) {
-      if (magnetActive && item.type === "coin") {
+      if (magnetActive && item.type === "coin" && magnetRadius > 0) {
         const dx = car.x - item.x;
         const dy = car.y - item.y;
         const dist = Math.hypot(dx, dy);
-        if (dist < MAGNET_RADIUS && dist > 0.001) {
-          const pull = 30 + (MAGNET_RADIUS - dist) * 8;
+        if (dist < magnetRadius && dist > 0.001) {
+          const pull = 30 + (magnetRadius - dist) * 8;
           item.vx += ((dx / dist) * pull - item.vx) * pullK;
           item.vy += ((dy / dist) * pull - item.vy) * pullK;
         }

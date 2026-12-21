@@ -17,6 +17,7 @@ import {
   VEHICLE_ORDER,
 } from "./constants";
 import { DAILY_ROSTER_ERAS, dailyMapFor, dailySeedFor, dailyVehicleFor, isDateKey, sprintSeedFor } from "./daily";
+import { LIVERY_ORDER, isLiveryId, isMedalTier, syncUnlockedLiveries } from "./liveries";
 import { FACTORY_PARTS, isPartId, isTire } from "./physics/parts";
 import { DEFAULT_MAP, MAP_ORDER, MAPS, isMapId } from "./physics/maps";
 import { compactGhost, sanitizeGhostRecord } from "./ghost/GhostSystem";
@@ -67,6 +68,9 @@ export function defaultSave(): GameSave {
     upgrades: Object.fromEntries(VEHICLE_ORDER.map(id => [id, defaultUpgradeLevels()])) as GameSave["upgrades"],
     unlockedParts: [FACTORY_PARTS.tire, FACTORY_PARTS.mod],
     equippedParts: Object.fromEntries(VEHICLE_ORDER.map(id => [id, { ...FACTORY_PARTS }])) as GameSave["equippedParts"],
+    unlockedLiveries: Object.fromEntries(VEHICLE_ORDER.map(id => [id, ["factory"]])) as GameSave["unlockedLiveries"],
+    equippedLivery: Object.fromEntries(VEHICLE_ORDER.map(id => [id, "factory"])) as GameSave["equippedLivery"],
+    trialMedals: {},
     totalDistance: 0,
     sprintFinishes: 0,
     selectedMap: DEFAULT_MAP,
@@ -74,6 +78,8 @@ export function defaultSave(): GameSave {
     mapBests: {},
     mapGhosts: {},
     mapSprintBests: {},
+    mapRogueliteBests: {},
+    mapChaseBests: {},
     autoNitroAssist: false,
     dailyDate: "",
     dailyBest: 0,
@@ -261,7 +267,7 @@ function normalizeMaps(save: GameSave, source: Record<string, unknown>, repaired
     }
   } else if (source.unlockedMaps !== undefined) repaired.push("unlockedMaps");
 
-  for (const field of ["mapBests", "mapSprintBests"] as const) {
+  for (const field of ["mapBests", "mapSprintBests", "mapRogueliteBests", "mapChaseBests"] as const) {
     const raw = source[field];
     if (raw === undefined) continue;
     if (!isPlainObject(raw)) { repaired.push(field); continue; }
@@ -333,6 +339,63 @@ function normalizeParts(save: GameSave, source: Record<string, unknown>, repaire
         if (slot === "mod" && !isTire(part)) { save.equippedParts[id].mod = part; continue; }
       }
       repaired.push(`equippedParts.${id}.${slot}`);
+    }
+  }
+}
+
+const TRIAL_ID_PATTERN = /^[CBAS]-0[1-6]$/;
+
+function normalizeTrialsAndLiveries(save: GameSave, source: Record<string, unknown>, repaired: string[]): void {
+  if (source.trialMedals !== undefined) {
+    if (!isPlainObject(source.trialMedals)) {
+      repaired.push("trialMedals");
+    } else {
+      for (const [id, tier] of Object.entries(source.trialMedals)) {
+        if (!TRIAL_ID_PATTERN.test(id) || !isMedalTier(tier)) {
+          repaired.push(`trialMedals.${id}`);
+          continue;
+        }
+        save.trialMedals[id] = tier;
+      }
+    }
+  }
+
+  if (source.unlockedLiveries !== undefined) {
+    if (!isPlainObject(source.unlockedLiveries)) {
+      repaired.push("unlockedLiveries");
+    } else {
+      for (const [veh, rawList] of Object.entries(source.unlockedLiveries)) {
+        if (!isVehicleId(veh) || !Array.isArray(rawList)) {
+          repaired.push(`unlockedLiveries.${veh}`);
+          continue;
+        }
+        const owned = new Set(save.unlockedLiveries[veh]);
+        for (const item of rawList) {
+          if (isLiveryId(item)) owned.add(item);
+          else repaired.push(`unlockedLiveries.${veh}`);
+        }
+        save.unlockedLiveries[veh] = LIVERY_ORDER.filter((id) => owned.has(id));
+      }
+    }
+  }
+  syncUnlockedLiveries(save);
+
+  if (source.equippedLivery !== undefined) {
+    if (!isPlainObject(source.equippedLivery)) {
+      repaired.push("equippedLivery");
+    } else {
+      for (const [veh, raw] of Object.entries(source.equippedLivery)) {
+        if (!isVehicleId(veh)) {
+          repaired.push(`equippedLivery.${veh}`);
+          continue;
+        }
+        if (raw === undefined) continue;
+        if (isLiveryId(raw) && save.unlockedLiveries[veh].includes(raw)) {
+          save.equippedLivery[veh] = raw;
+        } else {
+          repaired.push(`equippedLivery.${veh}`);
+        }
+      }
     }
   }
 }
@@ -415,7 +478,10 @@ function normalize(source: Record<string, unknown>, repaired: string[]): GameSav
   for (const id of VEHICLE_ORDER) {
     save.upgrades[id] = normalizeUpgrades(upgrades[id], id, repaired);
   }
-  if (!migrating) normalizeParts(save, source, repaired);
+  if (!migrating) {
+    normalizeParts(save, source, repaired);
+    normalizeTrialsAndLiveries(save, source, repaired);
+  }
 
   if (
     source.dailyDate !== undefined &&

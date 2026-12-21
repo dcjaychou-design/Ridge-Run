@@ -195,16 +195,16 @@ export function deckVelocity(bridge: Bridge, state: BridgeState, x: number): num
  * heavy load at walking speed away from the reinforced end posts. */
 export function stepBridge(
   bridge: Bridge, state: BridgeState, wheels: number, load: number,
-  x: number, speed: number, mass: number, dt: number,
+  x: number, speed: number, mass: number, dt: number, safeLoad = false,
 ): void {
   if (!(dt > 0) || state.broken.has(bridge.index)) return;
   state.wheels = wheels;
   state.load = load;
   const flex = bend(bridge, x);
-  const target = load * flex * mass * BRIDGE_FLEX_PER_KG;
+  const target = load * flex * mass * BRIDGE_FLEX_PER_KG * (safeLoad ? 0.55 : 1);
   state.velocity += ((target - state.sag) * 65 - state.velocity * 11) * dt;
   state.sag = clamp(state.sag + state.velocity * dt, -0.12, 0.96);
-  if (mass >= BRIDGE_OVERLOAD_MASS && load > 0 && flex > 0.25 && Math.abs(speed) < BRIDGE_SLOW_SPEED) {
+  if (!safeLoad && mass >= BRIDGE_OVERLOAD_MASS && load > 0 && flex > 0.25 && Math.abs(speed) < BRIDGE_SLOW_SPEED) {
     state.overload += dt / BRIDGE_BREAK_TIME;
     if (state.overload >= 1 - 1e-9) {
       state.broken.add(bridge.index);
