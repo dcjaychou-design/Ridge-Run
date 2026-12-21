@@ -409,8 +409,11 @@ test("tyres pass through from below, then catch on descent, even in reverse or a
   const x = car.x, radius = 0.5;
   const y = bridgeY(span, x) - radius * Math.hypot(1, span.grade) + 0.003;
   const state = newBridgeState();
+  assert.equal(deckContact(span, state, 0, x, y, 0, 24, radius, false, GOAL_STEP), false, "already below the deck");
+  deckContact(span, state, 0, x, y - 0.01, 0, 0, radius, false, GOAL_STEP);
   state.velocity = 1;
   assert.equal(deckContact(span, state, 0, x, y, 0, 0.5, radius, false, GOAL_STEP), false);
+  deckContact(span, state, 0, x, y - 0.01, 0, 0, radius, false, GOAL_STEP);
   state.velocity = -1;
   assert.equal(deckContact(span, state, 0, x, y, 0, -0.1, radius, false, GOAL_STEP), true);
   for (const id of ["moto", "rally", "crawler"] as const) {
@@ -422,6 +425,23 @@ test("tyres pass through from below, then catch on descent, even in reverse or a
     assert.ok(fall.car.y + fall.ride - contactY(fall.car.x, fall.bridges) <= SUSPENSION_TRAVEL + 0.01);
     for (let i = 0; i < 180; i++) fall.step();
     assert.ok(fall.bridges.load > 0 && Math.abs(fall.car.vy) < 0.1);
+  }
+});
+
+test("reseating under an intact bridge clears the previous deck approach and wheel load", () => {
+  setWorldSeed(0, undefined, "trestle");
+  for (const steps of [1, 180]) {
+    const { rig, car, step, bridges } = overBridge("rally", 0.12, 0);
+    for (let i = 0; i < steps; i++) step();
+    assert.ok(steps === 1 ? bridges.above : bridges.wheels);
+    rig.teleportTo(car.x);
+    assert.equal(bridges.above | bridges.wheels, 0);
+    assert.equal(bridges.load, 0);
+    for (let i = 0; i < 120; i++) {
+      step();
+      assert.equal(bridges.wheels, 0);
+    }
+    assert.ok(car.contactCount > 0);
   }
 });
 

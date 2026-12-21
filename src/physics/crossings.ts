@@ -111,11 +111,13 @@ export interface BridgeState {
   load: number;
   overload: number;
   wheels: number;
+  /** Bitmask of unloaded tyres above the deck at the previous fixed sample. */
+  above: number;
   broken: Set<number>;
 }
 
 export function newBridgeState(): BridgeState {
-  return { active: null, sag: 0, velocity: 0, load: 0, overload: 0, wheels: 0, broken: new Set() };
+  return { active: null, sag: 0, velocity: 0, load: 0, overload: 0, wheels: 0, above: 0, broken: new Set() };
 }
 
 export function bridgeAt(x: number, state: BridgeState): Bridge | null {
@@ -151,7 +153,7 @@ export function beginBridgeStep(state: BridgeState, x: number): Bridge | null {
   const active = bridge?.index ?? null;
   if (active !== state.active) {
     state.active = active;
-    state.sag = state.velocity = state.load = state.overload = state.wheels = 0;
+    state.sag = state.velocity = state.load = state.overload = state.wheels = state.above = 0;
   }
   return bridge;
 }
@@ -163,18 +165,25 @@ export function deckContact(
   bridge: Bridge, state: BridgeState, i: number, x: number, y: number,
   vx: number, vy: number, radius: number, wasGrounded: boolean, dt: number,
 ): boolean {
+  if (!(dt > 0) || state.broken.has(bridge.index)) return false;
+  const bit = 1 << i;
+  const above = (state.above & bit) !== 0;
+  state.above &= ~bit;
   if (x < bridge.start || x > bridge.end) return false;
   const slope = bridgeSlope(bridge, x, state.sag);
   const depth = y + radius * Math.hypot(1, slope) - bridgeY(bridge, x, state.sag);
-  if (depth <= 0) return false;
-  if (wasGrounded && (state.wheels & (1 << i))) return true;
-  const closing = vy - slope * vx - bend(bridge, x) * state.velocity;
+  if (depth <= 0) {
+    state.above |= bit;
+    return false;
+  }
+  if (wasGrounded && (state.wheels & bit)) return true;
+  const closing = vy - slope * vx - deckVelocity(bridge, state, x);
   if (closing <= 0) return false;
-  if (depth <= closing * dt + 0.001) return true;
+  if (above) return true;
   // At speed a planted tyre can roll onto the common lip despite its static
   // strut compression. A slow approach follows the original road into the dip.
-  return wasGrounded && (vx >= BRIDGE_ENTRY_SPEED && x - bridge.start <= vx * dt ||
-    vx <= -BRIDGE_ENTRY_SPEED && bridge.end - x <= -vx * dt);
+  const entered = (vx > 0 && x - bridge.start <= vx * dt) || (vx < 0 && bridge.end - x <= -vx * dt);
+  return entered && (wasGrounded ? Math.abs(vx) >= BRIDGE_ENTRY_SPEED : depth <= closing * dt);
 }
 
 export function deckVelocity(bridge: Bridge, state: BridgeState, x: number): number {

@@ -104,7 +104,7 @@ export class VehiclePhysics {
   private brakeWasHeld = false;
   private carriedThrottle = false;
   private preload = 0;
-  private localBridges = newBridgeState();
+  private bridges = newBridgeState();
 
   constructor(config: VehicleConfig) {
     this.config = config;
@@ -142,7 +142,7 @@ export class VehiclePhysics {
     this.placeAt(START_X, 0);
     this.car.maxX = START_X;
     this.bodyGrounded = false;
-    this.localBridges = newBridgeState();
+    this.bridges = newBridgeState();
   }
 
   /**
@@ -231,6 +231,8 @@ export class VehiclePhysics {
     this.brakeWasHeld = false;
     this.carriedThrottle = false;
     this.preload = 0;
+    // Reseating the car invalidates tyre history, not damage to the span.
+    this.bridges.wheels = this.bridges.above = this.bridges.load = this.bridges.overload = 0;
     this.car.wheelCompression.fill(0);
   }
 
@@ -357,7 +359,8 @@ export class VehiclePhysics {
     const inertia = config.inertia * massFactor;
     // Shift the moment arms, not the visible wheel/chassis anchors.
     const centerRise = mod === "tank" ? TANK_CENTER_RISE : 0;
-    const bridges = modifiers.bridges ?? this.localBridges;
+    if (modifiers.bridges) this.bridges = modifiers.bridges;
+    const bridges = this.bridges;
     const bridge = beginBridgeStep(bridges, car.x);
     let bridgeWheels = 0, bridgeLoad = 0;
     // As with drive bias, read the last settled contact set before overwriting it.
@@ -582,7 +585,7 @@ export class VehiclePhysics {
       const pitch = Number(input.brakeHeld) - Number(input.gasHeld);
       if (pitch) {
         const bottom = car.y + config.wheelLocalY + wheelRadius;
-        const clearance = heightBelow(car.x, bottom, bridges) - bottom;
+        const clearance = heightBelow(car.x, bottom, bridges) - car.y - config.wheelLocalY - wheelRadius;
         const highJump = smoothstep(0.45, AIR_CONTROL_FULL_HEIGHT, clearance);
         const counter = pitch * car.omega < 0;
         const gain = this.carriedThrottle
