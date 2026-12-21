@@ -639,12 +639,13 @@ function startRun(mode: RunMode = runMode): void {
   missionBoard.sync(save.missions, true);
 
   const config = VEHICLES[runConfig.vehicleId];
+  const mapName = MAPS[runConfig.mapId].name;
   if (mode !== "daily" && mode !== "sprint") audio.select();
   if (mode === "daily") {
     audio.dailyStart();
     hud.showToast(
       dailyRolledOnStart ? "UTC 新日切换 · 每日试炼" : "每日试炼发车",
-      `${save.dailyDate} · #${config.number} ${config.name} · Lv.5 公平规格`,
+      `${save.dailyDate} · ${mapName} · #${config.number} ${config.name} · Lv.5 公平`,
     );
   } else if (mode === "sprint") {
     audio.dailyStart();
@@ -654,7 +655,7 @@ function startRun(mode: RunMode = runMode): void {
         : "全速冲向 800m 终点拱门";
     hud.showToast(
       "800m 冲刺计时发车",
-      `#${config.number} ${config.name} · Lv.5 公平 · ${targetNote}`,
+      `${mapName} · #${config.number} ${config.name} · Lv.5 公平 · ${targetNote}`,
     );
   } else if (mode === "challenge" && loadedPack.length > 0) {
     const primary = loadedPack[0]!;
@@ -668,16 +669,16 @@ function startRun(mode: RunMode = runMode): void {
     hud.showToast(
       loadedPack.length > 1 ? "山脊混战应战" : "战书应战",
       fair
-        ? `${packDesc} · 官方 #${config.number} ${config.name} · Lv.5 公平规格`
-        : `${packDesc} · 使用自备 #${config.number} ${config.name} 同地形竞速`,
+        ? `${mapName} · ${packDesc} · 官方 #${config.number} ${config.name} · Lv.5 公平`
+        : `${mapName} · ${packDesc} · 使用自备 #${config.number} ${config.name} 同地形竞速`,
     );
   } else if (runConfig.ghosts.length > 0) {
     hud.showToast(
       "发车",
-      `${MAPS[runConfig.mapId].name} · PB 幽灵 ${runConfig.ghosts[0]!.distance}m`,
+      `${mapName} · PB 幽灵 ${runConfig.ghosts[0]!.distance}m`,
     );
   } else {
-    hud.showToast(`${MAPS[runConfig.mapId].name} · 按住油门出发`, MAPS[runConfig.mapId].hint, "low");
+    hud.showToast(`${mapName} · 按住油门出发`, MAPS[runConfig.mapId].hint, "low");
   }
   if (document.activeElement instanceof HTMLElement) {
     document.activeElement.blur();
@@ -771,9 +772,11 @@ function endRun(reason: RunEndReason): void {
   if (finishedGhost && finishedSprint) {
     finishedGhost.duration = finishMs / 1000;
   }
+  const beforeMaps = save.unlockedMaps;
   if (!customRun && (mode === "standard" || standardChallenge)) {
     record = settleMapBest(save, runConfig.mapId, finalDistance, finishedGhost);
   }
+  const unlockedMaps = save.unlockedMaps.filter((id) => !beforeMaps.includes(id));
   if (mode === "daily" && dailyRecord) save.dailyGhost = finishedGhost ? compactGhost(finishedGhost) : null;
   if (mode === "sprint" && sprintRecord) save.sprintGhost = finishedGhost ? compactGhost(finishedGhost) : null;
 
@@ -785,6 +788,8 @@ function endRun(reason: RunEndReason): void {
     else audio.mission();
   } else if (finishedSprint) {
     audio.challengeWin();
+  } else if (unlockedMaps.length > 0) {
+    audio.unlock();
   }
 
   let rivalDistance = 0;
@@ -916,6 +921,7 @@ function endRun(reason: RunEndReason): void {
     sprintRecord,
     packRank: packStanding ? packStanding.rank : undefined,
     packTotal: packStanding ? packStanding.total : undefined,
+    unlockedMaps: unlockedMaps.length > 0 ? unlockedMaps : undefined,
   };
   hud.hideToast();
   overlays.showResult(result);

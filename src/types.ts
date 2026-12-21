@@ -503,6 +503,8 @@ export interface RunResult {
   /** 1-based pack standing when racing >=2 rival ghosts. */
   packRank?: number;
   packTotal?: number;
+  /** Maps newly unlocked via mileage on this run. */
+  unlockedMaps?: MapId[];
 }
 
 export type GameState = "intro" | "playing" | "paused" | "over";

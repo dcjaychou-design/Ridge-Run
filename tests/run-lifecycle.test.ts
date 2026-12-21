@@ -15,6 +15,7 @@ import {
 import { decodeChallengeCode, GhostRecorder, encodeGhostCode, ghostTerrainVersion } from "../src/ghost/GhostSystem.ts";
 import { resetLiveTuning, setLiveTuningField } from "../src/physics/tuning.ts";
 import { PosterGenerator, type PosterData } from "../src/ui/PosterGenerator.ts";
+import { MAPS } from "../src/physics/maps.ts";
 import { VehiclePhysics } from "../src/physics/VehiclePhysics.ts";
 import { getWorldMap, getWorldTerrainVersion } from "../src/physics/terrain.ts";
 import { acquireSaveWriter, releaseSaveWriter } from "../src/storage.ts";
@@ -302,6 +303,7 @@ test("game entry coalesces end and restart frames, keeps UTC entry dates and rou
     h.node("nextStageBtn").click();
     h.node("dailyBtn").click();
     assert.match(h.node("stageChip").textContent, /STAGE 01/);
+    assert.ok(h.node("toastDetail").textContent.includes(MAPS[getWorldMap()].name));
     assert.equal(getWorldTerrainVersion(), CURRENT_TERRAIN_VERSION);
     assert.equal(h.tick().paints, 1);
     for (let i = 0; i < 20; i++) h.tick();
@@ -515,6 +517,7 @@ test("game entry coalesces end and restart frames, keeps UTC entry dates and rou
     h.node("sprintBtn").click();
     const board = h.save().sprintDate;
     const course = getWorldMap();
+    assert.ok(h.node("toastDetail").textContent.includes(MAPS[course].name));
     const poster = PosterGenerator.prototype.render;
     const posters: PosterData[] = [];
     PosterGenerator.prototype.render = async function (data) { posters.push(data); };
@@ -567,6 +570,30 @@ test("game entry coalesces end and restart frames, keeps UTC entry dates and rou
       const custom = await report();
       assert.equal(custom.qrPayload, "");
       assert.equal(custom.challengeCode, "");
+
+      // Sprint challenge shows rival target clock rather than empty map sprint best.
+      h.node("homeBtn").click();
+      h.location.hash = `#challenge=RRQ.t.${course}.${board}.45000`;
+      h.window.dispatch("hashchange");
+      h.node("challengeStartBtn").click();
+      assert.ok(h.node("toastDetail").textContent.includes(MAPS[course].name));
+      finishRun();
+      assert.equal(h.node("resultBestLabel").textContent, "对手用时");
+      assert.equal(h.node("resultBest").innerHTML, "00:45.00");
+
+      // Crossing a map mileage threshold announces newly unlocked courses on the result card.
+      h.node("homeBtn").click();
+      h.node("challengeClearBtn").click();
+      assert.equal(h.save().unlockedMaps.includes("glacier"), false);
+      driveLimit = 460;
+      h.node("startBtn").click();
+      for (let i = 0; i < 400; i++) h.tick(50);
+      forceFinish = true;
+      finishRun();
+      forceFinish = false;
+      assert.equal(h.save().unlockedMaps.includes("glacier"), true);
+      assert.equal(h.node("newRecord").hidden, false);
+      assert.match(h.node("newRecord").textContent, /高寒冰川/);
     } finally {
       PosterGenerator.prototype.render = poster;
       resetLiveTuning();

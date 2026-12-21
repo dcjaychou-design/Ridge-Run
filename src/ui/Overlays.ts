@@ -1,5 +1,6 @@
 import { STAGE_LENGTH } from "../constants";
 import { stageInfoAt } from "../physics/biomes";
+import { MAPS } from "../physics/maps";
 import type { RunResult } from "../types";
 import { formatRaceTime } from "../utils";
 import { byId } from "./dom";
@@ -196,11 +197,20 @@ export class Overlays {
         : `${result.distance}<small>m</small>`;
     this.resultCoins.textContent = String(result.coins);
     if (isSprint) {
-      this.resultBestLabel.textContent = result.mode === "sprint" ? "今日最快" : "本图最快";
-      this.resultBest.innerHTML =
-        result.bestMs && result.bestMs > 0
-          ? formatRaceTime(result.bestMs)
-          : "—";
+      if (result.mode === "sprint") {
+        this.resultBestLabel.textContent = "今日最快";
+        this.resultBest.innerHTML =
+          result.bestMs && result.bestMs > 0
+            ? formatRaceTime(result.bestMs)
+            : "—";
+      } else {
+        this.resultBestLabel.textContent =
+          result.packTotal && result.packTotal > 2 ? "领跑用时" : "对手用时";
+        this.resultBest.innerHTML =
+          result.rivalMs && result.rivalMs > 0
+            ? formatRaceTime(result.rivalMs)
+            : "—";
+      }
     } else {
       this.resultBest.innerHTML = `${result.best}<small>m</small>`;
       this.resultBestLabel.textContent =
@@ -225,12 +235,16 @@ export class Overlays {
     const achieved =
       result.mode !== "standard" &&
       (result.record || result.challengeWin || result.dailyRecord || result.sprintRecord);
+    const unlockedNames =
+      result.unlockedMaps && result.unlockedMaps.length > 0
+        ? result.unlockedMaps.map((id) => MAPS[id].name).join("、")
+        : "";
     this.overTitle.classList.toggle(
       "is-long",
       result.mode === "challenge" && result.challengeWin,
     );
-    this.newRecord.hidden = !achieved;
-    this.newRecord.textContent =
+    this.newRecord.hidden = !achieved && !unlockedNames;
+    const achievedText =
       result.challengeWin && result.record
         ? "击败对手 · 并刷新个人最佳"
         : result.challengeWin
@@ -244,6 +258,13 @@ export class Overlays {
               : result.mode === "challenge" && result.record
                 ? "新的个人纪录 · 已同步常规赛"
                 : "新的个人纪录";
+    this.newRecord.textContent = achieved
+      ? unlockedNames
+        ? `${achievedText} · 已解锁新赛区：${unlockedNames}`
+        : achievedText
+      : unlockedNames
+        ? `里程达成 · 已解锁新赛区：${unlockedNames}`
+        : achievedText;
 
     if (result.mode === "challenge") {
       if (result.challengeWin) {
