@@ -900,6 +900,10 @@ function endRun(reason: RunEndReason): void {
       finishedGhost && finalDistance >= 1
         ? encodeGhostCode(finishedGhost)
         : "",
+    visual: {
+      upgrades: { ...runConfig.upgrades },
+      parts: { ...runConfig.parts },
+    },
   };
   challengeController.setLastSummary(summary);
 

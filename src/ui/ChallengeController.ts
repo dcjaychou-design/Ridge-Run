@@ -21,6 +21,7 @@ import { byId } from "./dom";
 import type { HudController } from "./HudController";
 import type { Overlays } from "./Overlays";
 import { PosterGenerator } from "./PosterGenerator";
+import type { VehicleVisual } from "../render/VehicleRenderer";
 
 export interface RunSummary {
   mapId: MapId;
@@ -46,6 +47,8 @@ export interface RunSummary {
   dateKey: string;
   stageCount: number;
   challengeCode: string;
+  /** Launch-time visual snapshot preserved even if the player edits the garage later. */
+  visual?: VehicleVisual;
 }
 
 export interface ChallengeControllerDeps {
@@ -478,6 +481,7 @@ export class ChallengeController {
         qrPayload,
         finishMs: summary.finishMs,
         packLabel,
+        visual: summary.visual,
         generatedLabel: utcDateKey(),
       });
       this.posterReady = true;

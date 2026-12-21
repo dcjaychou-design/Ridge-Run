@@ -18,6 +18,7 @@ import { PosterGenerator, type PosterData } from "../src/ui/PosterGenerator.ts";
 import { GarageModal } from "../src/ui/GarageModal.ts";
 import { VehicleRenderer, type VehicleVisual } from "../src/render/VehicleRenderer.ts";
 import { MAPS } from "../src/physics/maps.ts";
+import { recommendedParts } from "../src/physics/parts.ts";
 import { VehiclePhysics } from "../src/physics/VehiclePhysics.ts";
 import { getWorldMap, getWorldTerrainVersion } from "../src/physics/terrain.ts";
 import { acquireSaveWriter, defaultSave, releaseSaveWriter } from "../src/storage.ts";
@@ -82,6 +83,7 @@ function browserFixture() {
     readonly isConnected = true;
     readonly offsetWidth = 20;
     readonly values = new Map<string, string>();
+    private readonly queries = new Map<string, Element>();
     parentElement: Element | null = null;
     rect = { left: 0, top: 0, right: 390, bottom: 844, width: 390, height: 80 };
     textContent = "";
@@ -122,7 +124,14 @@ function browserFixture() {
       if (selector === ".hud-tools") return ["muteBtn", "fovBtn", "hudFullscreenBtn", "pauseBtn"].includes(this.id) ? this : null;
       return (this.classes.has("is-hidden") || this.inert) ? this : null;
     }
-    querySelector() { return new Element(); }
+    querySelector(selector = "") {
+      let match = this.queries.get(selector);
+      if (!match) {
+        match = new Element();
+        this.queries.set(selector, match);
+      }
+      return match;
+    }
     querySelectorAll(selector: string) {
       return selector === ".upgrade-pip" ? Array.from({ length: 10 }, () => new Element()) : [];
     }
@@ -601,6 +610,10 @@ test("game entry coalesces end and restart frames, keeps UTC entry dates and rou
       const card = await report();
       assert.equal(decodeChallengeCode(card.qrCode!)?.mapId, course);
       assert.equal(decodeChallengeCode(card.challengeCode)?.dateKey, board);
+      assert.deepEqual(card.visual, {
+        upgrades: { engine: 5, suspension: 5, tires: 5, fuel: 5 },
+        parts: recommendedParts(course),
+      });
       h.node("homeBtn").click();
       assert.notEqual(h.save().sprintDate, board);
       assert.equal(h.save().sprintBestMs, 0);
@@ -645,6 +658,17 @@ test("game entry coalesces end and restart frames, keeps UTC entry dates and rou
       assert.equal(h.save().unlockedMaps.includes("glacier"), true);
       assert.equal(h.node("newRecord").hidden, false);
       assert.match(h.node("newRecord").textContent, /高寒冰川/);
+      const standardCard = await report();
+      assert.deepEqual(standardCard.visual, {
+        upgrades: { engine: 1, suspension: 1, tires: 1, fuel: 1 },
+        parts: { tire: "stock", mod: "standard" },
+      });
+      // Upgrading in the garage after finishing must not rewrite the finished run's poster build.
+      h.node("overGarageBtn").click();
+      h.node("garageUpgradeList").children[0]!.querySelector(".upgrade-buy")!.click();
+      h.node("garageCloseBtn").click();
+      assert.equal(h.save().upgrades.rally.engine, 2);
+      assert.deepEqual((await report()).visual, standardCard.visual);
 
       // A borrowed glider keeps its skill button under assist. Switching to a
       // cage-equipped crawler hides it and gives one free bounce, then one rescue.
@@ -766,4 +790,40 @@ test("garage previews both slots without spending, unlocks once, and remembers e
   choose("stock");
   h.node("garageUpgradesBtn").click();
   assert.deepEqual(visual?.parts, save.equippedParts.rally, "leaving the parts bench discards unconfirmed choices");
+});
+
+test("poster generator forwards run visual builds to hero vehicle artwork", async t => {
+  const h = browserFixture();
+  t.after(() => h.restore());
+  let rendered: VehicleVisual | undefined;
+  t.mock.method(VehicleRenderer.prototype, "drawHero", (...args: Parameters<VehicleRenderer["drawHero"]>) => {
+    rendered = args[8];
+  });
+  const visual: VehicleVisual = {
+    upgrades: { engine: 9, suspension: 6, tires: 5, fuel: 4 },
+    parts: { tire: "studs", mod: "wing" },
+  };
+  const generator = new PosterGenerator();
+  await generator.render({
+    mapId: "fjord",
+    vehicleId: "glider",
+    distance: 642,
+    mode: "standard",
+    modeLabel: "STANDARD RUN",
+    seed: 0,
+    terrainVersion: CURRENT_TERRAIN_VERSION,
+    dateKey: "2026-12-21",
+    record: true,
+    dailyRecord: false,
+    challengeWin: false,
+    runCoins: 88,
+    flips: 2,
+    bestCombo: 3,
+    bounty: 35,
+    stageCount: 2,
+    challengeCode: "",
+    visual,
+    generatedLabel: "2026-12-21",
+  });
+  assert.deepEqual(rendered, visual);
 });

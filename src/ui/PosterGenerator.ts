@@ -6,7 +6,7 @@ import { createTerrainSampler, type TerrainSampler } from "../physics/terrain";
 import { SkyRenderer } from "../render/SkyRenderer";
 import { MountainRenderer } from "../render/MountainRenderer";
 import { pine } from "../render/scenery";
-import { VehicleRenderer } from "../render/VehicleRenderer";
+import { VehicleRenderer, type VehicleVisual } from "../render/VehicleRenderer";
 import type { BiomePalette, MapId, RunMode, StageInfo, TerrainVersion, VehicleId } from "../types";
 import { clamp, formatRaceTime, hash, mixHex, roundRect, withAlpha } from "../utils";
 import { byId } from "./dom";
@@ -48,6 +48,8 @@ export interface PosterData {
   finishMs?: number;
   /** Optional multi-rival pack standing label (e.g. `PACK #1 / 4`). */
   packLabel?: string;
+  /** Launch-time upgrades and parts so the poster matches the raced machine. */
+  visual?: VehicleVisual;
   generatedLabel: string;
 }
 
@@ -293,7 +295,7 @@ export class PosterGenerator {
     ctx.fillRect(-1, -1, 2, 2);
     ctx.restore();
 
-    this.renderer.drawHero(ctx, config, x, y, scale, angle, 3.35, 2.4);
+    this.renderer.drawHero(ctx, config, x, y, scale, angle, 3.35, 2.4, data.visual);
   }
 
   private drawHeader(ctx: CanvasRenderingContext2D, data: PosterData): void {
