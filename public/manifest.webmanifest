@@ -1,7 +1,7 @@
 {
   "name": "山脊冲刺 · Ridge Run",
   "short_name": "Ridge Run",
-  "description": "六张独立地图的爬坡竞速游戏：手动氮气、限高矿洞、每日试炼与 800m 冲刺，支持最多 4 名好友幽灵同屏竞速。",
+  "description": "八张独立地图、五款载具与双槽战术配件。借风滑翔、飞越栈桥，挑战每日试炼、800m 冲刺和最多 4 名好友幽灵。",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

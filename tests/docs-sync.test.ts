@@ -3,8 +3,9 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { CURRENT_RULESET, CURRENT_TERRAIN_VERSION, RULESET_BACKUP_KEY } from "../src/constants.ts";
+import { CURRENT_RULESET, CURRENT_TERRAIN_VERSION, RULESET_BACKUP_KEY, VEHICLE_ORDER, VEHICLES } from "../src/constants.ts";
 import { MAP_ORDER, MAPS } from "../src/physics/maps.ts";
+import { MODS, PARTS, TIRES, recommendedParts } from "../src/physics/parts.ts";
 import { LATEST_NOTICE_ID, NOTICES } from "../src/notices.ts";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -140,5 +141,31 @@ test("player docs describe the live courses, explicit QR maps and backup key", (
   assert.ok(readme.includes(`Wire v5 / Terrain v${CURRENT_TERRAIN_VERSION}`));
   for (const mode of ["s", "d", "t"]) assert.ok(readme.includes(`RRQ.${mode}.<mapId>.`));
   assert.ok(readText("index.html").includes("自动氮气辅助"));
-  assert.ok(JSON.parse(readText("public/manifest.webmanifest")).description.includes("六张独立地图"));
+  assert.ok(JSON.parse(readText("public/manifest.webmanifest")).description.includes("八张独立地图"));
+});
+
+test("player tables match the garage unlock prices, vehicle specs and official loan kits", () => {
+  const lines = readText("README.md").split("\n");
+  for (const id of VEHICLE_ORDER) {
+    const vehicle = VEHICLES[id];
+    const row = lines.find(line => line.startsWith(`| \`#${vehicle.number}\` ${vehicle.name} |`));
+    assert.ok(row, `Missing vehicle: ${id}`);
+    assert.ok(row.includes(vehicle.unlockBest
+      ? `\`${vehicle.unlockCoins}\` 金币或个人最佳 \`${vehicle.unlockBest}m\`` : "初始解锁"));
+    assert.ok(row.includes(`质量 \`${vehicle.mass}\``));
+    assert.ok(row.includes(`引擎 \`${vehicle.engineBase} N\``));
+    assert.ok(row.includes(`\`${vehicle.topSpeed} m/s\` 基准`));
+  }
+  for (const id of [...TIRES, ...MODS]) {
+    const { name, cost, unlock } = PARTS[id];
+    const row = lines.find(line => line.includes(`| ${name} |`) && /^\| (轮胎|模组) \|/.test(line));
+    assert.ok(row, `Missing part: ${id}`);
+    assert.ok(row.endsWith(cost ? `\`${cost}\` 金币 |` : "默认 |"), `Incorrect price: ${id}`);
+    if (unlock) assert.ok(row.split("|").at(-2)!.includes(`\`${unlock.target}`), `Incorrect threshold: ${id}`);
+  }
+  for (const id of MAP_ORDER) {
+    const { tire, mod } = recommendedParts(id);
+    const row = `| ${MAPS[id].name} | ${PARTS[tire].name} | ${PARTS[mod].name} |`;
+    assert.ok(lines.includes(row), `Incorrect official kit: ${id}`);
+  }
 });
