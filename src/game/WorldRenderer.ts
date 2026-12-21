@@ -12,7 +12,7 @@ import type { RenderQualityProfile } from "../render/RenderQuality";
 import { SkyRenderer } from "../render/SkyRenderer";
 import { TerrainRenderer } from "../render/TerrainRenderer";
 import { TrackRenderer } from "../render/TrackRenderer";
-import { VehicleRenderer, type GhostScreenPos } from "../render/VehicleRenderer";
+import { VehicleRenderer, type GhostScreenPos, type VehicleVisual } from "../render/VehicleRenderer";
 import type {
   CarState,
   GameState,
@@ -38,6 +38,7 @@ export interface WorldRenderParams {
   mapSheet: boolean;
   quality: RenderQualityProfile;
   vehicle: VehicleConfig;
+  visual: VehicleVisual;
   renderCar: CarState;
   items: Item[];
   props: PropState;
@@ -171,6 +172,11 @@ export class WorldRenderer {
             distance,
             entry.color,
             entry.tag,
+            // Only fair races have a known shared build. RR2 poses do not
+            // encode a rival's garage or the player's live wing position.
+            entry.record.mode === "standard" ? undefined : {
+              upgrades: params.visual.upgrades, parts: params.visual.parts,
+            },
           );
           if (
             screen.offscreen &&
@@ -193,7 +199,7 @@ export class WorldRenderer {
       this.jumpFx.drawLandingLine(rc, renderCar, jump, vehicle);
       this.jumpFx.drawMagnetAura(rc, renderCar, jump);
     }
-    this.vehicleRenderer.draw(rc, displayedCar, vehicle);
+    this.vehicleRenderer.draw(rc, displayedCar, vehicle, params.visual);
     this.particles.draw(rc, true);
     this.atmosphere.drawMotes(rc);
     if (state === "playing" && !reducedMotion) {

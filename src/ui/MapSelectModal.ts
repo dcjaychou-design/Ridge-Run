@@ -1,5 +1,6 @@
 import type { AudioController } from "../audio/AudioController";
 import { MAP_ORDER, MAPS } from "../physics/maps";
+import { PARTS, recommendedParts } from "../physics/parts";
 import { persistSave } from "../storage";
 import type { GameSave, MapId } from "../types";
 import { formatCoins, formatRaceTime } from "../utils";
@@ -156,6 +157,8 @@ export class MapSelectModal {
     byId("mapDetail").textContent = this.locked
       ? `任意常规赛达到 ${map.unlockBest}m 免费解锁，或使用金币。当前最佳 ${save.best}m。`
       : map.stages.join(" → ");
+    const { tire, mod } = recommendedParts(preview);
+    byId("mapRecommendation").textContent = `官方推荐 · ${PARTS[tire].name} + ${PARTS[mod].name}`;
     const short = map.unlockCoins - save.coins;
     this.confirm.disabled = this.locked && short > 0;
     this.confirm.textContent = !this.locked ? `选择${map.name}`

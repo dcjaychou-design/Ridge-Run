@@ -1388,6 +1388,7 @@ function render(time: number): void {
     mapSheet: mapSelect.isOpen,
     quality: activeQuality,
     vehicle: physics.vehicle,
+    visual: { upgrades: runConfig.upgrades, parts: runConfig.parts, gliding: session.gliding },
     renderCar,
     items: session.items,
     props: session.props,
@@ -1554,6 +1555,7 @@ function openGarage(): void {
     fairLocked
       ? "公平赛使用官方车型、全 Lv.5 和赛区推荐配件。自己的改装仅对常规赛及常规战书生效。"
       : undefined,
+    state === "intro" ? mapSelect.mapId : runConfig.mapId,
   );
 }
 

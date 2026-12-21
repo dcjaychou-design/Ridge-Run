@@ -15,10 +15,12 @@ import {
 import { decodeChallengeCode, GhostRecorder, encodeGhostCode, ghostTerrainVersion } from "../src/ghost/GhostSystem.ts";
 import { resetLiveTuning, setLiveTuningField } from "../src/physics/tuning.ts";
 import { PosterGenerator, type PosterData } from "../src/ui/PosterGenerator.ts";
+import { GarageModal } from "../src/ui/GarageModal.ts";
+import { VehicleRenderer, type VehicleVisual } from "../src/render/VehicleRenderer.ts";
 import { MAPS } from "../src/physics/maps.ts";
 import { VehiclePhysics } from "../src/physics/VehiclePhysics.ts";
 import { getWorldMap, getWorldTerrainVersion } from "../src/physics/terrain.ts";
-import { acquireSaveWriter, releaseSaveWriter } from "../src/storage.ts";
+import { acquireSaveWriter, defaultSave, releaseSaveWriter } from "../src/storage.ts";
 import type { GameSave } from "../src/types.ts";
 
 class Events {
@@ -74,7 +76,9 @@ function browserFixture() {
     readonly style = {
       setProperty: (key: string, value: string) => { this.styleProps.set(key, value); },
     };
-    readonly dataset = {};
+    readonly dataset: Record<string, string> = {};
+    readonly children: Element[] = [];
+    disabled = false;
     readonly isConnected = true;
     readonly offsetWidth = 20;
     readonly values = new Map<string, string>();
@@ -122,7 +126,7 @@ function browserFixture() {
     querySelectorAll(selector: string) {
       return selector === ".upgrade-pip" ? Array.from({ length: 10 }, () => new Element()) : [];
     }
-    appendChild(child: Element) { return child; }
+    appendChild(child: Element) { this.children.push(child); return child; }
     contains(other: Element) { return this === other; }
     focus() { document.activeElement = this; }
     blur() { if (document.activeElement === this) document.activeElement = document.body; }
@@ -199,7 +203,7 @@ function browserFixture() {
   };
 }
 
-test("game entry coalesces end and restart frames, keeps UTC entry dates and routes focused buttons", async () => {
+test("game entry coalesces end and restart frames, keeps UTC entry dates and routes focused buttons", async t => {
   const h = browserFixture();
   const originalSolve = VehiclePhysics.prototype.solve;
   let forceFinish = false;
@@ -262,10 +266,13 @@ test("game entry coalesces end and restart frames, keeps UTC entry dates and rou
     h.key("KeyD", h.body);
     assert.equal(h.node("mapOverlay").classList.contains("is-hidden"), false);
     assert.equal(h.node("gasBtn").classList.contains("is-pressed"), false);
+    assert.equal(h.node("mapList").children.length, 8);
+    assert.match(h.node("mapRecommendation").textContent, /原厂全地形胎.*强化防滚架/);
     assert.equal(h.save().coins, 500);
     h.key("ArrowLeft", h.body);
     assert.equal(getWorldMap(), "fjord");
     assert.equal(h.node("previewName").textContent, "风暴峡湾");
+    assert.match(h.node("mapRecommendation").textContent, /竞速半热熔胎.*空气动力尾翼/);
     h.key("ArrowLeft", h.body);
     assert.equal(getWorldMap(), "cavern");
     h.key("ArrowLeft", h.body);
@@ -649,6 +656,13 @@ test("game entry coalesces end and restart frames, keeps UTC entry dates and rou
       h.node("challengeStartBtn").click();
       assert.equal(boost.hidden, false);
       assert.match(boost.values.get("aria-label")!, /滑翔/);
+      const draw = t.mock.method(VehicleRenderer.prototype, "draw");
+      h.tick();
+      const [, , rig, visual] = draw.mock.calls.at(-1)!.arguments;
+      draw.mock.restore();
+      assert.equal(rig.id, "glider");
+      assert.deepEqual(visual?.parts, { tire: "slick", mod: "wing" });
+      assert.equal(visual?.upgrades.engine, 5, "the fair build, not the personal garage, reaches Canvas");
       h.node("pauseBtn").click();
       h.node("pauseHomeBtn").click();
       h.node("challengeClearBtn").click();
@@ -680,4 +694,76 @@ test("game entry coalesces end and restart frames, keeps UTC entry dates and rou
     releaseSaveWriter();
     h.restore();
   }
+});
+
+test("garage previews both slots without spending, unlocks once, and remembers each vehicle", t => {
+  const h = browserFixture();
+  const save = defaultSave();
+  save.coins = 500;
+  save.mapBests.cavern = 600;
+  save.upgrades.rally.engine = 9;
+  save.unlockedVehicles.push("moto");
+  const actions: string[] = [];
+  let visual: VehicleVisual | undefined;
+  const draw = VehicleRenderer.prototype.drawPreview;
+  t.mock.method(VehicleRenderer.prototype, "drawPreview", function (this: VehicleRenderer, ...args: Parameters<typeof draw>) {
+    visual = structuredClone(args[5]);
+    draw.apply(this, args);
+  });
+  const garage = new GarageModal(save, { onAction: action => actions.push(action), onClose() {} });
+  t.after(() => { garage.close(); h.restore(); });
+  garage.open(undefined, "fjord");
+  assert.equal(h.node("garageUpgradeList").children.length, 4);
+  assert.equal(h.node("garageParts").hidden, true);
+  assert.match(h.node("garageVehicleBlurb").textContent, /拉力节奏/);
+  assert.equal(visual?.upgrades.engine, 9);
+  h.node("garagePartsBtn").click();
+  assert.equal(h.node("garagePartsBtn").values.get("aria-pressed"), "true");
+  assert.equal(h.node("garageUpgrades").hidden, true);
+  assert.match(h.node("garageRecommendation").textContent, /风暴峡湾.*竞速半热熔胎.*空气动力尾翼/);
+  const tires = h.node("tireOptions").children;
+  const mods = h.node("modOptions").children;
+  assert.equal(tires.length, 4);
+  assert.equal(mods.length, 5);
+  const choose = (id: string) => [...tires, ...mods].find(btn => btn.dataset.part === id)!.click();
+  const tireAction = h.node("tireEquipBtn"), modAction = h.node("modEquipBtn");
+  choose("studs"); choose("tank");
+  assert.deepEqual(visual?.parts, { tire: "studs", mod: "tank" });
+  assert.equal(save.coins, 500);
+  assert.deepEqual(save.equippedParts.rally, { tire: "stock", mod: "standard" });
+  assert.match(h.node("garageVehicleTag").textContent, /试装中/);
+  assert.match(h.node("garageVehicleSpecs").innerHTML, /117/);
+  assert.match(h.node("tireProgress").textContent, /冰川里程 0 \/ 500m/);
+  assert.match(tireAction.textContent, /300 金币/);
+  assert.match(h.node("modEffect").textContent, /容量 \+35/);
+  tireAction.click();
+  assert.deepEqual(save.equippedParts.rally, { tire: "studs", mod: "standard" });
+  assert.equal(save.coins, 200);
+  assert.equal(modAction.disabled, true, "a purchase invalidates the other slot's prior affordability");
+  choose("wing");
+  assert.match(modAction.textContent, /免费解锁/);
+  modAction.click();
+  assert.equal(save.coins, 200);
+  assert.equal(save.equippedParts.rally.mod, "wing");
+  assert.doesNotMatch(h.node("garageVehicleTag").textContent, /试装中/);
+  garage.cycle(1);
+  assert.deepEqual(visual?.parts, { tire: "stock", mod: "standard" });
+  choose("studs");
+  assert.equal(tireAction.textContent, "免费换装");
+  tireAction.click();
+  choose("stock"); tireAction.click();
+  assert.equal(save.coins, 200);
+  assert.equal(save.equippedParts.moto.tire, "stock");
+  assert.deepEqual(actions, ["unlock", "unlock", "equip", "equip"]);
+  garage.cycle(2);
+  assert.match(h.node("garageVehicleSpecs").innerHTML, /4 轮/);
+  choose("studs");
+  assert.equal(tireAction.disabled, true, "an owned part cannot be equipped on a borrowed car");
+  garage.cycle(1);
+  assert.match(h.node("garageVehicleSpecs").innerHTML, /履带/);
+  garage.cycle(1);
+  assert.deepEqual(visual?.parts, { tire: "studs", mod: "wing" });
+  choose("stock");
+  h.node("garageUpgradesBtn").click();
+  assert.deepEqual(visual?.parts, save.equippedParts.rally, "leaving the parts bench discards unconfirmed choices");
 });

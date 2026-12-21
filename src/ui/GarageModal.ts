@@ -3,12 +3,18 @@ import {
   UPGRADES,
   VEHICLES,
   VEHICLE_ORDER,
-  deriveVehicleStats,
   upgradeCost,
 } from "../constants";
+import { MAPS } from "../physics/maps";
+import {
+  MODS, PARTS, TIRES, deriveBuildStats, driveFactor, equipPart, isTire, partCost, recommendedParts,
+} from "../physics/parts";
 import { VehicleRenderer } from "../render/VehicleRenderer";
 import type {
+  EquippedParts,
   GameSave,
+  MapId,
+  PartId,
   UpgradeDefinition,
   UpgradeKey,
   VehicleConfig,
@@ -18,7 +24,7 @@ import { clamp, formatCoins } from "../utils";
 import { byId } from "./dom";
 import { closeOverlay, openOverlay } from "./Overlays";
 
-export type GarageActionKind = "upgrade" | "unlock" | "select";
+export type GarageActionKind = "upgrade" | "unlock" | "select" | "equip";
 
 export interface GarageCallbacks {
   /** The shared save object has already been mutated. */
@@ -36,8 +42,8 @@ interface UpgradeRow {
 }
 
 /**
- * Alpine-dusk pit garage: vehicle carousel, four 10-step upgrade ladders,
- * coin balance and per-vehicle unlock rules.
+ * The turntable and specs use the draft build. Only an explicit slot action
+ * can spend coins or change the machine that leaves the garage.
  */
 export class GarageModal {
   private readonly root = byId("garageOverlay");
@@ -53,6 +59,11 @@ export class GarageModal {
   private readonly specs = byId("garageVehicleSpecs");
   private readonly dots = byId("garageDots");
   private readonly upgradeList = byId("garageUpgradeList");
+  private readonly upgradesBtn = byId("garageUpgradesBtn");
+  private readonly partsBtn = byId("garagePartsBtn");
+  private readonly partsPanel = byId("garageParts");
+  private readonly partButtons = new Map<PartId, HTMLButtonElement>();
+  private draft: EquippedParts;
   private readonly modeNote = document.getElementById("garageModeNote");
   private readonly coinValue = byId("garageCoins");
   private readonly actionBtn = byId<HTMLButtonElement>("garageActionBtn");
@@ -78,12 +89,37 @@ export class GarageModal {
   constructor(save: GameSave, callbacks: GarageCallbacks) {
     this.save = save;
     this.callbacks = callbacks;
+    this.draft = { ...save.equippedParts[save.selectedVehicle] };
 
     this.closeBtn.addEventListener("click", () => this.close());
     this.doneBtn.addEventListener("click", () => this.close());
     this.prevBtn.addEventListener("click", () => this.cycle(-1));
     this.nextBtn.addEventListener("click", () => this.cycle(1));
     this.actionBtn.addEventListener("click", () => this.runAction());
+    this.upgradesBtn.addEventListener("click", () => this.showParts(false));
+    this.partsBtn.addEventListener("click", () => this.showParts(true));
+    for (const part of [...TIRES, ...MODS]) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.dataset.part = part;
+      button.textContent = PARTS[part].name;
+      button.addEventListener("click", () => {
+        if (isTire(part)) this.draft.tire = part;
+        else this.draft.mod = part;
+        this.renderBuild();
+      });
+      this.partButtons.set(part, button);
+      byId(isTire(part) ? "tireOptions" : "modOptions").appendChild(button);
+    }
+    for (const slot of ["tire", "mod"] as const) {
+      byId(`${slot}EquipBtn`).addEventListener("click", () => {
+        const part = this.draft[slot];
+        const owned = this.save.unlockedParts.includes(part);
+        if (!equipPart(this.save, this.currentId, part)) return;
+        this.callbacks.onAction(owned ? "equip" : "unlock");
+        this.render();
+      });
+    }
     window.addEventListener("resize", () => {
       this.previewDirty = true;
     });
@@ -136,6 +172,7 @@ export class GarageModal {
       dot.setAttribute("aria-label", VEHICLES[id].name);
       dot.addEventListener("click", () => {
         this.index = VEHICLE_ORDER.indexOf(id);
+        this.draft = { ...this.save.equippedParts[id] };
         this.render();
       });
       this.dotButtons.push(dot);
@@ -155,7 +192,7 @@ export class GarageModal {
     return VEHICLES[VEHICLE_ORDER[this.index]!];
   }
 
-  open(modeNote?: string): void {
+  open(modeNote?: string, mapId: MapId = this.save.selectedMap): void {
     this.index = Math.max(
       0,
       VEHICLE_ORDER.indexOf(this.save.selectedVehicle),
@@ -166,7 +203,20 @@ export class GarageModal {
     }
     this.openFlag = true;
     this.previewDirty = true;
+    const { tire, mod } = recommendedParts(mapId);
+    byId("garageRecommendation").textContent = `${MAPS[mapId].name}推荐 · ${PARTS[tire].name} + ${PARTS[mod].name}`;
+    byId("garageBody").scrollTop = 0;
     openOverlay(this.root, this.closeBtn);
+    this.showParts(false);
+  }
+
+  private showParts(show: boolean): void {
+    this.upgradesBtn.setAttribute("aria-pressed", String(!show));
+    this.partsBtn.setAttribute("aria-pressed", String(show));
+    byId("garageUpgrades").hidden = show;
+    this.partsPanel.hidden = !show;
+    byId("garageBuild").scrollTop = 0;
+    this.draft = { ...this.save.equippedParts[this.currentId] };
     this.render();
   }
 
@@ -181,6 +231,7 @@ export class GarageModal {
     if (!this.openFlag) return;
     const count = VEHICLE_ORDER.length;
     this.index = (this.index + dir + count) % count;
+    this.draft = { ...this.save.equippedParts[this.currentId] };
     this.render();
   }
 
@@ -206,7 +257,6 @@ export class GarageModal {
     const unlocked = this.isUnlocked(config.id);
     const selected = this.save.selectedVehicle === config.id;
 
-    this.tag.textContent = `#${config.number} · ${config.englishName}`;
     this.name.textContent = config.name;
     this.tagline.textContent = config.tagline;
     this.blurb.textContent = config.blurb;
@@ -225,22 +275,8 @@ export class GarageModal {
       this.state.dataset.tone = "locked";
     }
 
-    const stats = deriveVehicleStats(this.save.upgrades[config.id]);
-    const wheelLabel =
-      config.id === "truck" ? "6 轮" : config.id === "rally" ? "4 轮" : "2 轮";
-    this.specs.innerHTML = [
-      ["推力", `${Math.round(config.engineBase * stats.engineFactor)} N`],
-      ["巡航", `${Math.round(config.topSpeed * stats.topSpeedFactor * 3.6)} km/h`],
-      ["油箱", String(stats.fuelCapacity)],
-      ["轮组", wheelLabel],
-    ]
-      .map(
-        ([label, value]) =>
-          `<span class="vehicle-spec"><small>${label}</small><b>${value}</b></span>`,
-      )
-      .join("");
-
     this.dotButtons.forEach((dot, i) => {
+      dot.setAttribute("aria-pressed", String(i === this.index));
       dot.classList.toggle("is-active", i === this.index);
       dot.classList.toggle(
         "is-locked",
@@ -248,10 +284,57 @@ export class GarageModal {
       );
     });
 
-    this.renderUpgrades(!unlocked);
+    if (this.partsPanel.hidden) this.renderUpgrades(!unlocked);
     this.renderAction(config, unlocked, selected);
     this.coinValue.textContent = formatCoins(this.save.coins);
+    this.renderBuild();
+  }
+
+  private renderBuild(): void {
+    const config = this.currentVehicle;
+    const equipped = this.save.equippedParts[config.id];
+    const trying = this.draft.tire !== equipped.tire || this.draft.mod !== equipped.mod;
+    this.tag.textContent = `#${config.number} · ${config.englishName}${trying ? " · 试装中" : ""}`;
+    const stats = deriveBuildStats(this.save.upgrades[config.id], this.draft);
+    const wheelLabel = config.id === "crawler" ? "履带" : config.id === "moto" ? "2 轮" : `${config.wheelPositions.length * 2} 轮`;
+    this.specs.innerHTML = [
+      ["干地推力", `${Math.round(config.engineBase * driveFactor(stats, "ground"))} N`],
+      ["巡航", `${Math.round(config.topSpeed * stats.topSpeedFactor * 3.6)} km/h`],
+      ["油箱", String(stats.fuelCapacity)],
+      ["轮组", wheelLabel],
+    ].map(([label, value]) => `<span class="vehicle-spec"><small>${label}</small><b>${value}</b></span>`).join("");
+    if (!this.partsPanel.hidden) {
+      for (const [id, option] of this.partButtons) {
+        const slot = isTire(id) ? "tire" : "mod";
+        const mounted = equipped[slot] === id;
+        option.setAttribute("aria-pressed", String(this.draft[slot] === id));
+        option.setAttribute("aria-label", `${PARTS[id].name}${mounted ? "，已装配" : "，点选试装"}`);
+        option.classList.toggle("is-mounted", mounted);
+      }
+      this.renderSlot("tire", equipped);
+      this.renderSlot("mod", equipped);
+    }
     this.drawPreview(this.prefersReducedMotion ? 0 : performance.now() / 1000);
+  }
+
+  private renderSlot(slot: keyof EquippedParts, equipped: EquippedParts): void {
+    const id = this.draft[slot];
+    const { name, effect, unlock } = PARTS[id];
+    const cost = partCost(this.save, id);
+    const owned = this.save.unlockedParts.includes(id);
+    const mounted = equipped[slot] === id;
+    const locked = !this.isUnlocked(this.currentId);
+    const button = byId<HTMLButtonElement>(`${slot}EquipBtn`);
+    byId(`${slot}Effect`).textContent = effect;
+    const progress = byId(`${slot}Progress`);
+    const unit = unlock?.label.endsWith("里程") ? "m" : "";
+    progress.textContent = !owned && unlock
+      ? `${unlock.label} ${Math.min(unlock.progress(this.save), unlock.target)} / ${unlock.target}${unit} · 达成后免费解锁`
+      : "";
+    button.disabled = locked || mounted || this.save.coins < cost;
+    const action = mounted ? "已装配" : owned ? "免费换装" : cost === 0 ? "免费解锁并装配" : `${cost} 金币解锁并装配`;
+    button.textContent = locked ? `请先解锁车辆${cost ? ` · 配件 ${cost} 金币` : ""}` : action;
+    button.setAttribute("aria-label", `${name}，${button.textContent}`);
   }
 
   private renderUpgrades(locked: boolean): void {
@@ -349,6 +432,7 @@ export class GarageModal {
   }
 
   private buyUpgrade(key: UpgradeKey): void {
+    if (!this.isUnlocked(this.currentId)) return;
     const levels = this.save.upgrades[this.currentId];
     const level = levels[key];
     if (level >= MAX_UPGRADE_LEVEL) return;
@@ -385,6 +469,7 @@ export class GarageModal {
       this.previewCssH,
       this.currentVehicle,
       time,
+      { upgrades: this.save.upgrades[this.currentId], parts: this.draft },
     );
   }
 }

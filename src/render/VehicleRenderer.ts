@@ -8,9 +8,12 @@ import type { GhostPose } from "../ghost/GhostSystem";
 import { heightAt, slopeAt } from "../physics/terrain";
 import type {
   CarState,
+  EquippedParts,
   GhostKind,
   GhostRecord,
   RenderContext,
+  TireId,
+  UpgradeLevels,
   VehicleConfig,
 } from "../types";
 import { clamp, formatRaceTime, roundRect, TAU, withAlpha } from "../utils";
@@ -21,9 +24,31 @@ export interface GhostScreenPos {
   offscreen: boolean;
 }
 
+/** A launch snapshot, never a lookup into the local garage (especially for rivals). */
+export interface VehicleVisual {
+  upgrades: UpgradeLevels;
+  parts: EquippedParts;
+  gliding?: boolean;
+}
+
+// One player, four different rivals and a spare slot for a recent garage preview.
+const BODY_SPRITE_LIMIT = 6;
+
+/** Attachment points on the painted panels in centimetres. The deck takes
+ * either a wing or a fuel rack. Each machine keeps its own engine location. */
+const MOUNTS: Record<VehicleConfig["id"], {
+  deck: [number, number]; engine: [number, number]; size: number;
+}> = {
+  rally:   { deck: [-128, -40], engine: [111, -30], size: 1 },
+  moto:    { deck: [-80, -43], engine: [30, 6], size: 0.73 },
+  truck:   { deck: [-174, -94], engine: [25, -50], size: 1.2 },
+  glider:  { deck: [-132, -39], engine: [115, -25], size: 0.94 },
+  crawler: { deck: [-126, -60], engine: [-78, -41], size: 1.1 },
+};
+
 /**
  * Draws the selected machine in the world and the turntable preview in the
- * garage. All three rigs share the same local coordinates as the solver, so
+ * garage. All rigs share the same local coordinates as the solver, so
  * wheels always line up with their suspension contact points.
  */
 export class VehicleRenderer {
@@ -37,7 +62,7 @@ export class VehicleRenderer {
     return this.spinBuf;
   }
 
-  draw(rc: RenderContext, car: CarState, config: VehicleConfig): void {
+  draw(rc: RenderContext, car: CarState, config: VehicleConfig, visual?: VehicleVisual): void {
     const { ctx, width: W, height: H, view, time } = rc;
     const sx = this.toScreenX(rc, car.x);
     const sy = this.toScreenY(rc, car.y);
@@ -74,7 +99,7 @@ export class VehicleRenderer {
     if (night > 0.05 && !car.crashed) {
       this.drawHeadlightCone(ctx, config, night, time);
     }
-    this.drawMachine(ctx, config, car.wheelSpin, time, car.wheelCompression);
+    this.drawMachine(ctx, config, car.wheelSpin, time, visual, car.wheelCompression, rc.quality?.tier === "lite");
     if (!car.crashed && config.id === "rally") this.runningLights(ctx, time, night);
     ctx.restore();
   }
@@ -190,16 +215,18 @@ export class VehicleRenderer {
     height: number,
     config: VehicleConfig,
     time: number,
+    visual?: VehicleVisual,
   ): void {
+    const openWing = visual?.gliding && config.id === "glider";
     const scale = Math.min(
-      width / (config.displayLength + 1.1),
-      height / (config.displayHeight + 0.55),
+      width / (config.displayLength + (openWing ? 1.5 : 1.1)),
+      height / (config.displayHeight + (openWing ? 1.15 : 0.55)),
     );
     const bob = Math.sin(time * 1.7) * 0.025;
     const spin = time * 1.9;
 
     ctx.save();
-    ctx.translate(width / 2, height / 2 + scale * 0.04);
+    ctx.translate(width / 2, height / 2 + scale * (openWing ? 0.4 : 0.04));
 
     // accent halo behind the machine
     ctx.save();
@@ -242,6 +269,7 @@ export class VehicleRenderer {
       config,
       this.fillSpins(config.wheelPositions.length, spin),
       time,
+      visual,
     );
     ctx.restore();
   }
@@ -259,6 +287,7 @@ export class VehicleRenderer {
     playerDistance: number,
     accentColor?: string,
     tagLabel?: string,
+    visual?: VehicleVisual,
   ): GhostScreenPos {
     const { ctx, width: W, height: H, view, time } = rc;
     const sx = this.toScreenX(rc, pose.x);
@@ -322,7 +351,7 @@ export class VehicleRenderer {
     ctx.rotate(pose.angle);
     ctx.scale(s, s);
     ctx.globalAlpha = alpha;
-    this.drawMachine(ctx, config, spins, time);
+    this.drawMachine(ctx, config, spins, time, visual, undefined, rc.quality?.tier === "lite");
     ctx.restore();
 
     // Hologram wires + scanlines, drawn over the translucent body.
@@ -520,6 +549,7 @@ export class VehicleRenderer {
     angle: number,
     wheelSpin: number,
     time: number,
+    visual?: VehicleVisual,
   ): void {
     ctx.save();
     ctx.translate(x, y);
@@ -530,6 +560,7 @@ export class VehicleRenderer {
       config,
       this.fillSpins(config.wheelPositions.length, wheelSpin),
       time,
+      visual,
     );
     ctx.restore();
   }
@@ -539,36 +570,75 @@ export class VehicleRenderer {
     config: VehicleConfig,
     wheelSpin: number[],
     time: number,
+    visual?: VehicleVisual,
     compression?: number[],
+    lite = false,
   ): void {
-    this.drawRunningGear(ctx, config, wheelSpin, compression);
-    this.drawBodySprite(ctx, config);
+    const tire = visual?.parts.tire ?? "stock";
+    const coils = (visual?.upgrades.suspension ?? 1) >= 5;
+    if (config.id === "glider" && visual?.gliding) this.drawSail(ctx, time, lite);
+    this.drawRunningGear(ctx, config, wheelSpin, compression, tire, lite);
+    this.drawBodySprite(ctx, config, visual, coils, tire);
     if (config.id === "moto") this.drawMotoAntenna(ctx, time);
+    if (coils) this.drawCoils(ctx, config, compression);
+    const tracked = config.id === "crawler";
+    if (tracked) this.drawBelt(ctx, config, wheelSpin[0]!, compression, tire, lite);
     // Near-side wheels occlude bodywork and expose the brake and alloy faces.
     for (let i = 0; i < config.wheelPositions.length; i++) {
       this.drawTire(ctx, config, config.wheelPositions[i]! + (config.id === "truck" ? 0.06 : 0),
-        config.wheelLocalY - (compression?.[i] ?? 0), config.wheelRadius, wheelSpin[i] ?? 0, false);
+        config.wheelLocalY - (compression?.[i] ?? 0), config.wheelRadius * (tracked ? 0.72 : 1),
+        wheelSpin[i] ?? 0, false, tire, lite);
     }
   }
 
   /** Bodywork is rasterised once at high resolution; moving parts draw live.
    * This also keeps local material gradients correct as the chassis rotates. */
-  private drawBodySprite(ctx: CanvasRenderingContext2D, config: VehicleConfig): void {
-    let sprite = this.bodySprites.get(config.id);
+  private drawBodySprite(
+    ctx: CanvasRenderingContext2D, config: VehicleConfig, visual: VehicleVisual | undefined,
+    coils: boolean, tire: TireId,
+  ): void {
+    const engine = visual?.upgrades.engine ?? 1;
+    const stage = engine >= 9 ? 2 : engine >= 5 ? 1 : 0;
+    const mod = visual?.parts.mod ?? "standard";
+    // Key only visible tiers, never individual levels, wheel travel or wing motion.
+    const key = `${config.id}:${stage}:${+coils}:${tire}:${mod}`;
+    let sprite = this.bodySprites.get(key);
+    if (sprite && this.bodySprites.size === BODY_SPRITE_LIMIT) {
+      this.bodySprites.delete(key);
+      this.bodySprites.set(key, sprite);
+    }
     if (!sprite) {
       const scale = 240;
       const x = -config.displayLength * 0.62;
       const y = -config.displayHeight * 0.8;
-      const canvas = document.createElement("canvas");
-      canvas.width = Math.ceil(-x * 2 * scale);
-      canvas.height = Math.ceil((-y + 0.7) * scale);
+      let recycled: HTMLCanvasElement | undefined;
+      if (this.bodySprites.size === BODY_SPRITE_LIMIT) {
+        const oldest = this.bodySprites.keys().next().value!;
+        recycled = this.bodySprites.get(oldest)!.canvas;
+        this.bodySprites.delete(oldest);
+      }
+      const canvas = recycled ?? document.createElement("canvas");
+      const width = Math.ceil(-x * 2 * scale), height = Math.ceil((-y + 0.7) * scale);
+      if (canvas.width !== width) canvas.width = width;
+      if (canvas.height !== height) canvas.height = height;
       const c = canvas.getContext("2d")!;
+      if (recycled) {
+        c.globalCompositeOperation = "source-over";
+        c.clearRect(0, 0, width, height);
+      }
+      c.save();
       c.scale(scale, scale); c.translate(-x, -y);
-      if (config.id === "rally") this.drawRally(c);
-      else if (config.id === "moto") this.drawMoto(c);
-      else this.drawTruck(c);
+      switch (config.id) {
+        case "rally": this.drawRally(c); break;
+        case "moto": this.drawMoto(c); break;
+        case "truck": this.drawTruck(c); break;
+        case "glider": this.drawGlider(c); break;
+        case "crawler": this.drawCrawler(c); break;
+      }
+      this.drawHardware(c, config, stage, mod, tire, coils);
+      c.restore();
       sprite = { canvas, x, y, scale };
-      this.bodySprites.set(config.id, sprite);
+      this.bodySprites.set(key, sprite);
       this.queueFontRefresh();
     }
     ctx.imageSmoothingQuality = "medium";
@@ -591,7 +661,9 @@ export class VehicleRenderer {
     ctx: CanvasRenderingContext2D,
     config: VehicleConfig,
     wheelSpin: number[],
-    compression?: number[],
+    compression: number[] | undefined,
+    tire: TireId,
+    lite: boolean,
   ): void {
     const dual = config.id === "truck";
 
@@ -615,14 +687,14 @@ export class VehicleRenderer {
     if (dual) {
       for (let i = 0; i < config.wheelPositions.length; i++) {
         this.drawTire(ctx, config, config.wheelPositions[i]! - 0.11, config.wheelLocalY - (compression?.[i] ?? 0),
-          config.wheelRadius * 0.96, wheelSpin[i] ?? 0, true);
+          config.wheelRadius * 0.96, wheelSpin[i] ?? 0, true, tire, lite);
       }
     }
   }
 
   private drawTire(
     ctx: CanvasRenderingContext2D, config: VehicleConfig,
-    x: number, y: number, radius: number, spin: number, inner: boolean,
+    x: number, y: number, radius: number, spin: number, inner: boolean, tire: TireId, lite: boolean,
   ): void {
     ctx.save(); ctx.translate(x, y);
     if (inner) ctx.globalAlpha *= 0.62;
@@ -639,18 +711,37 @@ export class VehicleRenderer {
     rubber.addColorStop(1, "#0c101b");
     disc(1.02, "#0c111b"); disc(0.968, rubber);
     ctx.save(); ctx.rotate(spin);
-    const tread = config.id === "moto" ? 22 : 32;
-    for (let k = 0; k < tread; k++) {
-      ctx.rotate(TAU / tread);
-      ctx.fillStyle = "#090e17"; ctx.fillRect(0.901, -0.045, 0.12, 0.09);
-      ctx.fillStyle = "#ffffff25"; ctx.fillRect(0.913, 0.041, 0.078, 0.022);
-    }
     rim(0.86, 0.023, "#090f18"); rim(0.725, 0.02, "#49505a");
-    for (let i = 0; i < 2; i++) {
-      ctx.rotate(Math.PI);
-      rim(0.8, 0.035, "#ece2cbbd", 0.68, 1.07);
-      rim(0.8, 0.035, "#ece2cbbd", 1.18, 1.28);
-      rim(0.8, 0.035, "#ece2cbbd", 1.38, 1.56);
+    if (tire === "slick") {
+      rim(0.955, 0.043, "#ffab3a");
+      ctx.font = "italic 900 0.19px Arial,sans-serif";
+      ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillStyle = "#fffef0";
+      for (let i = 0; i < 2; i++) {
+        ctx.fillText("RIDGE", 0, -0.8);
+        rim(0.81, 0.072, "#fffef0", 0.18, 0.94);
+        ctx.rotate(Math.PI);
+      }
+    } else if (config.id !== "crawler") {
+      const tread = tire === "mud" ? 14 : tire === "studs" ? 18 : config.id === "moto" ? 22 : 32;
+      for (let k = 0; k < tread; k++) {
+        ctx.rotate(TAU / tread);
+        if (tire === "mud") {
+          ctx.fillStyle = "#0a0f17"; ctx.fillRect(0.76, -0.124, 0.29, 0.25);
+          ctx.fillStyle = "#80634e"; ctx.fillRect(0.79, k % 2 ? -0.12 : 0.055, 0.23, 0.066);
+        } else if (tire === "studs") {
+          ctx.fillStyle = "#506e86"; ctx.fillRect(0.8, -0.085, 0.19, 0.17);
+          ctx.fillStyle = "#e1faff"; ctx.fillRect(0.89, -0.046, 0.16, 0.092);
+        } else {
+          ctx.fillStyle = "#090e17"; ctx.fillRect(0.901, -0.045, 0.12, 0.09);
+          if (!lite) { ctx.fillStyle = "#ffffff25"; ctx.fillRect(0.913, 0.041, 0.078, 0.022); }
+        }
+      }
+      if (tire !== "mud") for (let i = 0; i < 2; i++) {
+        ctx.rotate(Math.PI);
+        rim(0.8, 0.035, "#ece2cbbd", 0.68, 1.07);
+        rim(0.8, 0.035, "#ece2cbbd", 1.18, 1.28);
+        rim(0.8, 0.035, "#ece2cbbd", 1.38, 1.56);
+      }
     }
     ctx.restore();
     const alloy = ctx.createLinearGradient(0, -0.67, 0.21, 0.67);
@@ -680,7 +771,7 @@ export class VehicleRenderer {
     ctx.restore();
   }
 
-  /** Centimetre-space drawing tools shared by the three baked silhouettes. */
+  /** Centimetre-space drawing tools shared by the baked silhouettes. */
   private paintKit(ctx: CanvasRenderingContext2D) {
     const ink = "#101c2a", pearl = "#fff0cf", red = "#ff4c1d";
     ctx.lineJoin = "round"; ctx.lineCap = "round";
@@ -699,6 +790,129 @@ export class VehicleRenderer {
       ctx.stroke();
     };
     return { ink, pearl, red, panel, box, rule };
+  }
+
+  /** Painted mounts are fixed to the body. Coils below them shorten in real time. */
+  private drawHardware(
+    ctx: CanvasRenderingContext2D, config: VehicleConfig, stage: number,
+    mod: EquippedParts["mod"], tire: TireId, coils: boolean,
+  ): void {
+    if (!stage && mod === "standard" && tire === "stock" && !coils) return;
+    ctx.save(); ctx.scale(0.01, 0.01);
+    const { ink, pearl, red, panel, box, rule } = this.paintKit(ctx);
+    const { deck, engine, size } = MOUNTS[config.id];
+    const steel = "#93acbc", gold = "#ffbd36";
+    if (stage) {
+      const { x, y } = config.exhaustPoint;
+      ctx.save(); ctx.translate(x * 100, y * 100);
+      if (config.id === "truck") ctx.rotate(Math.PI / 2);
+      if (config.id === "moto") ctx.translate(-15, -24);
+      ctx.scale(size, size);
+      for (const offset of [-7, 4]) {
+        box(ink, -20,offset-5,34,11,3); box(steel, -19,offset-4,31,8,2);
+        box(pearl, -17,offset-3,26,2); box(ink, -20,offset-4,7,8,2);
+        box(red, -19,offset-2,3,5,1);
+      }
+      ctx.restore();
+    }
+    if (stage === 2 || mod === "turbo") {
+      ctx.save(); ctx.translate(...engine); ctx.scale(size, size);
+      const chrome = ctx.createLinearGradient(0, -17, 0, 14);
+      chrome.addColorStop(0,"#56637d"); chrome.addColorStop(0.35,"#fafde9");
+      chrome.addColorStop(0.6,"#8da2bc"); chrome.addColorStop(1,"#414757");
+      if (stage === 2) {
+        rule(ink, 12, -18,10,-20,-7,-12,-12,1,-12);
+        rule(steel, 7, -18,10,-20,-7,-12,-12,1,-12);
+        ctx.beginPath(); ctx.arc(0,0,15,0,TAU); ctx.fillStyle = chrome; ctx.fill();
+        ctx.strokeStyle = ink; ctx.lineWidth = 3; ctx.stroke();
+        box(ink,-10,-10,20,20,10);
+        ctx.save();
+        for (let i = 0; i < 7; i++) { ctx.rotate(TAU/7); rule(steel, 2, 0,0,5,-6); }
+        ctx.restore(); box(gold,-3,-3,6,6,3);
+      }
+      if (mod === "turbo") {
+        if (stage === 2) ctx.translate(19,-10);
+        rule(ink, 7, -9,13,-9,-12,10,-12,10,9);
+        rule("#65f1f8", 3, -9,13,-9,-12,10,-12,10,9);
+        box(ink,-6,-19,15,29,3); box("#02a8c3",-4,-16,11,23,2);
+        for (let j = 0; j < 3; j++) box("#b8fcff",-4,-13+j*6,11,3,1);
+        box(red,-5,-22,14,5,1);
+      }
+      ctx.restore();
+    }
+    if (mod === "wing" || mod === "tank") {
+      ctx.save(); ctx.translate(...deck); ctx.scale(size, size);
+      if (mod === "wing") {
+        for (const x of [-13,10]) {
+          rule(ink, 7, x,6,x-13,-27); rule(steel, 3, x,4,x-13,-27);
+        }
+        panel(ink, [-57,-38,19,-30,21,-22,-56,-26], 3);
+        rule(gold, 4, -55,-37,18,-29);
+        panel(red, [-58,-44,-43,-42,-40,-22,-57,-24], 2);
+        rule(pearl, 2, -55,-39,-46,-38);
+      } else {
+        box(ink, -33,-5,67,11,2); box(steel, -34,-2,69,3);
+        box(ink,-30,-29,59,28,8); box("#ce4424",-28,-27,55,24,6);
+        box("#ff9a42",-26,-25,51,7,3); box(pearl,-22,-24,41,2);
+        for (const x of [-19,11]) { box(ink,x,-29,7,27,2); box(steel,x+1,-27,3,24,1); }
+        box(ink,-6,-34,12,6,2); box(steel,-5,-33,10,2);
+        panel(pearl,[0,-20,5,-12,0,-8,-5,-12]);
+      }
+      ctx.restore();
+    }
+    if (mod === "cage") {
+      // Trace the rigid cabin, not flexible appendages, lamps or the rider's face.
+      const cage = {
+        rally: [-115,-22,-85,-65,42,-67,80,-25],
+        moto: [-78,-36,-32,-72,22,-101,56,-99,86,-52],
+        truck: [34,-34,35,-99,120,-99,165,-45],
+        glider: [-98,-26,-58,-76,28,-76,90,-31],
+        crawler: [-36,-41,-28,-105,93,-105,146,-52],
+      }[config.id];
+      rule(ink, 9, ...cage); rule(gold, 5, ...cage); rule(pearl, 1.4, ...cage);
+      const [x,y,topX,topY] = cage;
+      rule(ink, 8, x!,y!,topX!+29,topY!);
+      rule(gold, 4, x!,y!,topX!+29,topY!);
+      for (const i of [0,cage.length - 2]) box(ink, cage[i]!-5,cage[i+1]!-4,10,8,2);
+    }
+    for (const wx of config.wheelPositions) {
+      const x = wx * 100;
+      const y = config.id === "crawler" ? -9 : config.id === "moto" ? -21 : -19;
+      if (tire !== "stock") rule(tire === "studs" ? "#a8efff" : tire === "mud" ? "#ce8950" : pearl,
+        3, x-14,y, x+14,y);
+      if (coils) {
+        const mount = this.coilMount(config, wx);
+        box(ink, mount.x-7, mount.y-5, 14, 10, 3);
+        box(steel, mount.x-4, mount.y-3, 8, 6, 2);
+      }
+    }
+    ctx.restore();
+  }
+
+  private coilMount(config: VehicleConfig, wx: number) {
+    if (config.id === "moto") return wx > 0 ? { x: 69, y: -31 } : { x: -43, y: -9 };
+    if (config.id === "crawler") return { x: wx*100 - 21, y: -16 };
+    return { x: wx*100 - Math.sign(wx)*44, y: -19 };
+  }
+
+  private drawCoils(ctx: CanvasRenderingContext2D, config: VehicleConfig, compression?: number[]): void {
+    ctx.save(); ctx.scale(0.01, 0.01); ctx.lineCap = "round"; ctx.lineJoin = "round";
+    for (let i = 0; i < config.wheelPositions.length; i++) {
+      const wx = config.wheelPositions[i]!;
+      const { x, y } = this.coilMount(config, wx);
+      const dx = wx*100 - x, dy = (config.wheelLocalY - (compression?.[i] ?? 0))*100 - y;
+      const length = Math.hypot(dx, dy);
+      ctx.save(); ctx.translate(x, y); ctx.rotate(Math.atan2(dy,dx));
+      ctx.beginPath(); ctx.moveTo(0,0); ctx.lineTo(length,0);
+      ctx.strokeStyle = "#101c2a"; ctx.lineWidth = 7; ctx.stroke();
+      ctx.strokeStyle = "#abbfcc"; ctx.lineWidth = 3; ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0,0);
+      for (let j = 1; j < 10; j++) ctx.lineTo(j*length*0.059, j%2 ? 5 : -5);
+      ctx.strokeStyle = "#152231"; ctx.lineWidth = 4.6; ctx.stroke();
+      ctx.strokeStyle = config.id === "glider" || config.id === "moto" ? "#ffb538" : "#57f3cf";
+      ctx.lineWidth = 2.5; ctx.stroke(); ctx.restore();
+    }
+    ctx.restore();
   }
 
   /** The rally machine is built in centimetres: raised arches, roll cage,
@@ -907,6 +1121,142 @@ export class VehicleRenderer {
     rule(ink,10,20,3,20,-129);rule("#8699a8",3,22,-10,22,-127);box(ink,13,-131,14,5,2);
     rule(ink,1.7,48,-102,34,-145);box(ink,43,-106,82,6,1);
     for(let j=0;j<4;j++)box(amber,50+j*19,-107,12,5,1);
+    ctx.restore();
+  }
+
+  /* ---------- aero glider ---------- */
+  private drawGlider(ctx: CanvasRenderingContext2D): void {
+    ctx.save(); ctx.scale(0.01, 0.01);
+    const { ink, pearl, red, panel, box, rule } = this.paintKit(ctx);
+    const blue = "#2e78b6", sky = "#78d6fc", gold = "#ffba41";
+    const enamel = ctx.createLinearGradient(0, -49, 0, 24);
+    enamel.addColorStop(0, "#c6f2ff"); enamel.addColorStop(0.48, sky);
+    enamel.addColorStop(0.51, blue); enamel.addColorStop(1, "#153467");
+    // Ground probes: rear skid, centre keel, nose. The spars tuck under the hard cassette.
+    panel(ink, [-157,19, 0,28, 160,16, 150,-6, -151,-9], 3);
+    panel(enamel, [-157,9,-148,-33,-118,-48,-58,-78,28,-78,93,-33,139,-25,160,-9,160,10,8,21,-156,13], 4);
+    rule(pearl, 3, -144,-29,-114,-44,-55,-73,27,-73,91,-29,138,-23);
+    // Wraparound canopy with a diagonal brace and a pilot behind the visor.
+    const glass = ctx.createLinearGradient(-20, -71, 0, -25);
+    glass.addColorStop(0, "#0c1a31"); glass.addColorStop(0.6, "#386486"); glass.addColorStop(1, ink);
+    panel(glass, [-98,-33,-52,-69,24,-69,80,-31,68,-25,-91,-27], 3);
+    panel("#c9faff40", [-61,-58,-47,-68,-25,-68,-56,-29,-83,-30]);
+    rule(ink, 6, -65,-29,-38,-68); rule(sky, 2, -67,-29,-40,-68);
+    rule(ink, 7, 26,-68,45,-29); rule("#afdbe8", 2, 27,-67,47,-29);
+    panel(ink, [-27,-29,-26,-57,-15,-54,1,-38,24,-28]);
+    box(pearl, -11,-59,26,24,11); box(ink, -3,-54,21,11,4); box(gold, -2,-52,17,3);
+    rule(red, 5, -13,-30,7,-36,26,-31); rule(ink, 3, 24,-39,31,-27);
+    // Folded high-visibility sail skins, articulated root and spindle.
+    panel(ink, [-123,-45,-59,-78,28,-78,18,-68,-55,-68,-105,-39], 3);
+    rule(gold, 4, -116,-47,-57,-75,21,-75);
+    rule("#aabec9", 2, -102,-46,-54,-71,11,-71);
+    for (const x of [-51, 7]) { box(ink,x,-78,9,12,2); box("#adc6d0",x+2,-75,5,6,2); }
+    panel(pearl, [-143,-26,-73,-24,1,3,83,-24,124,-23,70,11,0,22,-95,-4]);
+    panel(gold, [-122,-24,-93,-24,-11,6,-38,8]);
+    panel(blue, [36,5,84,-20,112,-21,55,7]);
+    panel(ink, [-71,-24,-42,-23,-9,15,-31,16]);
+    box(ink,-158,-14,12,21,2); box(red,-158,-13,9,10,2);
+    box(ink,-160,4,27,9,2); box("#9ca4aa",-159,5,17,3);
+    panel(ink, [130,-23,155,-18,160,-7,140,-4]); box("#fffada",143,-15,14,7,2);
+    for (const x of [-112,112]) {
+      panel(ink, [x-50,19,x-45,-4,x-26,-16,x+22,-16,x+45,-4,x+49,17]);
+      rule(blue, 5, x-48,11,x-42,-3,x-24,-13,x+20,-13,x+40,-3,x+47,12);
+      rule(pearl, 1.6, x-41,-5,x-25,-16,x+22,-16,x+40,-6);
+    }
+    box(ink, -56,17,114,8,2); rule(sky, 2, -45,19,45,19);
+    box(ink,-32,-26,67,44,4); box(pearl,-29,-23,61,38,2);
+    ctx.font = "italic 1000 34px Arial,sans-serif"; ctx.fillStyle = ink;
+    ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText("24", 0,-2);
+    ctx.restore();
+  }
+
+  /** Fabric and rigging move with the scene clock, not the body cache. */
+  private drawSail(ctx: CanvasRenderingContext2D, time: number, lite: boolean): void {
+    ctx.save(); ctx.scale(0.01, 0.01);
+    const { ink, pearl, panel, rule } = this.paintKit(ctx);
+    const flex = 4 * Math.sin(time * 7.5);
+    const tip = -166 + flex;
+    rule(ink, 6, -46,-73,-12,-137,14,-72);
+    rule("#cadfe7", 2, -46,-73,-12,-137,14,-72);
+    rule(ink, 2, -111,-42,-205,tip+18,-10,-128,111,-133,13,-76);
+    panel("#267bb0", [-12,-134,-129,-171-flex,43,-167,154,-124], 3);
+    panel("#c7eeff", [-234,tip,-75,-154,57,-155,155,-124,-11,-125,-162,-132], 4);
+    panel("#ffb13f", [-234,tip,-164,tip+5,-95,-130,-162,-132]);
+    panel("#1988ca", [-113,-157,-58,-153,0,-126,-44,-127]);
+    panel("#e55131", [79,-146,133,-132,155,-124,112,-124]);
+    if (!lite) {
+      for (let i = 0; i < 5; i++) rule("#17426380", 1.6, -153+i*46,-156,-99+i*40,-129);
+      rule(pearl, 2, -225,tip+2,-75,-153,57,-153,143,-127);
+    }
+    rule(ink, 4, -162,-132,-11,-125,154,-124);
+    ctx.restore();
+  }
+
+  /* ---------- snow crawler ---------- */
+  private drawCrawler(ctx: CanvasRenderingContext2D): void {
+    ctx.save(); ctx.scale(0.01, 0.01);
+    const { ink, pearl, red, panel, box, rule } = this.paintKit(ctx);
+    const amber = "#ffae3f", rust = "#b4441d", steel = "#7793a3";
+    // A riveted hull, stepped rear power deck and raked, heated cab window.
+    panel(ink, [-181,22,0,34,189,18,181,1,-172,-2], 3);
+    panel("#394c60", [-180,19,-168,-5,152,-5,184,15,0,29]);
+    panel(rust, [-174,4,-164,-60,-37,-60,-30,-107,93,-107,147,-53,176,-36,177,8], 5);
+    box(amber, -165,-56,126,45,2); box(ink, -149,-48,86,31,2);
+    for (let i = 0; i < 7; i++) rule(steel, 4, -143+i*11,-23,-138+i*11,-43);
+    box(ink,-169,-52,15,10,2); box(steel,-168,-50,10,4);
+    box(red,-173,-28,9,19,2); box("#ffc66e",-173,-25,7,5,1);
+    panel(amber, [-37,-5,-28,-104,91,-104,145,-51,173,-34,174,-5]);
+    panel(pearl, [-30,-107,93,-107,111,-89,-32,-89]);
+    box(ink,-30,-102,132,7,2);
+    for (let j = 0; j < 5; j++) box("#ffd362", -24+j*23,-101,14,4,1);
+    panel(ink, [-28,-93,99,-93,141,-51,-32,-46], 3);
+    const glass = ctx.createLinearGradient(0,-91,0,-49);
+    glass.addColorStop(0,"#192a43"); glass.addColorStop(0.6,"#41718c"); glass.addColorStop(1,"#233b4b");
+    panel(glass, [-22,-88,65,-88,69,-53,-25,-53]);
+    panel(glass, [75,-88,95,-88,130,-55,79,-53]);
+    panel("#afddeb99", [6,-88,30,-88,6,-53,-18,-53]);
+    panel("#b9edffaa", [85,-88,94,-88,127,-55,108,-55]);
+    rule(ink, 3, 113,-79,120,-85,135,-85,140,-66); box(ink,133,-81,14,20,3);
+    box(steel,135,-78,10,13,2);
+    rule(ink, 2, -33,-44,-35,-6,78,-6,75,-45);
+    box(ink,54,-40,15,5,2); box(ink,-24,-45,71,42,2); box(pearl,-21,-42,65,36,2);
+    ctx.font = "italic 1000 34px Arial,sans-serif"; ctx.fillStyle = ink;
+    ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText("55", 10,-21);
+    for (let i = 0; i < 4; i++) panel(ink, [87+i*12,-36,95+i*12,-36,105+i*12,-16,97+i*12,-16]);
+    box(ink,146,-34,29,24,4); box("#ffca68",149,-32,23,19,3); box("#fffee2",155,-31,16,15,3);
+    box(ink,159,-8,30,25,3); box(steel,162,-5,25,6,2); box(red,178,6,10,6,1);
+    rule(ink, 8, -178,9,-157,-6,141,-6,171,8); rule(steel, 3, -176,8,-157,-6,141,-6,168,7);
+    for (let i = 0; i < 12; i++) box(pearl, -150+i*25,-7,2.5,2.5,1);
+    ctx.restore();
+  }
+
+  /** Belt radius includes the cleats. Follow all four independently sprung
+   * hubs on both runs, with one dashed stroke for the moving tread plates. */
+  private drawBelt(
+    ctx: CanvasRenderingContext2D, config: VehicleConfig, spin: number,
+    compression: number[] | undefined, tire: TireId, lite: boolean,
+  ): void {
+    const xs = config.wheelPositions, last = xs.length - 1;
+    const y = (i: number) => config.wheelLocalY - (compression?.[i] ?? 0);
+    const r = config.wheelRadius - 0.06;
+    ctx.save(); ctx.lineJoin = "round";
+    ctx.beginPath(); ctx.moveTo(xs[0]!, y(0) - r);
+    for (let i = 1; i <= last; i++) ctx.lineTo(xs[i]!, y(i) - r);
+    ctx.arc(xs[last]!, y(last), r, -Math.PI / 2, Math.PI / 2);
+    for (let i = last - 1; i >= 0; i--) ctx.lineTo(xs[i]!, y(i) + r);
+    ctx.arc(xs[0]!, y(0), r, Math.PI / 2, 1.5 * Math.PI);
+    ctx.closePath(); ctx.fillStyle = "#17212e"; ctx.fill();
+    ctx.strokeStyle = "#080f19"; ctx.lineWidth = 0.12; ctx.stroke();
+    const pitch = tire === "mud" ? 0.23 : 0.16;
+    ctx.setLineDash([pitch * 0.71, pitch * 0.29]);
+    ctx.lineDashOffset = -(spin * config.wheelRadius % pitch);
+    ctx.strokeStyle = tire === "mud" ? "#8f6545" : tire === "slick" ? "#dddcca" : "#5d7183";
+    ctx.lineWidth = tire === "mud" ? 0.12 : 0.082; ctx.stroke();
+    if (tire === "studs" || !lite) {
+      ctx.setLineDash([0.04, pitch - 0.04]);
+      ctx.strokeStyle = tire === "studs" ? "#e1faff" : "#879095";
+      ctx.lineWidth = tire === "studs" ? 0.12 : 0.035; ctx.stroke();
+    }
     ctx.restore();
   }
 

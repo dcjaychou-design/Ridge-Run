@@ -13,10 +13,11 @@ import {
 } from "../src/render/RenderQuality.ts";
 import { SkyRenderer } from "../src/render/SkyRenderer.ts";
 import { TerrainRenderer } from "../src/render/TerrainRenderer.ts";
-import { VehicleRenderer } from "../src/render/VehicleRenderer.ts";
+import { VehicleRenderer, type VehicleVisual } from "../src/render/VehicleRenderer.ts";
 import { readViewportMetrics } from "../src/ui/ViewportController.ts";
-import { VEHICLES } from "../src/constants.ts";
-import type { GhostRecord, RenderContext } from "../src/types.ts";
+import { VEHICLES, VEHICLE_ORDER } from "../src/constants.ts";
+import { VehiclePhysics } from "../src/physics/VehiclePhysics.ts";
+import type { GhostRecord, RenderContext, VehicleId } from "../src/types.ts";
 
 // The four-season route exercises all transitions and weather layers.
 test.beforeEach(() => setWorldSeed(0, undefined, "medley"));
@@ -439,12 +440,13 @@ test("VehicleRenderer refreshes baked body sprites after webfonts load and track
     const renderer = new VehicleRenderer();
     const config = VEHICLES.moto;
     const record: GhostRecord = {
-      version: 2,
+      version: 1,
       mode: "standard",
-      seed: 1,
+      seed: 0,
+      mapId: "medley",
       vehicleId: "moto",
       distance: 250,
-      samples: [],
+      frames: [],
     };
     const rc: RenderContext = {
       ctx: mockCtx as unknown as CanvasRenderingContext2D,
@@ -480,4 +482,163 @@ test("VehicleRenderer refreshes baked body sprites after webfonts load and track
   } finally {
     globalThis.document = oldDoc;
   }
+});
+
+/** Record actual drawing commands on separate live and offscreen contexts. */
+function vehicleHarness(t: import("node:test").TestContext) {
+  const original = globalThis.document;
+  t.after(() => { globalThis.document = original; });
+  const live: string[] = [], bodies: string[][] = [];
+  let clears = 0, resizes = 0;
+  const gradient = { addColorStop() {} };
+  function context(log: string[]) {
+    const ctx = {
+      globalAlpha: 1,
+      createLinearGradient: () => gradient, createRadialGradient: () => gradient,
+      measureText: (s: string) => ({ width: s.length * 6 }),
+      clearRect() { clears++; log.length = 0; },
+      drawImage() { log.push("blit"); },
+    };
+    return new Proxy(ctx, {
+      get(target, prop) {
+        if (prop in target) return Reflect.get(target, prop);
+        return (...args: unknown[]) => {
+          for (const arg of args) if (typeof arg === "number") assert.ok(Number.isFinite(arg));
+          log.push(`${String(prop)}:${args.join(",")}`);
+        };
+      },
+      set(target, prop, value) {
+        if (typeof value === "string") log.push(`${String(prop)}:${value}`);
+        return Reflect.set(target, prop, value);
+      },
+    }) as unknown as CanvasRenderingContext2D;
+  }
+  globalThis.document = {
+    createElement() {
+      const log: string[] = [];
+      bodies.push(log);
+      const offscreen = context(log);
+      let width = 0, height = 0;
+      return {
+        get width() { return width; }, set width(v: number) { resizes++; width = v; },
+        get height() { return height; }, set height(v: number) { resizes++; height = v; },
+        getContext: () => offscreen,
+      };
+    },
+  } as unknown as Document;
+  const rc: RenderContext = {
+    ctx: context(live), width: 720, height: 400, time: 0, view: { x: 6, y: 0, scale: 30 },
+    palette: biomePaletteAt(0), stage: stageInfoAt(0), quality: QUALITY_PROFILES.high,
+  };
+  const renderer = new VehicleRenderer();
+  const visual: VehicleVisual = {
+    upgrades: { engine: 1, suspension: 1, tires: 1, fuel: 1 }, parts: { tire: "stock", mod: "standard" },
+  };
+  function preview(id: VehicleId) {
+    live.length = 0;
+    renderer.drawPreview(rc.ctx, 380, 220, VEHICLES[id], rc.time, visual);
+  }
+  return { renderer, rc, live, bodies, visual, preview, get clears() { return clears; }, get resizes() { return resizes; } };
+}
+
+test("body cache follows visible upgrades and both slots; old canvases are recycled without resizing", t => {
+  const h = vehicleHarness(t);
+  const { upgrades, parts } = h.visual;
+  h.preview("rally");
+  Object.assign(upgrades, { engine: 4, tires: 10, suspension: 4, fuel: 10 });
+  h.preview("rally");
+  assert.equal(h.bodies.length, 1);
+  upgrades.engine = 5; h.preview("rally");
+  upgrades.engine = 8; h.preview("rally");
+  assert.equal(h.bodies.length, 2);
+  upgrades.engine = 9; h.preview("rally");
+  upgrades.suspension = 5; h.preview("rally");
+  assert.ok(h.live.includes("strokeStyle:#57f3cf"));
+  parts.tire = "studs"; h.preview("rally");
+  assert.ok(h.live.includes("fillStyle:#e1faff"));
+  parts.mod = "cage"; h.preview("rally");
+  assert.equal(h.bodies.length, 6);
+  assert.equal(new Set(h.bodies.map(body => body.join(";"))).size, 6, "each threshold paints a different body");
+  const resizes = h.resizes;
+  for (const mod of ["wing", "tank", "turbo"] as const) {
+    parts.mod = mod; h.preview("rally");
+    assert.equal(h.bodies.length, 6);
+  }
+  assert.equal(h.clears, 3);
+  assert.equal(h.resizes, resizes);
+  assert.equal(new Set(h.bodies.map(body => body.join(";"))).size, 6);
+  parts.mod = "cage"; h.preview("rally");
+  assert.equal(h.clears, 3, "the recent cage is still warm");
+  parts.tire = "mud"; h.preview("rally");
+  assert.ok(h.live.includes("fillStyle:#80634e"));
+  parts.tire = "slick"; h.preview("rally");
+  assert.ok(h.live.some(s => s.startsWith("fillText:RIDGE,")));
+});
+
+test("five numbered silhouettes share previews and posters, while rival ghosts default to factory trim", t => {
+  const h = vehicleHarness(t);
+  h.visual.parts = { tire: "slick", mod: "tank" };
+  for (const id of VEHICLE_ORDER) {
+    h.preview(id);
+    const config = VEHICLES[id];
+    const body = h.bodies.at(-1)!;
+    assert.ok(body.some(s => s.startsWith(`fillText:${config.number},`)), id);
+    h.renderer.drawHero(h.rc.ctx, config, 100, 200, 60, 0, 1, 2, h.visual);
+  }
+  assert.equal(h.bodies.length, 5);
+  h.live.length = 0;
+  const record: GhostRecord = { version: 1, mode: "standard", mapId: "medley", seed: 0,
+    vehicleId: "glider", distance: 300, frames: [] };
+  h.renderer.drawGhost(h.rc, VEHICLES.glider, { x: 6, y: 0, angle: 0, finished: false }, record, "rival", 0);
+  assert.equal(h.bodies.length, 6);
+  assert.ok(!h.live.some(s => s.startsWith("fillText:RIDGE,")));
+  assert.ok(!h.bodies.at(-1)!.includes("fillStyle:#ce4424"));
+});
+
+test("glider fabric moves only on the live layer and remains visible at lite quality", t => {
+  const h = vehicleHarness(t);
+  const car = new VehiclePhysics(VEHICLES.glider).car;
+  const draw = () => {
+    h.live.length = 0;
+    h.renderer.draw(h.rc, car, VEHICLES.glider, h.visual);
+    return [...h.live];
+  };
+  const folded = draw();
+  h.visual.gliding = true;
+  const spread = draw();
+  assert.ok(spread.includes("fillStyle:#c7eeff"));
+  assert.deepEqual(draw(), spread, "paused scene time freezes wing flex");
+  h.rc.time = 0.31;
+  assert.notDeepEqual(draw(), spread);
+  h.rc.quality = QUALITY_PROFILES.lite;
+  const lite = draw();
+  assert.ok(lite.includes("fillStyle:#c7eeff") && lite.length < spread.length);
+  h.visual.gliding = false; h.rc.time = 0; h.rc.quality = QUALITY_PROFILES.high;
+  assert.deepEqual(draw(), folded);
+  assert.equal(h.bodies.length, 1);
+});
+
+test("crawler belt follows every independent hub and rotating tread without rebaking", t => {
+  const h = vehicleHarness(t);
+  const config = VEHICLES.crawler;
+  const car = new VehiclePhysics(config).car;
+  h.visual.upgrades.suspension = 5;
+  h.visual.parts.tire = "studs";
+  h.rc.quality = QUALITY_PROFILES.lite;
+  const belt = () => {
+    h.live.length = 0; h.renderer.draw(h.rc, car, config, h.visual);
+    const end = h.live.indexOf("strokeStyle:#080f19");
+    assert.ok(end > 0 && h.live.includes("strokeStyle:#e1faff"));
+    return h.live.slice(h.live.lastIndexOf("beginPath:", end), end);
+  };
+  const relaxed = belt();
+  for (let i = 0; i < config.wheelPositions.length; i++) {
+    car.wheelCompression[i] = 0.16;
+    assert.notDeepEqual(belt(), relaxed, `support wheel ${i}`);
+    car.wheelCompression[i] = 0;
+  }
+  car.wheelSpin.fill(1.7);
+  assert.deepEqual(belt(), relaxed);
+  assert.ok(h.live.some(op => op.startsWith("setLineDash:")));
+  assert.equal(h.bodies.length, 1);
 });
