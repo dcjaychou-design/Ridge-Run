@@ -325,6 +325,7 @@ npm run offline   # 可选：生成 .artifacts/Ridge-Run.html，双击即可离�
 │   ├── missions.ts                    # 六类三档悬赏模板、追踪与轮换
 │   ├── notices.ts                     # 内建「山脊公报」数据与 LATEST_NOTICE_ID
 │   ├── storage.ts                     # v2 持久化、规则集迁移备份与损坏容错
+│   ├── trials.ts                      # 24 关驾照考核定义、目标校验与四档奖牌结算
 │   ├── utils.ts                       # 数学工具、秒表格式化、色彩量化与颜色缓存
 │   ├── style.css / polish.css         # 基础控件、破晓拉力首页、安全视口与响应式样式
 │   ├── audio/AudioController.ts       # 五车声浪、滑翔与阵风声景、木桥压弯声和后台挂起
@@ -397,6 +398,7 @@ npm run offline   # 可选：生成 .artifacts/Ridge-Run.html，双击即可离�
     ├── render-cache.test.ts           # 远景分帧、画质档位、地形合批、视口测量与缓存回归
     ├── strata-cache.test.ts           # 岩层缓存复用、种子失效与上限回归
     ├── showcase.test.ts               # 首页展示贴坡与视角隔离测试
+    ├── trials.test.ts                 # 24 关考核完整性、实景机关校验、四档奖牌与防滚架解锁
     ├── ui-performance.test.ts         # HUD 无变更零写入、Toast 优先级与隐藏悬赏延后刷新
     └── docs-sync.test.ts              # 版本号四处联动、山脊公报结构与 README 工程路径校验
 ```
