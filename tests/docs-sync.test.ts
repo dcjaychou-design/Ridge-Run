@@ -4,8 +4,12 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { CURRENT_RULESET, CURRENT_TERRAIN_VERSION, RULESET_BACKUP_KEY, VEHICLE_ORDER, VEHICLES } from "../src/constants.ts";
+import { CHASE_ENGULF_LIMIT, CHASE_START_OFFSET } from "../src/chase.ts";
+import { LIVERIES, LIVERY_ORDER } from "../src/liveries.ts";
 import { MAP_ORDER, MAPS } from "../src/physics/maps.ts";
 import { MODS, PARTS, TIRES, recommendedParts } from "../src/physics/parts.ts";
+import { ROGUELITE_CARDS } from "../src/roguelite.ts";
+import { TRIALS } from "../src/trials.ts";
 import { LATEST_NOTICE_ID, NOTICES } from "../src/notices.ts";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -167,5 +171,30 @@ test("player tables match the garage unlock prices, vehicle specs and official l
     const { tire, mod } = recommendedParts(id);
     const row = `| ${MAPS[id].name} | ${PARTS[tire].name} | ${PARTS[mod].name} |`;
     assert.ok(lines.includes(row), `Incorrect official kit: ${id}`);
+  }
+});
+
+test("v6.2 docs reflect 24 trials, 4 honor liveries, 24 roguelite cards, storm chase and save fields", () => {
+  const readme = readText("README.md");
+  assert.equal(TRIALS.length, 24);
+  assert.equal(LIVERY_ORDER.length, 4);
+  assert.equal(ROGUELITE_CARDS.length, 24);
+  assert.equal(PARTS.cage.unlock?.target, 5);
+
+  assert.ok(readme.includes("24 关驾照考核"));
+  assert.ok(readme.includes("24 张分档词条卡"));
+  assert.ok(readme.includes(`${CHASE_START_OFFSET}m`));
+  assert.ok(readme.includes(`${CHASE_ENGULF_LIMIT}s`));
+  for (const id of LIVERY_ORDER) {
+    assert.ok(readme.includes(`${LIVERIES[id].name} \`${id}\``), `Missing livery in README: ${id}`);
+  }
+  for (const field of [
+    "trialMedals",
+    "unlockedLiveries",
+    "equippedLivery",
+    "mapRogueliteBests",
+    "mapChaseBests",
+  ]) {
+    assert.ok(readme.includes(`\`${field}\``), `Missing v6.2 save field in README: ${field}`);
   }
 });
