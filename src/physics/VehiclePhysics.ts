@@ -157,18 +157,26 @@ export class VehiclePhysics {
     return true;
   }
 
-  /** Drop the car back onto the ridge after a crash / soft-lock. */
-  teleportTo(x: number): void {
-    this.placeAt(x, 0.32);
+  /** Drop the car back onto the ridge (or an intact bridge deck) after a crash / soft-lock. */
+  teleportTo(x: number, deck?: Bridge | null): void {
+    this.placeAt(x, 0.32, deck);
   }
 
-  /** Fit chassis pitch to the sampled ground under every wheel, then seat it. */
-  private placeAt(x: number, lift: number): void {
+  /** Fit chassis pitch to the sampled surface under every wheel, then seat it. */
+  private placeAt(x: number, lift: number, deck?: Bridge | null): void {
     const car = this.car;
     const config = this.config;
     const wheelCount = config.wheelPositions.length;
     const ly = config.wheelLocalY;
-    let angle = Math.atan(slopeAt(x));
+    const span = deck && !this.bridges.broken.has(deck.index) ? deck : null;
+    // Seat above the unloaded (or rebounding) plank so a loaded bridge springing
+    // back upward cannot catch up to the tires before deckContact arms `above`.
+    const sag = span && this.bridges.active === span.index ? Math.min(0, this.bridges.sag) : 0;
+    const surfaceY = (wx: number): number =>
+      span && wx >= span.start && wx <= span.end ? bridgeY(span, wx, sag) : heightAt(wx);
+    const surfaceSlope = (wx: number): number =>
+      span && wx >= span.start && wx <= span.end ? bridgeSlope(span, wx, sag) : slopeAt(wx);
+    let angle = Math.atan(surfaceSlope(x));
 
     for (let iter = 0; iter < 3; iter++) {
       const c = Math.cos(angle);
@@ -180,7 +188,7 @@ export class VehiclePhysics {
       for (let i = 0; i < wheelCount; i++) {
         const lx = config.wheelPositions[i]!;
         const wx = x + lx * c - ly * s;
-        const gy = heightAt(wx);
+        const gy = surfaceY(wx);
         worldX.push(wx);
         groundY.push(gy);
         sumX += wx;
@@ -195,18 +203,18 @@ export class VehiclePhysics {
         num += dx * (groundY[i]! - meanY);
         den += dx * dx;
       }
-      angle = Math.atan(den > 1e-9 ? num / den : slopeAt(x));
+      angle = Math.atan(den > 1e-9 ? num / den : surfaceSlope(x));
     }
 
     const c = Math.cos(angle);
     const s = Math.sin(angle);
-    // The wheel centre sits r / cos(pitch) above the ground along world Y.
+    // The wheel centre sits r / cos(pitch) above the surface along world Y.
     const radiusOffset = config.wheelRadius / Math.max(0.25, c);
     let desiredYSum = 0;
     for (let i = 0; i < wheelCount; i++) {
       const lx = config.wheelPositions[i]!;
       const wx = x + lx * c - ly * s;
-      const gy = heightAt(wx);
+      const gy = surfaceY(wx);
       desiredYSum += gy - radiusOffset - lx * s - ly * c;
     }
 

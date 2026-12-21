@@ -70,7 +70,7 @@ import { MAPS } from "./physics/maps";
 import { deriveBuildStats } from "./physics/parts";
 import { VehiclePhysics } from "./physics/VehiclePhysics";
 import { stageInfoAt, surfaceAt } from "./physics/biomes";
-import { contactSlope, windAt } from "./physics/crossings";
+import { bridgeAt, bridgeY, contactSlope, windAt } from "./physics/crossings";
 import { fuelBurnRate, remainingNitro, requestNitro } from "./physics/fuel";
 import { canRescue, recoveryPosition } from "./physics/recovery";
 import { getWorldMap, segmentKindAt, setWorldSeed } from "./physics/terrain";
@@ -986,7 +986,14 @@ function respawn(kind: "stall" | "rescue" | "cage"): void {
   const cost = cage ? 0 : rescue ? RESCUE_FUEL_COST : RESPAWN_FUEL_COST;
   session.nitroActive = false;
   session.gliding = false;
-  physics.teleportTo(cage ? car.x : recoveryPosition(car.x));
+  const bridges = session.props.bridges;
+  const span = cage ? bridgeAt(car.x, bridges) : null;
+  const sag = span && bridges.active === span.index ? bridges.sag : 0;
+  const deck =
+    span && (bridges.wheels !== 0 || car.y <= bridgeY(span, car.x, sag))
+      ? span
+      : null;
+  physics.teleportTo(cage ? car.x : recoveryPosition(car.x), deck);
   if (cage) {
     session.cageUsed = true;
     car.vy = -CAGE_BOUNCE_SPEED;

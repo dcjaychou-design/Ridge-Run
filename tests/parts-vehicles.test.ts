@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  BRIDGE_BREAK_TIME, FUEL_BURN_NITRO, GOAL_STEP, GRAVITY, MAX_SAVE_INT, MAX_SPRINT_MS,
+  BRIDGE_BREAK_TIME, CAGE_BOUNCE_SPEED, FUEL_BURN_NITRO, GOAL_STEP, GRAVITY, MAX_SAVE_INT, MAX_SPRINT_MS,
   MAX_VERTICAL_SPEED, START_X, SUSPENSION_TRAVEL, VEHICLES, WIND_PITCH_FACTOR, deriveVehicleStats,
 } from "../src/constants.ts";
 import { fairUpgrades, refreshDaily } from "../src/daily.ts";
@@ -443,6 +443,52 @@ test("reseating under an intact bridge clears the previous deck approach and whe
     }
     assert.ok(car.contactCount > 0);
   }
+});
+
+test("roll-cage bounce stays on an intact bridge deck while broken or valley crashes seat on ground", () => {
+  setWorldSeed(0, undefined, "trestle");
+  for (const id of ["rally", "crawler"] as const) {
+    const { rig, car, step, bridges, span } = overBridge(id, 0.12, 0, "cage");
+    for (let i = 0; i < 180; i++) step();
+    assert.ok(bridges.wheels !== 0 && bridges.sag > 0.15);
+    rig.forceCrash();
+    rig.teleportTo(car.x, span);
+    car.vy = -CAGE_BOUNCE_SPEED;
+    assert.equal(car.crashed, false);
+    assert.ok(car.y < bridgeY(span, car.x));
+    step();
+    assert.ok(bridges.above !== 0, `${id} arms deck approach above rebounding planks`);
+    for (let i = 0; i < 160; i++) step();
+    assert.ok(bridges.wheels !== 0 && bridges.load > 0, `${id} lands back on the intact deck`);
+    assert.ok(car.y < bridgeY(span, car.x, bridges.sag));
+  }
+
+  // Near the bank lip (front on bridge, rear on solid bank) stays continuous.
+  const lip = overBridge("rally", 0.12, 0, "cage");
+  lip.rig.teleportTo(lip.span.start + 0.4, lip.span);
+  lip.car.vy = -CAGE_BOUNCE_SPEED;
+  for (let i = 0; i < 120; i++) lip.step();
+  assert.ok(lip.car.contactCount > 0 && lip.car.y < bridgeY(lip.span, lip.span.start + 0.4, lip.bridges.sag));
+
+  // A broken bridge ignores the deck hint and seats safely on the valley floor.
+  const broken = overBridge("crawler", 0.12, 0, "cage");
+  broken.step();
+  broken.bridges.broken.add(broken.span.index);
+  broken.rig.teleportTo(broken.car.x, broken.span);
+  assert.ok(broken.car.y > bridgeY(broken.span, broken.car.x));
+  for (let i = 0; i < 120; i++) broken.step();
+  assert.equal(broken.bridges.wheels, 0);
+  assert.ok(broken.car.contactCount > 0);
+
+  // Flipping in the valley under an intact bridge (deck = null) stays in the valley.
+  const valley = overBridge("rally", 0.12, 0, "cage");
+  valley.step();
+  valley.rig.teleportTo(valley.car.x, null);
+  valley.car.vy = -CAGE_BOUNCE_SPEED;
+  assert.ok(valley.car.y > bridgeY(valley.span, valley.car.x));
+  for (let i = 0; i < 120; i++) valley.step();
+  assert.equal(valley.bridges.wheels, 0);
+  assert.ok(valley.car.contactCount > 0);
 });
 
 test("spring load includes cage mass, relaxes after departure and only sustained overload breaks a span", () => {
