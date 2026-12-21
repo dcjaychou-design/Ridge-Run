@@ -5,12 +5,14 @@ import {
 } from "../constants";
 import { ghostProgress } from "../ghost/GhostSystem";
 import type { GhostPose } from "../ghost/GhostSystem";
+import { LIVERIES, liveryHalo } from "../liveries";
 import { heightAt, slopeAt } from "../physics/terrain";
 import type {
   CarState,
   EquippedParts,
   GhostKind,
   GhostRecord,
+  LiveryId,
   RenderContext,
   TireId,
   UpgradeLevels,
@@ -28,6 +30,7 @@ export interface GhostScreenPos {
 export interface VehicleVisual {
   upgrades: UpgradeLevels;
   parts: EquippedParts;
+  livery?: LiveryId;
   gliding?: boolean;
 }
 
@@ -229,13 +232,14 @@ export class VehicleRenderer {
     ctx.translate(width / 2, height / 2 + scale * (openWing ? 0.4 : 0.04));
 
     // accent halo behind the machine
+    const haloColor = liveryHalo(visual?.livery, config.accent);
     ctx.save();
     ctx.globalCompositeOperation = "lighter";
     ctx.translate(0, -scale * 0.05); ctx.scale(scale * 2.7, scale * 1.25);
     const glow = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
-    glow.addColorStop(0, withAlpha(config.accent, 0.16));
-    glow.addColorStop(0.45, withAlpha(config.accent, 0.07));
-    glow.addColorStop(1, withAlpha(config.accent, 0));
+    glow.addColorStop(0, withAlpha(haloColor, 0.16));
+    glow.addColorStop(0.45, withAlpha(haloColor, 0.07));
+    glow.addColorStop(1, withAlpha(haloColor, 0));
     ctx.fillStyle = glow; ctx.fillRect(-1, -1, 2, 2);
     ctx.restore();
 
@@ -576,9 +580,10 @@ export class VehicleRenderer {
   ): void {
     const tire = visual?.parts.tire ?? "stock";
     const coils = (visual?.upgrades.suspension ?? 1) >= 5;
-    if (config.id === "glider" && visual?.gliding) this.drawSail(ctx, time, lite);
+    const livery: LiveryId = visual?.livery ?? "factory";
+    if (config.id === "glider" && visual?.gliding) this.drawSail(ctx, time, lite, livery);
     this.drawRunningGear(ctx, config, wheelSpin, compression, tire, lite);
-    this.drawBodySprite(ctx, config, visual, coils, tire);
+    this.drawBodySprite(ctx, config, visual, coils, tire, livery);
     if (config.id === "moto") this.drawMotoAntenna(ctx, time);
     if (coils) this.drawCoils(ctx, config, compression);
     const tracked = config.id === "crawler";
@@ -595,13 +600,13 @@ export class VehicleRenderer {
    * This also keeps local material gradients correct as the chassis rotates. */
   private drawBodySprite(
     ctx: CanvasRenderingContext2D, config: VehicleConfig, visual: VehicleVisual | undefined,
-    coils: boolean, tire: TireId,
+    coils: boolean, tire: TireId, livery: LiveryId,
   ): void {
     const engine = visual?.upgrades.engine ?? 1;
     const stage = engine >= 9 ? 2 : engine >= 5 ? 1 : 0;
     const mod = visual?.parts.mod ?? "standard";
     // Key only visible tiers, never individual levels, wheel travel or wing motion.
-    const key = `${config.id}:${stage}:${+coils}:${tire}:${mod}`;
+    const key = `${config.id}:${stage}:${+coils}:${tire}:${mod}:${livery}`;
     let sprite = this.bodySprites.get(key);
     if (sprite && this.bodySprites.size === BODY_SPRITE_LIMIT) {
       this.bodySprites.delete(key);
@@ -629,11 +634,11 @@ export class VehicleRenderer {
       c.save();
       c.scale(scale, scale); c.translate(-x, -y);
       switch (config.id) {
-        case "rally": this.drawRally(c); break;
-        case "moto": this.drawMoto(c); break;
-        case "truck": this.drawTruck(c); break;
-        case "glider": this.drawGlider(c); break;
-        case "crawler": this.drawCrawler(c); break;
+        case "rally": this.drawRally(c, livery); break;
+        case "moto": this.drawMoto(c, livery); break;
+        case "truck": this.drawTruck(c, livery); break;
+        case "glider": this.drawGlider(c, livery); break;
+        case "crawler": this.drawCrawler(c, livery); break;
       }
       this.drawHardware(c, config, stage, mod, tire, coils);
       c.restore();
@@ -917,18 +922,28 @@ export class VehicleRenderer {
 
   /** The rally machine is built in centimetres: raised arches, roll cage,
    * split paint, rally light rack and a short illuminated Kamm tail. */
-  private drawRally(ctx: CanvasRenderingContext2D): void {
+  private drawRally(ctx: CanvasRenderingContext2D, livery: LiveryId = "factory"): void {
     ctx.save(); ctx.scale(0.01, 0.01);
-    const { ink, pearl, red, panel, box, rule } = this.paintKit(ctx);
+    const { ink, pearl: basePearl, red: baseRed, panel, box, rule } = this.paintKit(ctx);
+    const custom = livery !== "factory";
+    const pal = LIVERIES[livery].palette;
+    const pearl = custom ? pal.secondary : basePearl;
+    const red = custom ? pal.accent : baseRed;
+    const stripe = custom ? pal.trim : "#ffb030";
     // Skid pan and flexible mud flaps are below the body hem.
     panel("#0b111c", [-153,20,-103,34,105,34,153,15,116,2,-140,-2]);
-    panel("#c63820", [-158,12,-146,17,-153,51,-163,49],2);
-    panel("#b22a1b", [59,13,67,19,62,49,53,47],2);
+    panel(custom ? pal.bodyDark : "#c63820", [-158,12,-146,17,-153,51,-163,49],2);
+    panel(custom ? pal.bodyDark : "#b22a1b", [59,13,67,19,62,49,53,47],2);
     box("#59586a", -162,19,17,6,2); box(ink,-163,20,5,4,1);
     const paint = ctx.createLinearGradient(0, -66, 0, 33);
-    paint.addColorStop(0, "#ffb04b"); paint.addColorStop(0.36, "#f74216");
-    paint.addColorStop(0.44, "#ff7831"); paint.addColorStop(0.46, "#ff521a");
-    paint.addColorStop(0.69, "#e83814"); paint.addColorStop(1, "#87212a");
+    if (custom) {
+      paint.addColorStop(0, pal.bodyTop); paint.addColorStop(0.45, pal.bodyMid);
+      paint.addColorStop(1, pal.bodyDark);
+    } else {
+      paint.addColorStop(0, "#ffb04b"); paint.addColorStop(0.36, "#f74216");
+      paint.addColorStop(0.44, "#ff7831"); paint.addColorStop(0.46, "#ff521a");
+      paint.addColorStop(0.69, "#e83814"); paint.addColorStop(1, "#87212a");
+    }
     panel(paint, [-159,14,-157,-24,-135,-33,-100,-63,-64,-69,42,-69,55,-64,89,-32,145,-23,157,-14,156,11,148,23,-141,26],4);
     // Tail wing, aerial, rack and weatherproof auxiliary lamps.
     panel(ink, [-147,-33,-150,-47,-141,-47,-130,-30]);
@@ -970,9 +985,14 @@ export class VehicleRenderer {
     // The diagonal bands echo the custom title lettering.
     panel(ink, [-139,-24,-74,-24,-20,23,-79,23]);
     panel(pearl, [-120,-24,-98,-24,-46,21,-64,21]);
-    panel("#ffb030", [-95,-24,-84,-24,-34,21,-44,21]);
+    panel(stripe, [-95,-24,-84,-24,-34,21,-44,21]);
     panel(pearl, [-24,13,23,13,82,-18,113,-18,49,21,-25,21]);
     panel(ink,[34,21,90,-17,103,-17,53,21]);
+    if (livery === "ace") {
+      rule(pal.accent, 3, -152, -20, 144, -15);
+    } else if (livery === "carbon") {
+      rule(pal.accent, 2.2, -148, 12, 140, 12);
+    }
     box(ink,-60,21,120,9,1);box("#758186",-55,22,112,2);
     rule("#512932",1.1,-41,-25,-44,17,54,17,62,-23);box(ink,-36,-21,14,3,1);
     box(ink,45,-34,18,9,2);box(red,48,-33,13,3,1);
@@ -985,9 +1005,9 @@ export class VehicleRenderer {
         box("#dbd4bd",x+v[0]!-1,v[1]!-1,2,2,0.9);
       }
     }
-    box(pearl,-29,-21,54,40,1);box(ink,-29,-21,54,7);
+    box(basePearl,-29,-21,54,40,1);box(ink,-29,-21,54,7);
     ctx.textAlign = "center"; ctx.textBaseline = "middle";
-    ctx.fillStyle = pearl;ctx.font = 'bold 5px sans-serif';ctx.fillText("RIDGE   /   RALLY",-2,-17);
+    ctx.fillStyle = basePearl;ctx.font = 'bold 5px sans-serif';ctx.fillText("RIDGE   /   RALLY",-2,-17);
     ctx.fillStyle = ink;ctx.font = 'italic 1000 34px Arial,sans-serif';ctx.fillText("07",-3,4);
     box(pearl,30,-17,10,3);box(pearl,30,-12,16,1.6);box(ink,31,-8,8,1.5);
     for (let j=0; j<3; j++) rule(red,3,36+j*6,26,39+j*6,23);
@@ -1008,10 +1028,14 @@ export class VehicleRenderer {
   }
 
   /* ---------- ridge runner ---------- */
-  private drawMoto(ctx: CanvasRenderingContext2D): void {
+  private drawMoto(ctx: CanvasRenderingContext2D, livery: LiveryId = "factory"): void {
     ctx.save(); ctx.scale(0.01, 0.01);
-    const { ink, pearl, red, panel, box, rule } = this.paintKit(ctx);
-    const mint = "#69dfcd", aqua = "#218b92";
+    const { ink, pearl, red: baseRed, panel, box, rule } = this.paintKit(ctx);
+    const custom = livery !== "factory";
+    const pal = LIVERIES[livery].palette;
+    const mint = custom ? pal.bodyTop : "#69dfcd";
+    const aqua = custom ? pal.bodyDark : "#218b92";
+    const red = custom ? pal.accent : baseRed;
     // Trellis frame, skid plate and finned crankcase.
     rule(ink,9,-85,5,-22,-37,48,-27,44,6,16,29,-33,28,-65,-15);
     rule(mint,4,-85,5,-22,-37,48,-27,44,6,16,29,-33,28,-65,-15);
@@ -1070,16 +1094,22 @@ export class VehicleRenderer {
   }
 
   /* ---------- polar hauler ---------- */
-  private drawTruck(ctx: CanvasRenderingContext2D): void {
+  private drawTruck(ctx: CanvasRenderingContext2D, livery: LiveryId = "factory"): void {
     ctx.save();ctx.scale(0.01,0.01);
-    const { ink, pearl, red, panel, box, rule } = this.paintKit(ctx);
-    const blue = "#315571", glass = "#142939", amber = "#ff9932";
+    const { ink, pearl: basePearl, red: baseRed, panel, box, rule } = this.paintKit(ctx);
+    const custom = livery !== "factory";
+    const pal = LIVERIES[livery].palette;
+    const pearl = custom ? (livery === "ace" ? pal.bodyTop : pal.secondary) : basePearl;
+    const red = custom ? pal.accent : baseRed;
+    const blue = custom ? pal.bodyMid : "#315571";
+    const glass = custom ? pal.bodyDark : "#142939";
+    const amber = custom ? pal.trim : "#ff9932";
     box(ink,-221,2,416,28,4);
     box("#718591",-86,5,143,28,4);box(ink,-74,12,126,8,2);
     for (const x of [-71,-51,25,43]) box("#99b1b7",x,7,6,24,1);
     box(ink,-218,-95,238,116,5);
     const cargo = ctx.createLinearGradient(0,-92,0,17);
-    cargo.addColorStop(0,"#648b9d");cargo.addColorStop(0.45,blue);cargo.addColorStop(1,glass);
+    cargo.addColorStop(0, custom ? pal.bodyTop : "#648b9d");cargo.addColorStop(0.45,blue);cargo.addColorStop(1,glass);
     box("#c5dfda",-214,-91,229,103,1);ctx.fillStyle = cargo;ctx.fillRect(-211,-87,224,96);
     // Ridgeline vinyl, rear ladder and window ports.
     panel("#aecaca",[-210,-25,-163,-48,-144,-38,-76,-78,-31,-42,-15,-51,12,-24,12,-10,-210,-9]);
@@ -1105,7 +1135,7 @@ export class VehicleRenderer {
     rule("#6b92a3",4,51,-87,51,-55);rule(ink,3.5,119,-92,139,-53);
     box(ink,134,-69,18,15,3);box("#899dac",137,-67,12,4,1);
     rule(ink,2,42,-46,42,14,119,14,126,-45);
-    box(pearl,53,-41,50,38,2);ctx.fillStyle = ink;ctx.font = "italic 900 32px Arial,sans-serif";
+    box(basePearl,53,-41,50,38,2);ctx.fillStyle = ink;ctx.font = "italic 900 32px Arial,sans-serif";
     ctx.fillText("88",58,-20);
     box(ink,107,-41,12,4,1);box(ink,146,-38,25,47,2);
     for(let j=0;j<4;j++)box("#92a4ae",149,-36+5*j,21,1);
@@ -1125,13 +1155,19 @@ export class VehicleRenderer {
   }
 
   /* ---------- aero glider ---------- */
-  private drawGlider(ctx: CanvasRenderingContext2D): void {
+  private drawGlider(ctx: CanvasRenderingContext2D, livery: LiveryId = "factory"): void {
     ctx.save(); ctx.scale(0.01, 0.01);
-    const { ink, pearl, red, panel, box, rule } = this.paintKit(ctx);
-    const blue = "#2e78b6", sky = "#78d6fc", gold = "#ffba41";
+    const { ink, pearl: basePearl, red: baseRed, panel, box, rule } = this.paintKit(ctx);
+    const custom = livery !== "factory";
+    const pal = LIVERIES[livery].palette;
+    const pearl = custom ? pal.secondary : basePearl;
+    const red = custom ? pal.accent : baseRed;
+    const blue = custom ? pal.bodyMid : "#2e78b6";
+    const sky = custom ? pal.bodyTop : "#78d6fc";
+    const gold = custom ? pal.trim : "#ffba41";
     const enamel = ctx.createLinearGradient(0, -49, 0, 24);
-    enamel.addColorStop(0, "#c6f2ff"); enamel.addColorStop(0.48, sky);
-    enamel.addColorStop(0.51, blue); enamel.addColorStop(1, "#153467");
+    enamel.addColorStop(0, custom ? pal.bodyTop : "#c6f2ff"); enamel.addColorStop(0.48, sky);
+    enamel.addColorStop(0.51, blue); enamel.addColorStop(1, custom ? pal.bodyDark : "#153467");
     // Ground probes: rear skid, centre keel, nose. The spars tuck under the hard cassette.
     panel(ink, [-157,19, 0,28, 160,16, 150,-6, -151,-9], 3);
     panel(enamel, [-157,9,-148,-33,-118,-48,-58,-78,28,-78,93,-33,139,-25,160,-9,160,10,8,21,-156,13], 4);
@@ -1164,26 +1200,28 @@ export class VehicleRenderer {
       rule(pearl, 1.6, x-41,-5,x-25,-16,x+22,-16,x+40,-6);
     }
     box(ink, -56,17,114,8,2); rule(sky, 2, -45,19,45,19);
-    box(ink,-32,-26,67,44,4); box(pearl,-29,-23,61,38,2);
+    box(ink,-32,-26,67,44,4); box(basePearl,-29,-23,61,38,2);
     ctx.font = "italic 1000 34px Arial,sans-serif"; ctx.fillStyle = ink;
     ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText("24", 0,-2);
     ctx.restore();
   }
 
   /** Fabric and rigging move with the scene clock, not the body cache. */
-  private drawSail(ctx: CanvasRenderingContext2D, time: number, lite: boolean): void {
+  private drawSail(ctx: CanvasRenderingContext2D, time: number, lite: boolean, livery: LiveryId = "factory"): void {
     ctx.save(); ctx.scale(0.01, 0.01);
     const { ink, pearl, panel, rule } = this.paintKit(ctx);
+    const custom = livery !== "factory";
+    const pal = LIVERIES[livery].palette;
     const flex = 4 * Math.sin(time * 7.5);
     const tip = -166 + flex;
     rule(ink, 6, -46,-73,-12,-137,14,-72);
     rule("#cadfe7", 2, -46,-73,-12,-137,14,-72);
     rule(ink, 2, -111,-42,-205,tip+18,-10,-128,111,-133,13,-76);
-    panel("#267bb0", [-12,-134,-129,-171-flex,43,-167,154,-124], 3);
-    panel("#c7eeff", [-234,tip,-75,-154,57,-155,155,-124,-11,-125,-162,-132], 4);
-    panel("#ffb13f", [-234,tip,-164,tip+5,-95,-130,-162,-132]);
-    panel("#1988ca", [-113,-157,-58,-153,0,-126,-44,-127]);
-    panel("#e55131", [79,-146,133,-132,155,-124,112,-124]);
+    panel(custom ? pal.bodyDark : "#267bb0", [-12,-134,-129,-171-flex,43,-167,154,-124], 3);
+    panel(custom ? pal.sailBase : "#c7eeff", [-234,tip,-75,-154,57,-155,155,-124,-11,-125,-162,-132], 4);
+    panel(custom ? pal.sailTip : "#ffb13f", [-234,tip,-164,tip+5,-95,-130,-162,-132]);
+    panel(custom ? pal.sailStripe : "#1988ca", [-113,-157,-58,-153,0,-126,-44,-127]);
+    panel(custom ? pal.accent : "#e55131", [79,-146,133,-132,155,-124,112,-124]);
     if (!lite) {
       for (let i = 0; i < 5; i++) rule("#17426380", 1.6, -153+i*46,-156,-99+i*40,-129);
       rule(pearl, 2, -225,tip+2,-75,-153,57,-153,143,-127);
@@ -1193,10 +1231,16 @@ export class VehicleRenderer {
   }
 
   /* ---------- snow crawler ---------- */
-  private drawCrawler(ctx: CanvasRenderingContext2D): void {
+  private drawCrawler(ctx: CanvasRenderingContext2D, livery: LiveryId = "factory"): void {
     ctx.save(); ctx.scale(0.01, 0.01);
-    const { ink, pearl, red, panel, box, rule } = this.paintKit(ctx);
-    const amber = "#ffae3f", rust = "#b4441d", steel = "#7793a3";
+    const { ink, pearl: basePearl, red: baseRed, panel, box, rule } = this.paintKit(ctx);
+    const custom = livery !== "factory";
+    const pal = LIVERIES[livery].palette;
+    const pearl = custom ? pal.secondary : basePearl;
+    const red = custom ? pal.accent : baseRed;
+    const amber = custom ? pal.bodyTop : "#ffae3f";
+    const rust = custom ? pal.bodyDark : "#b4441d";
+    const steel = "#7793a3";
     // A riveted hull, stepped rear power deck and raked, heated cab window.
     panel(ink, [-181,22,0,34,189,18,181,1,-172,-2], 3);
     panel("#394c60", [-180,19,-168,-5,152,-5,184,15,0,29]);
@@ -1219,7 +1263,7 @@ export class VehicleRenderer {
     rule(ink, 3, 113,-79,120,-85,135,-85,140,-66); box(ink,133,-81,14,20,3);
     box(steel,135,-78,10,13,2);
     rule(ink, 2, -33,-44,-35,-6,78,-6,75,-45);
-    box(ink,54,-40,15,5,2); box(ink,-24,-45,71,42,2); box(pearl,-21,-42,65,36,2);
+    box(ink,54,-40,15,5,2); box(ink,-24,-45,71,42,2); box(basePearl,-21,-42,65,36,2);
     ctx.font = "italic 1000 34px Arial,sans-serif"; ctx.fillStyle = ink;
     ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText("55", 10,-21);
     for (let i = 0; i < 4; i++) panel(ink, [87+i*12,-36,95+i*12,-36,105+i*12,-16,97+i*12,-16]);

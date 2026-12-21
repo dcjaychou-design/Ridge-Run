@@ -482,6 +482,7 @@
           <div class="build-tabs" role="group" aria-label="整备项目">
             <button type="button" id="garageUpgradesBtn" aria-controls="garageUpgrades" aria-pressed="true">基础升级</button>
             <button type="button" id="garagePartsBtn" aria-controls="garageParts" aria-pressed="false">战术配件</button>
+            <button type="button" id="garageLiveriesBtn" aria-controls="garageLiveries" aria-pressed="false">荣誉涂装</button>
           </div>
           <p class="garage-mode-note" id="garageModeNote" role="note" hidden></p>
           <div id="garageUpgrades">
@@ -502,6 +503,18 @@
               <div class="part-options" id="modOptions"></div>
               <div aria-live="polite"><p class="part-effect" id="modEffect"></p><p class="part-progress" id="modProgress"></p></div>
               <button type="button" class="part-action" id="modEquipBtn"></button>
+            </section>
+          </div>
+          <div id="garageLiveries" hidden>
+            <p class="build-note">纯视觉荣誉涂装与尾焰配色，不影响车辆数值。通过驾照考核奖牌或赛区里程免费解锁，实时印制在战报海报中。</p>
+            <section class="part-slot" aria-labelledby="liveryTitle">
+              <h4 id="liveryTitle"><span>03</span>荣誉涂装</h4>
+              <div class="livery-options" id="liveryOptions"></div>
+              <div aria-live="polite">
+                <p class="part-effect" id="liveryBlurb"></p>
+                <p class="part-progress" id="liveryProgress"></p>
+              </div>
+              <button type="button" class="part-action" id="liveryEquipBtn"></button>
             </section>
           </div>
         </section>

@@ -613,6 +613,7 @@ test("game entry coalesces end and restart frames, keeps UTC entry dates and rou
       assert.deepEqual(card.visual, {
         upgrades: { engine: 5, suspension: 5, tires: 5, fuel: 5 },
         parts: recommendedParts(course),
+        livery: "factory",
       });
       h.node("homeBtn").click();
       assert.notEqual(h.save().sprintDate, board);
@@ -662,6 +663,7 @@ test("game entry coalesces end and restart frames, keeps UTC entry dates and rou
       assert.deepEqual(standardCard.visual, {
         upgrades: { engine: 1, suspension: 1, tires: 1, fuel: 1 },
         parts: { tire: "stock", mod: "standard" },
+        livery: "factory",
       });
       // Upgrading in the garage after finishing must not rewrite the finished run's poster build.
       h.node("overGarageBtn").click();
@@ -790,9 +792,27 @@ test("garage previews both slots without spending, unlocks once, and remembers e
   choose("stock");
   h.node("garageUpgradesBtn").click();
   assert.deepEqual(visual?.parts, save.equippedParts.rally, "leaving the parts bench discards unconfirmed choices");
+
+  // Honor livery tab previews locked & unlocked liveries without spending coins.
+  save.mapBests.alpine = 650;
+  h.node("garageLiveriesBtn").click();
+  const liveries = h.node("liveryOptions").children;
+  assert.equal(liveries.length, 4);
+  const pickLivery = (id: string) => liveries.find(btn => btn.dataset.livery === id)!.click();
+  const liveryBtn = h.node("liveryEquipBtn");
+  pickLivery("ace");
+  assert.equal(visual?.livery, "ace");
+  assert.equal(liveryBtn.disabled, true, "locked livery can be previewed but not equipped");
+  pickLivery("rescue");
+  assert.equal(visual?.livery, "rescue");
+  assert.equal(liveryBtn.disabled, false);
+  const coinsBeforeLivery = save.coins;
+  liveryBtn.click();
+  assert.equal(save.equippedLivery.rally, "rescue");
+  assert.equal(save.coins, coinsBeforeLivery, "honor liveries are pure cosmetic and cost zero coins");
 });
 
-test("poster generator forwards run visual builds to hero vehicle artwork", async t => {
+test("poster generator forwards run visual builds and honor livery to hero vehicle artwork", async t => {
   const h = browserFixture();
   t.after(() => h.restore());
   let rendered: VehicleVisual | undefined;
@@ -802,6 +822,7 @@ test("poster generator forwards run visual builds to hero vehicle artwork", asyn
   const visual: VehicleVisual = {
     upgrades: { engine: 9, suspension: 6, tires: 5, fuel: 4 },
     parts: { tire: "studs", mod: "wing" },
+    livery: "ace",
   };
   const generator = new PosterGenerator();
   await generator.render({

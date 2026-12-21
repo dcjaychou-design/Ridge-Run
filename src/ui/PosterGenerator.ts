@@ -1,4 +1,5 @@
 import { STAGE_LENGTH, START_X, VEHICLES } from "../constants";
+import { LIVERIES, liveryHalo } from "../liveries";
 import { MAPS } from "../physics/maps";
 import { seedHex } from "../daily";
 import { biomePaletteAt, stageInfoAt } from "../physics/biomes";
@@ -252,7 +253,7 @@ export class PosterGenerator {
     const x = 790;
     const y = groundY - scale * (config.wheelRadius + config.wheelLocalY) + 3;
     const angle = Math.atan(terrain.slopeAt(finalX) * POSTER_TERRAIN_RELIEF / 30);
-    const accent = config.accent;
+    const accent = liveryHalo(data.visual?.livery, config.accent);
 
     ctx.save();
     ctx.globalCompositeOperation = "lighter";
@@ -302,9 +303,12 @@ export class PosterGenerator {
     ctx.fillStyle = SIGNAL;
     ctx.fillRect(44, 36, 5, 34);
     this.text(ctx, "RIDGE RUN", 62, 58, `italic 800 30px ${DISPLAY}`, PAPER);
+    const liveryName = data.visual?.livery && data.visual.livery !== "factory"
+      ? ` · ${LIVERIES[data.visual.livery].name}`
+      : "";
     this.text(
       ctx,
-      `山脊冲刺 · ${MAPS[data.mapId].name} / TACTICAL RUN REPORT`,
+      `山脊冲刺 · ${MAPS[data.mapId].name}${liveryName} / TACTICAL RUN REPORT`,
       62,
       78,
       `500 11px ${MONO}, ${SANS}`,

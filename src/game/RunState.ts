@@ -36,6 +36,7 @@ import type {
   HudSnapshot,
   Item,
   JumpState,
+  LiveryId,
   MapId,
   RunMode,
   TerrainVersion,
@@ -50,6 +51,7 @@ export interface RunConfig {
   vehicleId: VehicleId;
   upgrades: UpgradeLevels;
   parts: EquippedParts;
+  livery: LiveryId;
   ghosts: GhostRecord[];
   ghostKind: GhostKind;
   recordMode: GhostMode;
@@ -292,6 +294,7 @@ export function resolveRunConfig(
       vehicleId,
       upgrades: fairUpgrades(),
       parts: recommendedParts(mapId),
+      livery: save.equippedLivery[vehicleId] ?? "factory",
       ghosts: save.dailyGhost ? [save.dailyGhost] : [],
       ghostKind: "pb",
       recordMode: "daily",
@@ -313,6 +316,7 @@ export function resolveRunConfig(
       vehicleId,
       upgrades: fairUpgrades(),
       parts: recommendedParts(mapId),
+      livery: save.equippedLivery[vehicleId] ?? "factory",
       ghosts: save.sprintGhost ? [save.sprintGhost] : [],
       ghostKind: "pb",
       recordMode: "sprint",
@@ -341,6 +345,7 @@ export function resolveRunConfig(
       vehicleId,
       upgrades: fair ? fairUpgrades() : { ...save.upgrades[vehicleId] },
       parts: fair ? recommendedParts(primary.mapId) : { ...save.equippedParts[vehicleId] },
+      livery: save.equippedLivery[vehicleId] ?? "factory",
       ghosts: [...rivals],
       ghostKind: "rival",
       recordMode: primary.mode,
@@ -358,6 +363,7 @@ export function resolveRunConfig(
     vehicleId: save.selectedVehicle,
     upgrades: { ...save.upgrades[save.selectedVehicle] },
     parts: { ...save.equippedParts[save.selectedVehicle] },
+    livery: save.equippedLivery[save.selectedVehicle] ?? "factory",
     ghosts: ghost?.mapId === mapId ? [ghost] : [],
     ghostKind: "pb",
     recordMode: "standard",

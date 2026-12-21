@@ -903,6 +903,7 @@ function endRun(reason: RunEndReason): void {
     visual: {
       upgrades: { ...runConfig.upgrades },
       parts: { ...runConfig.parts },
+      livery: runConfig.livery,
     },
   };
   challengeController.setLastSummary(summary);
@@ -1324,7 +1325,7 @@ function simulate(dt: number): void {
   if (nitroActive && !car.crashed && !respawned) {
     session.nitroExhaustTimer -= dt;
     if (session.nitroExhaustTimer <= 0) {
-      particles.spawnNitroFlame(car, physics.vehicle, 1);
+      particles.spawnNitroFlame(car, physics.vehicle, 1, runConfig.livery);
       session.nitroExhaustTimer = 0.016 + Math.random() * 0.012;
     }
   } else {
@@ -1410,7 +1411,7 @@ function render(time: number): void {
     mapSheet: mapSelect.isOpen,
     quality: activeQuality,
     vehicle: physics.vehicle,
-    visual: { upgrades: runConfig.upgrades, parts: runConfig.parts, gliding: session.gliding },
+    visual: { upgrades: runConfig.upgrades, parts: runConfig.parts, livery: runConfig.livery, gliding: session.gliding },
     renderCar,
     items: session.items,
     props: session.props,

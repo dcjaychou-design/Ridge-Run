@@ -14,6 +14,8 @@ import {
   nextQualitySetting,
   resolveQualityProfile,
 } from "../src/render/RenderQuality.ts";
+import { LIVERIES, LIVERY_ORDER, liveryFlames } from "../src/liveries.ts";
+import { ParticleSystem } from "../src/render/ParticleSystem.ts";
 import { SkyRenderer } from "../src/render/SkyRenderer.ts";
 import { TerrainRenderer } from "../src/render/TerrainRenderer.ts";
 import { VehicleRenderer, type VehicleVisual } from "../src/render/VehicleRenderer.ts";
@@ -690,4 +692,47 @@ test("crawler belt follows every independent hub and rotating tread without reba
   assert.deepEqual(belt(), relaxed);
   assert.ok(h.live.some(op => op.startsWith("setLineDash:")));
   assert.equal(h.bodies.length, 1);
+});
+
+test("honor liveries extend bodySprites cache keys, recycle canvases cleanly and theme glider sails & nitro flames", t => {
+  const h = vehicleHarness(t);
+  for (const livery of LIVERY_ORDER) {
+    h.visual.livery = livery;
+    h.preview("rally");
+  }
+  assert.equal(h.bodies.length, 4, "each livery caches its own body sprite");
+  assert.equal(new Set(h.bodies.map(body => body.join(";"))).size, 4, "each livery renders distinct paint");
+
+  // Fill remaining 2 cache slots, then force LRU recycle onto a same-size rally slot.
+  h.visual.livery = "rescue"; h.preview("moto");
+  h.visual.livery = "carbon"; h.preview("truck");
+  assert.equal(h.bodies.length, 6);
+  // Oldest entry is rally:0:0:stock:standard:factory (same dimensions as rally with wing).
+  const resizesBefore = h.resizes;
+  h.visual.parts.mod = "wing";
+  h.visual.livery = "ace";
+  h.preview("rally");
+  assert.equal(h.bodies.length, 6);
+  assert.equal(h.clears, 1, "LRU recycled oldest rally canvas via clearRect");
+  assert.equal(h.resizes, resizesBefore, "same-vehicle livery recycle reuses canvas without resizing");
+
+  // Glider sail reflects non-factory livery colors live on lite quality.
+  const gliderCar = new VehiclePhysics(VEHICLES.glider).car;
+  h.visual.parts.mod = "standard";
+  h.visual.livery = "ace";
+  h.visual.gliding = true;
+  h.rc.quality = QUALITY_PROFILES.lite;
+  h.live.length = 0;
+  h.renderer.draw(h.rc, gliderCar, VEHICLES.glider, h.visual);
+  assert.ok(h.live.includes(`fillStyle:${LIVERIES.ace.palette.sailBase}`));
+  assert.ok(h.live.includes(`fillStyle:${LIVERIES.ace.palette.sailTip}`));
+
+  // Nitro flame particles pick up each livery's distinct flame palette.
+  const particles = new ParticleSystem();
+  const rallyCar = new VehiclePhysics(VEHICLES.rally).car;
+  particles.spawnNitroFlame(rallyCar, VEHICLES.rally, 1, "rescue");
+  const rescueFlames = liveryFlames("rescue");
+  const spawnedColors = (particles as unknown as { particles: Array<{ color?: string }> }).particles.map(p => p.color);
+  assert.equal(spawnedColors.length, 2);
+  assert.ok(spawnedColors.every(c => rescueFlames.includes(c as typeof rescueFlames[number])));
 });

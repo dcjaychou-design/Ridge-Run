@@ -1,5 +1,7 @@
+import { liveryFlames } from "../liveries";
 import type {
   CarState,
+  LiveryId,
   Particle,
   RenderContext,
   VehicleConfig,
@@ -7,7 +9,6 @@ import type {
 import { clamp, TAU } from "../utils";
 
 const MAX_PARTICLES = 340;
-const FLAME_COLORS = ["#eafff7", "#a9f2e4", "#f6c66d"] as const;
 
 /** Dust, exhaust smoke, sparks, landing streaks, shockwaves and coin pops. */
 export class ParticleSystem {
@@ -110,13 +111,15 @@ export class ParticleSystem {
     });
   }
 
-  /** Cyan-white-to-amber nitro plume, sprayed at high frequency. */
+  /** Cyan-white-to-amber nitro plume (or livery-themed flame), sprayed at high frequency. */
   spawnNitroFlame(
     car: CarState,
     config: VehicleConfig,
     intensity: number,
+    livery?: LiveryId,
   ): void {
     const n = this.nozzle(car, config);
+    const palette = liveryFlames(livery);
     for (let i = 0; i < 2; i++) {
       const spread = (Math.random() - 0.5) * 0.55;
       const cs = Math.cos(spread);
@@ -133,7 +136,7 @@ export class ParticleSystem {
         life: 0.15 + Math.random() * 0.2,
         maxLife: 0.35,
         size: 0.075 + Math.random() * 0.08 + intensity * 0.04,
-        color: FLAME_COLORS[Math.floor(Math.random() * FLAME_COLORS.length)]!,
+        color: palette[Math.floor(Math.random() * palette.length)]!,
       });
     }
   }

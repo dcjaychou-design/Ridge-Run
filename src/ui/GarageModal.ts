@@ -5,6 +5,9 @@ import {
   VEHICLE_ORDER,
   upgradeCost,
 } from "../constants";
+import {
+  LIVERIES, LIVERY_ORDER, equipLivery, isLiveryEarned, liveryProgressText, syncUnlockedLiveries,
+} from "../liveries";
 import { MAPS } from "../physics/maps";
 import {
   MODS, PARTS, TIRES, deriveBuildStats, driveFactor, equipPart, isTire, partCost, recommendedParts,
@@ -13,6 +16,7 @@ import { VehicleRenderer } from "../render/VehicleRenderer";
 import type {
   EquippedParts,
   GameSave,
+  LiveryId,
   MapId,
   PartId,
   UpgradeDefinition,
@@ -61,9 +65,14 @@ export class GarageModal {
   private readonly upgradeList = byId("garageUpgradeList");
   private readonly upgradesBtn = byId("garageUpgradesBtn");
   private readonly partsBtn = byId("garagePartsBtn");
+  private readonly liveriesBtn = byId("garageLiveriesBtn");
   private readonly partsPanel = byId("garageParts");
+  private readonly liveriesPanel = byId("garageLiveries");
   private readonly partButtons = new Map<PartId, HTMLButtonElement>();
+  private readonly liveryButtons = new Map<LiveryId, HTMLButtonElement>();
+  private activeTab: "upgrades" | "parts" | "liveries" = "upgrades";
   private draft: EquippedParts;
+  private draftLivery: LiveryId;
   private readonly modeNote = document.getElementById("garageModeNote");
   private readonly coinValue = byId("garageCoins");
   private readonly actionBtn = byId<HTMLButtonElement>("garageActionBtn");
@@ -90,14 +99,16 @@ export class GarageModal {
     this.save = save;
     this.callbacks = callbacks;
     this.draft = { ...save.equippedParts[save.selectedVehicle] };
+    this.draftLivery = save.equippedLivery[save.selectedVehicle] ?? "factory";
 
     this.closeBtn.addEventListener("click", () => this.close());
     this.doneBtn.addEventListener("click", () => this.close());
     this.prevBtn.addEventListener("click", () => this.cycle(-1));
     this.nextBtn.addEventListener("click", () => this.cycle(1));
     this.actionBtn.addEventListener("click", () => this.runAction());
-    this.upgradesBtn.addEventListener("click", () => this.showParts(false));
-    this.partsBtn.addEventListener("click", () => this.showParts(true));
+    this.upgradesBtn.addEventListener("click", () => this.showTab("upgrades"));
+    this.partsBtn.addEventListener("click", () => this.showTab("parts"));
+    this.liveriesBtn.addEventListener("click", () => this.showTab("liveries"));
     for (const part of [...TIRES, ...MODS]) {
       const button = document.createElement("button");
       button.type = "button";
@@ -120,6 +131,26 @@ export class GarageModal {
         this.render();
       });
     }
+    const liveryList = byId("liveryOptions");
+    for (const livery of LIVERY_ORDER) {
+      const def = LIVERIES[livery];
+      const button = document.createElement("button");
+      button.type = "button";
+      button.dataset.livery = livery;
+      const [c1, c2, c3] = def.palette.swatch;
+      button.innerHTML = `<span class="livery-swatch" aria-hidden="true"><i style="background:${c1}"></i><i style="background:${c2}"></i><i style="background:${c3}"></i></span><span>${def.name}</span>`;
+      button.addEventListener("click", () => {
+        this.draftLivery = livery;
+        this.renderBuild();
+      });
+      this.liveryButtons.set(livery, button);
+      liveryList.appendChild(button);
+    }
+    byId("liveryEquipBtn").addEventListener("click", () => {
+      if (!equipLivery(this.save, this.currentId, this.draftLivery)) return;
+      this.callbacks.onAction("select");
+      this.render();
+    });
     window.addEventListener("resize", () => {
       this.previewDirty = true;
     });
@@ -172,7 +203,7 @@ export class GarageModal {
       dot.setAttribute("aria-label", VEHICLES[id].name);
       dot.addEventListener("click", () => {
         this.index = VEHICLE_ORDER.indexOf(id);
-        this.draft = { ...this.save.equippedParts[id] };
+        this.resetDrafts();
         this.render();
       });
       this.dotButtons.push(dot);
@@ -193,6 +224,7 @@ export class GarageModal {
   }
 
   open(modeNote?: string, mapId: MapId = this.save.selectedMap): void {
+    syncUnlockedLiveries(this.save);
     this.index = Math.max(
       0,
       VEHICLE_ORDER.indexOf(this.save.selectedVehicle),
@@ -207,16 +239,24 @@ export class GarageModal {
     byId("garageRecommendation").textContent = `${MAPS[mapId].name}推荐 · ${PARTS[tire].name} + ${PARTS[mod].name}`;
     byId("garageBody").scrollTop = 0;
     openOverlay(this.root, this.closeBtn);
-    this.showParts(false);
+    this.showTab("upgrades");
   }
 
-  private showParts(show: boolean): void {
-    this.upgradesBtn.setAttribute("aria-pressed", String(!show));
-    this.partsBtn.setAttribute("aria-pressed", String(show));
-    byId("garageUpgrades").hidden = show;
-    this.partsPanel.hidden = !show;
-    byId("garageBuild").scrollTop = 0;
+  private resetDrafts(): void {
     this.draft = { ...this.save.equippedParts[this.currentId] };
+    this.draftLivery = this.save.equippedLivery[this.currentId] ?? "factory";
+  }
+
+  private showTab(tab: "upgrades" | "parts" | "liveries"): void {
+    this.activeTab = tab;
+    this.upgradesBtn.setAttribute("aria-pressed", String(tab === "upgrades"));
+    this.partsBtn.setAttribute("aria-pressed", String(tab === "parts"));
+    this.liveriesBtn.setAttribute("aria-pressed", String(tab === "liveries"));
+    byId("garageUpgrades").hidden = tab !== "upgrades";
+    this.partsPanel.hidden = tab !== "parts";
+    this.liveriesPanel.hidden = tab !== "liveries";
+    byId("garageBuild").scrollTop = 0;
+    this.resetDrafts();
     this.render();
   }
 
@@ -231,7 +271,7 @@ export class GarageModal {
     if (!this.openFlag) return;
     const count = VEHICLE_ORDER.length;
     this.index = (this.index + dir + count) % count;
-    this.draft = { ...this.save.equippedParts[this.currentId] };
+    this.resetDrafts();
     this.render();
   }
 
@@ -284,7 +324,7 @@ export class GarageModal {
       );
     });
 
-    if (this.partsPanel.hidden) this.renderUpgrades(!unlocked);
+    if (this.activeTab === "upgrades") this.renderUpgrades(!unlocked);
     this.renderAction(config, unlocked, selected);
     this.coinValue.textContent = formatCoins(this.save.coins);
     this.renderBuild();
@@ -293,7 +333,11 @@ export class GarageModal {
   private renderBuild(): void {
     const config = this.currentVehicle;
     const equipped = this.save.equippedParts[config.id];
-    const trying = this.draft.tire !== equipped.tire || this.draft.mod !== equipped.mod;
+    const currentLivery = this.save.equippedLivery[config.id] ?? "factory";
+    const trying =
+      this.draft.tire !== equipped.tire ||
+      this.draft.mod !== equipped.mod ||
+      this.draftLivery !== currentLivery;
     this.tag.textContent = `#${config.number} · ${config.englishName}${trying ? " · 试装中" : ""}`;
     const stats = deriveBuildStats(this.save.upgrades[config.id], this.draft);
     const wheelLabel = config.id === "crawler" ? "履带" : config.id === "moto" ? "2 轮" : `${config.wheelPositions.length * 2} 轮`;
@@ -303,7 +347,7 @@ export class GarageModal {
       ["油箱", String(stats.fuelCapacity)],
       ["轮组", wheelLabel],
     ].map(([label, value]) => `<span class="vehicle-spec"><small>${label}</small><b>${value}</b></span>`).join("");
-    if (!this.partsPanel.hidden) {
+    if (this.activeTab === "parts") {
       for (const [id, option] of this.partButtons) {
         const slot = isTire(id) ? "tire" : "mod";
         const mounted = equipped[slot] === id;
@@ -313,8 +357,41 @@ export class GarageModal {
       }
       this.renderSlot("tire", equipped);
       this.renderSlot("mod", equipped);
+    } else if (this.activeTab === "liveries") {
+      this.renderLiveries(currentLivery);
     }
     this.drawPreview(this.prefersReducedMotion ? 0 : performance.now() / 1000);
+  }
+
+  private renderLiveries(equipped: LiveryId): void {
+    const id = this.currentId;
+    const vehicleLocked = !this.isUnlocked(id);
+    for (const [livery, btn] of this.liveryButtons) {
+      const earned = isLiveryEarned(this.save, id, livery);
+      const mounted = equipped === livery;
+      btn.setAttribute("aria-pressed", String(this.draftLivery === livery));
+      btn.classList.toggle("is-mounted", mounted);
+      btn.classList.toggle("is-locked", !earned);
+      btn.setAttribute(
+        "aria-label",
+        `${LIVERIES[livery].name}${mounted ? "，已装配" : earned ? "，点选预览" : "，未解锁，可预览"}`,
+      );
+    }
+    const chosen = this.draftLivery;
+    const def = LIVERIES[chosen];
+    const earned = isLiveryEarned(this.save, id, chosen);
+    const mounted = equipped === chosen;
+    byId("liveryBlurb").textContent = `${def.name}（${def.english}）· ${def.blurb}`;
+    byId("liveryProgress").textContent = liveryProgressText(this.save, id, chosen);
+    const actionBtn = byId<HTMLButtonElement>("liveryEquipBtn");
+    actionBtn.disabled = vehicleLocked || !earned || mounted;
+    actionBtn.textContent = vehicleLocked
+      ? "请先解锁车辆"
+      : mounted
+        ? "当前已装配"
+        : earned
+          ? `免费切换为「${def.name}」`
+          : "未达到解锁条件（仅预览）";
   }
 
   private renderSlot(slot: keyof EquippedParts, equipped: EquippedParts): void {
@@ -469,7 +546,7 @@ export class GarageModal {
       this.previewCssH,
       this.currentVehicle,
       time,
-      { upgrades: this.save.upgrades[this.currentId], parts: this.draft },
+      { upgrades: this.save.upgrades[this.currentId], parts: this.draft, livery: this.draftLivery },
     );
   }
 }
