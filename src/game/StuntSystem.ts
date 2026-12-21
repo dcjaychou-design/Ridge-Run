@@ -11,25 +11,21 @@ import {
   MAGNET_DURATION,
   MAGNET_MAX_TIME,
   MAX_LINEAR_SPEED,
-  MAX_NITRO_TIME,
   MAX_VERTICAL_SPEED,
-  NITRO_FLIP_TIME,
   NITRO_MAX_SPEED,
   NITRO_PERFECT_TIME,
   NITRO_PICKUP_TIME,
-  PERFECT_ANGLE,
   PERFECT_MAX_COMBO,
   PERFECT_MIN_AIR,
   REFUEL_NOTICE_RATIO,
-  WHEELIE_ANGLE,
   WHEELIE_INTERVAL,
-  WHEELIE_MIN_SPEED,
   WHEELIE_REWARD,
   WHEELIE_START,
 } from "../constants";
 import { updateWorldItems } from "../items";
 import { fuelAfterLanding } from "../physics/fuel";
-import { pitchError } from "../physics/landing";
+import { isWheelie, pitchError } from "../physics/landing";
+import { flipCharge, nitroCapacity, perfectAngleFor, perfectImpulseFor, stuntCharge } from "../physics/parts";
 import { heightAt, slopeAt } from "../physics/terrain";
 import type { TrackProp } from "../physics/trackProps";
 import type { ParticleSystem } from "../render/ParticleSystem";
@@ -40,6 +36,7 @@ import type {
   ImpactMode,
   Item,
   JumpTier,
+  VehicleId,
   VehicleStats,
 } from "../types";
 import type { HudController } from "../ui/HudController";
@@ -50,6 +47,7 @@ export interface StuntDeps {
   save: GameSave;
   session: RunSession;
   car: CarState;
+  getVehicleId: () => VehicleId;
   getStats: () => VehicleStats;
   audio: AudioController;
   hud: HudController;
@@ -97,7 +95,8 @@ export class StuntSystem {
     const { x, y } = prop;
     if (prop.kind === "gate") {
       const { jump } = session;
-      jump.nitroTime = Math.min(MAX_NITRO_TIME, jump.nitroTime + GATE_NITRO_TIME);
+      const { mod } = this.deps.getStats().parts;
+      jump.nitroTime = Math.min(nitroCapacity(mod), jump.nitroTime + stuntCharge(GATE_NITRO_TIME, mod));
       jump.flash = Math.max(jump.flash, 0.45);
       jump.flashColor = "#86fff3";
       this.grantCoins(GATE_COINS);
@@ -188,6 +187,8 @@ export class StuntSystem {
     const { session, car, particles, audio, addShake, getStats } = this.deps;
     const { jump } = session;
     const stats = getStats();
+    const vehicle = this.deps.getVehicleId();
+    const { mod } = stats.parts;
     const tier = jump.tier;
     const stage = tier ? JUMP_STAGES[(tier - 1) as number]! : null;
     const baseColor = stage ? stage.color : "#f0b15e";
@@ -236,8 +237,8 @@ export class StuntSystem {
         reward += flipReward;
         session.runFlips += flips;
         jump.nitroTime = Math.min(
-          MAX_NITRO_TIME,
-          jump.nitroTime + NITRO_FLIP_TIME,
+          nitroCapacity(mod),
+          jump.nitroTime + flipCharge(flips, vehicle, mod),
         );
         const direction = airRotation > 0 ? "前空翻" : "后空翻";
         const stuntScore = flips * 8 + tier;
@@ -256,7 +257,7 @@ export class StuntSystem {
       const slopeAngle = Math.atan(slope);
       const angleDiff = Math.abs(pitchError(car.angle, slopeAngle));
       if (duration >= PERFECT_MIN_AIR) {
-        if (angleDiff < PERFECT_ANGLE) {
+        if (angleDiff < perfectAngleFor(vehicle)) {
           perfectLanded = true;
           jump.perfectCombo = Math.min(
             PERFECT_MAX_COMBO,
@@ -267,17 +268,17 @@ export class StuntSystem {
           const perfectReward = 5 * jump.perfectCombo;
           reward += perfectReward;
           jump.nitroTime = Math.min(
-            MAX_NITRO_TIME,
+            nitroCapacity(mod),
             jump.nitroTime + NITRO_PERFECT_TIME,
           );
-          const norm = 1 / Math.sqrt(1 + slope * slope);
+          const impulseX = perfectImpulseFor(vehicle) / Math.sqrt(1 + slope * slope);
           if (session.fuel > 0) {
             const speedCap = throttle
               ? Math.max(NITRO_MAX_SPEED, car.vx)
               : Math.max(MAX_LINEAR_SPEED, car.vx);
-            car.vx = Math.min(speedCap, car.vx + norm * 1.2);
+            car.vx = Math.min(speedCap, car.vx + impulseX);
             car.vy = clamp(
-              car.vy + slope * norm * 1.2,
+              car.vy + slope * impulseX,
               -MAX_VERTICAL_SPEED,
               MAX_VERTICAL_SPEED,
             );
@@ -378,7 +379,7 @@ export class StuntSystem {
     }
     if (item.type === "nitro") {
       jump.nitroTime = Math.min(
-        MAX_NITRO_TIME,
+        nitroCapacity(stats.parts.mod),
         jump.nitroTime + NITRO_PICKUP_TIME,
       );
       audio.nitro();
@@ -415,18 +416,7 @@ export class StuntSystem {
   updateWheelie(dt: number): void {
     const { session, car, particles, audio, hud } = this.deps;
     const { jump } = session;
-    const frontContact = car.contact[car.contact.length - 1] === true;
-    const rearContact = car.contact[0] === true;
-    const slopeAngle = Math.atan(slopeAt(car.x));
-    const pitch = slopeAngle - car.angle;
-    const balancing =
-      !car.crashed &&
-      !jump.airborne &&
-      car.contactCount > 0 &&
-      car.vx > WHEELIE_MIN_SPEED &&
-      !frontContact &&
-      rearContact &&
-      pitch > WHEELIE_ANGLE;
+    const balancing = !jump.airborne && isWheelie(car, slopeAt(car.x));
 
     if (!balancing) {
       jump.wheelieTime = 0;

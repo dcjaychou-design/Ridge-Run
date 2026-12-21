@@ -1,6 +1,8 @@
 import { effectiveCameraWidth } from "../camera";
 import {
   CURRENT_TERRAIN_VERSION,
+  MAX_SAVE_INT,
+  MAX_SPRINT_MS,
   SPRINT_DISTANCE,
   VEHICLES,
 } from "../constants";
@@ -21,8 +23,10 @@ import {
 } from "../ghost/GhostSystem";
 import { newPropState, type PropState } from "../physics/trackProps";
 import { MAP_ORDER, MAPS } from "../physics/maps";
+import { nitroCapacity, recommendedParts } from "../physics/parts";
 import { stageInfoAt } from "../physics/biomes";
 import type {
+  EquippedParts,
   FrameFxState,
   GameSave,
   GameState,
@@ -45,6 +49,7 @@ export interface RunConfig {
   terrainVersion: TerrainVersion;
   vehicleId: VehicleId;
   upgrades: UpgradeLevels;
+  parts: EquippedParts;
   ghosts: GhostRecord[];
   ghostKind: GhostKind;
   recordMode: GhostMode;
@@ -74,6 +79,9 @@ export interface RunSession {
   emptyWarned: boolean;
   lowFuelWarned: boolean;
   rescueUsed: boolean;
+  cageUsed: boolean;
+  careerSettled: boolean;
+  gliding: boolean;
   takeoffAnnounced: boolean;
   stuckTimer: number;
   tippedTimer: number;
@@ -176,6 +184,9 @@ export function createRunSession(fuelCapacity: number): RunSession {
     emptyWarned: false,
     lowFuelWarned: false,
     rescueUsed: false,
+    cageUsed: false,
+    careerSettled: false,
+    gliding: false,
     takeoffAnnounced: false,
     stuckTimer: 0,
     tippedTimer: 0,
@@ -219,6 +230,9 @@ export function resetRunSession(
   session.emptyWarned = false;
   session.lowFuelWarned = false;
   session.rescueUsed = false;
+  session.cageUsed = false;
+  session.careerSettled = false;
+  session.gliding = false;
   session.takeoffAnnounced = false;
   session.stuckTimer = 0;
   session.tippedTimer = 0;
@@ -246,6 +260,19 @@ export function resetRunSession(
   resetFrameFx(session.frameFx);
 }
 
+/** Settle the peak once, whether the player finished, restarted or returned home.
+ * A sprint challenge can count as a finish without changing the daily board. */
+export function settleCareer(save: GameSave, session: RunSession, finishMs = 0): boolean {
+  if (session.careerSettled) return false;
+  session.careerSettled = true;
+  if (session.runCustomTuned || !Number.isFinite(session.distance) || session.distance < 1) return false;
+  const finish = session.distance >= SPRINT_DISTANCE && finishMs >= 100 && finishMs <= MAX_SPRINT_MS;
+  const metres = finish ? SPRINT_DISTANCE : Math.floor(session.distance);
+  save.totalDistance = Math.min(MAX_SAVE_INT, save.totalDistance + metres);
+  if (finish) save.sprintFinishes = Math.min(MAX_SAVE_INT, save.sprintFinishes + 1);
+  return true;
+}
+
 /** Resolves track seed, vehicle spec, ghost roster, and label for a run mode. */
 export function resolveRunConfig(
   save: GameSave,
@@ -264,6 +291,7 @@ export function resolveRunConfig(
       terrainVersion: dailyTerrainVersionFor(dateKey),
       vehicleId,
       upgrades: fairUpgrades(),
+      parts: recommendedParts(mapId),
       ghosts: save.dailyGhost ? [save.dailyGhost] : [],
       ghostKind: "pb",
       recordMode: "daily",
@@ -284,6 +312,7 @@ export function resolveRunConfig(
       terrainVersion: dailyTerrainVersionFor(dateKey),
       vehicleId,
       upgrades: fairUpgrades(),
+      parts: recommendedParts(mapId),
       ghosts: save.sprintGhost ? [save.sprintGhost] : [],
       ghostKind: "pb",
       recordMode: "sprint",
@@ -310,7 +339,8 @@ export function resolveRunConfig(
       mapId: primary.mapId,
       terrainVersion: ghostTerrainVersion(primary),
       vehicleId,
-      upgrades: fair ? fairUpgrades() : save.upgrades[vehicleId],
+      upgrades: fair ? fairUpgrades() : { ...save.upgrades[vehicleId] },
+      parts: fair ? recommendedParts(primary.mapId) : { ...save.equippedParts[vehicleId] },
       ghosts: [...rivals],
       ghostKind: "rival",
       recordMode: primary.mode,
@@ -326,7 +356,8 @@ export function resolveRunConfig(
     mapId,
     terrainVersion: CURRENT_TERRAIN_VERSION,
     vehicleId: save.selectedVehicle,
-    upgrades: save.upgrades[save.selectedVehicle],
+    upgrades: { ...save.upgrades[save.selectedVehicle] },
+    parts: { ...save.equippedParts[save.selectedVehicle] },
     ghosts: ghost?.mapId === mapId ? [ghost] : [],
     ghostKind: "pb",
     recordMode: "standard",
@@ -396,6 +427,7 @@ export function buildHudSnapshot(params: {
     stageName: stage.name,
     stageAccent: stage.accent,
     nitro: session.jump.nitroTime,
+    nitroCapacity: nitroCapacity(runConfig.parts.mod),
     magnet: session.jump.magnetTime,
     combo: session.jump.perfectCombo,
     cameraWidth: effectiveCameraWidth(

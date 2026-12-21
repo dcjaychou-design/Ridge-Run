@@ -9,7 +9,7 @@ export class JumpFxRenderer {
    * tint compares current pitch, not a promised score or automatic steering. */
   drawLandingLine(rc: RenderContext, car: CarState, jump: JumpState, rig: VehicleConfig): void {
     if (!jump.airborne || car.crashed || jump.duration < AIR_TAKEOFF_THRESHOLD) return;
-    const cue = landingCue(car, rig.wheelRadius + rig.wheelLocalY);
+    const cue = landingCue(car, rig.wheelRadius + rig.wheelLocalY, rig.id);
     if (!cue || jump.duration + cue.seconds < PERFECT_MIN_AIR || cue.seconds < 0.045) return;
     const x = this.toScreenX(rc, cue.x), y = this.toScreenY(rc, cue.y);
     const { ctx, view } = rc;

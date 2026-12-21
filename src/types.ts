@@ -174,6 +174,8 @@ export interface VehicleConfig {
 }
 
 export interface VehicleStats {
+  /** Fixed at launch; never points into the player's mutable garage. */
+  parts: Readonly<EquippedParts>;
   engineFactor: number;
   topSpeedFactor: number;
   springFactor: number;
@@ -212,6 +214,8 @@ export interface DriveInput {
 export interface PhysicsModifiers {
   /** Grounded nitro raises wheel torque and engine speed ceiling while boosting. */
   nitro: boolean;
+  /** Raw button press, independent of automatic ignition or remaining charge. */
+  active?: boolean;
 }
 
 export interface BodyImpact {
@@ -227,6 +231,8 @@ export interface PhysicsEvents {
   wasWheelGrounded: boolean;
   wheelGrounded: boolean;
   nitroActive: boolean;
+  gliding: boolean;
+  wheelieAssist: boolean;
   /** Closing speed along the surface normal on first wheel contact (m/s). */
   landingSpeed?: number;
   bodyContact: boolean;
@@ -457,6 +463,7 @@ export interface HudSnapshot {
   stageName: string;
   stageAccent: string;
   nitro: number;
+  nitroCapacity: number;
   magnet: number;
   combo: number;
   cameraWidth: number;

@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   CURRENT_TERRAIN_VERSION,
+  deriveVehicleStats,
   SPRINT_DISTANCE,
   START_X,
 } from "../src/constants.ts";
@@ -94,6 +95,7 @@ test("track rewards preserve combo, cap nitro and reset spent IDs only on a new 
   const noop = () => {};
   const stunts = new StuntSystem({
     save, session, addShake: noop,
+    getStats: () => deriveVehicleStats(save.upgrades.rally),
     hud: { bumpCoins: noop, showToast: noop },
     particles: { spawnShockwave: noop, spawnDebris: noop, spawnCoinReward: noop },
     audio: { aerialGate: noop, boostPad: noop, breakBarrier: noop },

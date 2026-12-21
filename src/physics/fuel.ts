@@ -5,6 +5,8 @@ import {
   FUEL_BURN_NITRO,
   FUEL_BURN_REVERSE,
   FUEL_BURN_THROTTLE,
+  MOTO_WHEELIE_BURN,
+  TURBO_BURN_FACTOR,
 } from "../constants";
 import type { DriveInput } from "../types";
 import { getLiveTuning } from "./tuning";
@@ -13,6 +15,8 @@ export interface FuelLoad {
   throttle: boolean;
   nitro?: boolean;
   reverse?: boolean;
+  turbo?: boolean;
+  wheelieAssist?: boolean;
 }
 
 /**
@@ -24,10 +28,11 @@ export function fuelBurnRate(load: FuelLoad, efficiency: number): number {
   let burn = FUEL_BURN_IDLE;
   if (load.throttle) {
     burn += FUEL_BURN_THROTTLE;
-    if (load.nitro) burn += FUEL_BURN_NITRO;
+    if (load.nitro) burn += FUEL_BURN_NITRO * (load.turbo ? TURBO_BURN_FACTOR : 1);
   } else if (load.reverse) {
     burn += FUEL_BURN_REVERSE;
   }
+  if (load.wheelieAssist) burn *= MOTO_WHEELIE_BURN;
   return burn * Math.max(0.25, efficiency) * getLiveTuning().fuelBurnMult;
 }
 

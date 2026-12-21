@@ -140,7 +140,8 @@ export function stepTrackProps(
       car.vy = clamp(car.vy + dx * slope, -MAX_VERTICAL_SPEED, MAX_VERTICAL_SPEED);
     } else {
       if (!hitsBarrier(car, config, prop)) continue;
-      const drag = BARRIER_DRAG * (config.id === "truck" ? 1 - TRUCK_BARRIER_REDUCTION : 1);
+      const reinforced = config.id === "truck" || config.id === "crawler";
+      const drag = BARRIER_DRAG * (reinforced ? 1 - TRUCK_BARRIER_REDUCTION : 1);
       car.vx = Math.sign(car.vx) * Math.max(0, Math.abs(car.vx) - drag);
     }
     if (prop.kind !== "pad") state.spent.add(prop.id);

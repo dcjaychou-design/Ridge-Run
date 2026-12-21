@@ -47,7 +47,7 @@ test("unchanged HUD snapshots do not invalidate DOM styles every frame", () => {
       distance: 10, best: 50, coins: 2, runCoins: 0, fuel: 50, fuelCapacity: 100,
       speed: 12, playing: true, crashed: false,
       stageLabel: "STAGE 01", stageName: "晨雾松林", stageAccent: "#f0b15e",
-      nitro: 0, magnet: 0, combo: 0, cameraWidth: 36, baseCameraWidth: 36,
+      nitro: 0, nitroCapacity: 3, magnet: 0, combo: 0, cameraWidth: 36, baseCameraWidth: 36,
     };
     hud.update(snapshot, true);
     dom.reset();
@@ -63,6 +63,10 @@ test("unchanged HUD snapshots do not invalidate DOM styles every frame", () => {
       "scaleX(1)",
       "stacked magnet under MAGNET_MAX_TIME (12s) should not pin prematurely at 100%",
     );
+    hud.update({ ...snapshot, nitro: 2.1, nitroCapacity: 4.2 });
+    assert.equal(dom.nodes.get("nitroFill")!.style.transform, "scaleX(0.5)");
+    hud.update({ ...snapshot, nitro: 2.1 });
+    assert.equal(dom.nodes.get("nitroFill")!.style.transform, "scaleX(0.7)");
   } finally { dom.restore(); }
 });
 

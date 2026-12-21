@@ -1,4 +1,5 @@
 import type {
+  EquippedParts,
   TerrainVersion,
   UpgradeDefinition,
   UpgradeLevels,
@@ -126,6 +127,7 @@ export const FLIP_TOLERANCE = 0.42;
 export const FLIP_REWARD = 12;
 export const PERFECT_MIN_AIR = 0.45;
 export const PERFECT_ANGLE = 0.16;
+export const PERFECT_IMPULSE = 1.2;
 export const PERFECT_MAX_COMBO = 5;
 /** Consecutive perfect landings from this combo onward also return fuel. */
 export const PERFECT_FUEL_COMBO = 2;
@@ -205,6 +207,39 @@ export const BARRIER_HEIGHT = 1.15;
 export const BARRIER_COINS = 2;
 export const BARRIER_DRAG = 1.8;
 export const TRUCK_BARRIER_REDUCTION = 0.75;
+
+/* ---------- tactical builds & signature handling ---------- */
+export const FACTORY_PARTS: Readonly<EquippedParts> = { tire: "stock", mod: "standard" };
+export const RALLY_ANGLE_FACTOR = 1.15;
+export const RALLY_IMPULSE_FACTOR = 1.4;
+export const MOTO_FLIP_BONUS = 0.4;
+export const MOTO_WHEELIE_DRIVE = 1.1;
+export const MOTO_WHEELIE_BURN = 0.92;
+export const MOTO_WHEELIE_DAMPING = 2.4;
+export const TRUCK_MUD_REDUCTION = 0.35;
+export const CRAWLER_GRIP_RECOVERY = 0.8;
+export const GLIDE_FALL_LIMIT = 4;
+export const GLIDE_MAX_LIFT = 5.8;
+export const GLIDE_FULL_SPEED = 20;
+export const GLIDE_UPDRAFT_FACTOR = 1.6;
+export const UPDRAFT_LIFT = 4.4;
+export const STUD_GRIP_RECOVERY = 0.6;
+export const STUD_ROLL_FACTOR = 1.06;
+export const MUD_ROLL_REDUCTION = 0.55;
+export const MUD_SPEED_FACTOR = 0.97;
+export const SLICK_DRY_DRIVE = 1.08;
+export const SLICK_SPEED_FACTOR = 1.05;
+export const SLICK_WET_GRIP = 0.85;
+export const CAGE_MASS_FACTOR = 1.1;
+export const CAGE_BOUNCE_SPEED = 1.2;
+export const WING_DOWNFORCE = 2.6;
+export const WING_TURN_FACTOR = 0.86;
+export const TANK_CAPACITY_BONUS = 35;
+export const TANK_CENTER_RISE = 0.06;
+export const TANK_TURN_FACTOR = 0.92;
+export const TURBO_NITRO_CAPACITY = 4.2;
+export const TURBO_CHARGE_FACTOR = 1.25;
+export const TURBO_BURN_FACTOR = 1.2;
 
 /* ---------- vehicles ---------- */
 export const VEHICLES: Record<VehicleId, VehicleConfig> = {
@@ -450,6 +485,7 @@ export function deriveVehicleStats(
   const tires = upgrades.tires - 1;
   const fuel = upgrades.fuel - 1;
   return {
+    parts: FACTORY_PARTS,
     engineFactor: 1 + engine * 0.11,
     topSpeedFactor: 1 + engine * 0.048,
     springFactor: 1 + suspension * 0.07,

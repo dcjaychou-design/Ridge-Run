@@ -11,6 +11,7 @@ import {
 } from "./camera";
 import {
   AIR_TAKEOFF_THRESHOLD,
+  CAGE_BOUNCE_SPEED,
   CAMERA_WIDTH_STEP,
   CHALLENGE_WIN_BOUNTY,
   CRASH_SETTLE_TIME,
@@ -31,7 +32,6 @@ import {
   TIPPED_ROLL,
   TIPPED_SETTLE_TIME,
   VEHICLES,
-  deriveVehicleStats,
 } from "./constants";
 import {
   refreshDaily,
@@ -45,6 +45,7 @@ import {
   buildHudSnapshot,
   createRunSession,
   resetRunSession,
+  settleCareer,
   settleMapBest,
   resolveRunConfig as resolveRunConfigFor,
   type ActiveGhostEntry,
@@ -66,6 +67,7 @@ import {
   settleCompletedMissions,
 } from "./missions";
 import { MAPS } from "./physics/maps";
+import { deriveBuildStats } from "./physics/parts";
 import { VehiclePhysics } from "./physics/VehiclePhysics";
 import { stageInfoAt, surfaceAt } from "./physics/biomes";
 import { fuelBurnRate, remainingNitro, requestNitro } from "./physics/fuel";
@@ -239,9 +241,7 @@ let runConfig: RunConfig = resolveRunConfig("standard");
 
 const physics = new VehiclePhysics(VEHICLES[save.selectedVehicle]);
 const car = physics.car;
-let stats: VehicleStats = deriveVehicleStats(
-  save.upgrades[save.selectedVehicle],
-);
+let stats: VehicleStats = deriveBuildStats(runConfig.upgrades, runConfig.parts);
 const session = createRunSession(stats.fuelCapacity);
 onLiveTuningChange(() => {
   // Latch even when a slider is restored before the next simulation tick.
@@ -270,6 +270,7 @@ const stunts = new StuntSystem({
   save,
   session,
   car,
+  getVehicleId: () => runConfig.vehicleId,
   getStats: () => stats,
   audio,
   hud,
@@ -335,7 +336,12 @@ function syncNitroUi(): void {
   button.textContent = `自动氮气辅助：${assist ? "开" : "关"}`;
   button.setAttribute("aria-pressed", String(assist));
   const boost = byId("boostBtn");
-  boost.hidden = assist;
+  const glide = runConfig.vehicleId === "glider";
+  boost.hidden = assist && !glide;
+  boost.querySelector("span")!.textContent = glide && assist ? "滑翔" : "氮气";
+  boost.querySelector("small")!.textContent = glide ? "GLIDE" : "SHIFT";
+  boost.setAttribute("aria-label", glide ? "空中按住滑翔，地面配合油门喷氮气" : "氮气，接地时配合油门按住");
+  boost.title = `${glide ? "氮气 / 空中滑翔" : "氮气"} · Shift / W / ↑ · 可拖动`;
   if (save.boostPos) {
     boost.style.setProperty("--boost-inset", `${save.boostPos.inset}px`);
     boost.style.setProperty("--boost-lift", `${save.boostPos.lift}px`);
@@ -556,8 +562,11 @@ function snapshot(): HudSnapshot {
 }
 
 function resetRun(): void {
+  // Cover restart and home as well as normal settlement, without paying twice.
+  if (settleCareer(save, session)) persistSave(save, true);
   const config = VEHICLES[runConfig.vehicleId];
-  stats = deriveVehicleStats(runConfig.upgrades);
+  stats = deriveBuildStats(runConfig.upgrades, runConfig.parts);
+  syncNitroUi();
   setWorldSeed(runConfig.seed, runConfig.terrainVersion, runConfig.mapId);
   freshRoute = true;
   physics.setVehicle(config);
@@ -757,6 +766,7 @@ function endRun(reason: RunEndReason): void {
 
   const customRun = session.runCustomTuned || isLiveTuningModified();
   if (!customRun) {
+    settleCareer(save, session, finishMs);
     if (mode === "daily") {
       const settlement = settleDaily(save, runConfig.dateKey, finalDistance);
       dailyRecord = settlement.dailyRecord;
@@ -965,11 +975,17 @@ function goHome(): void {
   requestSceneRefresh();
 }
 
-function respawn(kind: "stall" | "rescue"): void {
+function respawn(kind: "stall" | "rescue" | "cage"): void {
   const rescue = kind === "rescue";
-  const cost = rescue ? RESCUE_FUEL_COST : RESPAWN_FUEL_COST;
+  const cage = kind === "cage";
+  const cost = cage ? 0 : rescue ? RESCUE_FUEL_COST : RESPAWN_FUEL_COST;
   session.nitroActive = false;
-  physics.teleportTo(recoveryPosition(car.x));
+  session.gliding = false;
+  physics.teleportTo(cage ? car.x : recoveryPosition(car.x));
+  if (cage) {
+    session.cageUsed = true;
+    car.vy = -CAGE_BOUNCE_SPEED;
+  }
   worldRenderer.track.clearWake();
   session.stuckTimer = 0;
   session.tippedTimer = 0;
@@ -1000,8 +1016,8 @@ function respawn(kind: "stall" | "rescue"): void {
   const low = session.fuel / stats.fuelCapacity <= LOW_FUEL_RATIO;
   if (low) session.lowFuelWarned = true;
   hud.showToast(
-    rescue ? "山脊救援 · 已用 1/1" : "脱困整备",
-    `消耗 ${cost} 点燃油 · ${low ? "油量告急" : "已退回坡面"}`,
+    cage ? "防滚架弹正 · 已用 1/1" : rescue ? "山脊救援 · 已用 1/1" : "脱困整备",
+    cage ? "不扣燃油 · 保留山脊救援" : `消耗 ${cost} 点燃油 · ${low ? "油量告急" : "已退回坡面"}`,
     "high",
   );
 }
@@ -1090,15 +1106,17 @@ function simulate(dt: number): void {
   const canDrive = session.fuel > 0 && !car.crashed;
   const throttle = canDrive && gasHeld && !brakeHeld;
   const drive = { throttle, brake, gasHeld, brakeHeld, canDrive };
-  const nitro = requestNitro(drive, jump.nitroTime, input.readBoost(), save.autoNitroAssist);
+  const active = input.readBoost();
+  const nitro = requestNitro(drive, jump.nitroTime, active, save.autoNitroAssist);
 
   previousCar.x = car.x;
   previousCar.y = car.y;
   previousCar.angle = car.angle;
   previousCar.vx = car.vx;
 
-  const events = physics.solve(dt, drive, stats, { nitro });
+  const events = physics.solve(dt, drive, stats, { nitro, active });
   const { nitroActive } = events;
+  session.gliding = events.gliding;
   session.nitroActive = nitroActive;
   jump.nitroTime = remainingNitro(jump.nitroTime, nitroActive, dt);
   if (!car.crashed && session.fuel > 0) {
@@ -1108,6 +1126,8 @@ function simulate(dt: number): void {
       {
         throttle: gasHeld && !brakeHeld,
         nitro: nitroActive,
+        turbo: runConfig.parts.mod === "turbo",
+        wheelieAssist: events.wheelieAssist,
         reverse: reverseActive,
       },
       stats.fuelEfficiency,
@@ -1207,7 +1227,12 @@ function simulate(dt: number): void {
     stunts.updateWheelie(dt);
   }
 
-  if (events.crashed) {
+  if (events.crashed && runConfig.parts.mod === "cage" && !session.cageUsed) {
+    respawn("cage");
+    respawned = true;
+    particles.spawnShockwave(car.x, car.y, "#89d8c8", 4.2);
+    audio.landing(1, 4);
+  } else if (events.crashed) {
     addShake(1.05);
     session.takeoffAnnounced = false;
     jump.airborne = false;
@@ -1500,7 +1525,7 @@ const garage = new GarageModal(save, {
     else audio.select();
     hud.updateMeta(save.mapBests[mapSelect.mapId] ?? 0, save.coins);
     hud.update(snapshot(), true);
-    if (kind !== "upgrade" && state === "intro") {
+    if (state === "intro") {
       runConfig = resolveRunConfig("standard");
       resetRun();
       setWorldSeed(0, undefined, mapSelect.mapId);
@@ -1527,7 +1552,7 @@ function openGarage(): void {
         (runConfig.recordMode === "daily" || runConfig.recordMode === "sprint")));
   garage.open(
     fairLocked
-      ? "当前为每日公平赛（锁定官方车型与全 Lv.5 规格）；此处的选车与改装仅对常规赛及常规战书生效。"
+      ? "公平赛使用官方车型、全 Lv.5 和赛区推荐配件。自己的改装仅对常规赛及常规战书生效。"
       : undefined,
   );
 }
@@ -1568,7 +1593,6 @@ function notifyStorageError(kind: StorageErrorKind): void {
 
 function boot(): void {
   onStorageError(notifyStorageError);
-  syncNitroUi();
   syncQualityUi();
   syncFullscreenUi();
   resize();

@@ -1,4 +1,16 @@
-import type { EquippedParts, GameSave, MapId, PartId, VehicleId } from "../types";
+import {
+  CRAWLER_GRIP_RECOVERY, MAX_NITRO_TIME, MOTO_FLIP_BONUS, MUD_ROLL_REDUCTION,
+  MUD_SPEED_FACTOR, NITRO_FLIP_TIME, PERFECT_ANGLE, PERFECT_IMPULSE, RALLY_ANGLE_FACTOR,
+  RALLY_IMPULSE_FACTOR, SLICK_DRY_DRIVE, SLICK_SPEED_FACTOR, SLICK_WET_GRIP, STUD_GRIP_RECOVERY,
+  STUD_ROLL_FACTOR, TANK_CAPACITY_BONUS, TRUCK_MUD_REDUCTION, TURBO_CHARGE_FACTOR,
+  TURBO_NITRO_CAPACITY, deriveVehicleStats,
+} from "../constants";
+import type {
+  EquippedParts, GameSave, MapId, ModId, PartId, SurfaceKind, TireId, UpgradeLevels,
+  VehicleId, VehicleStats,
+} from "../types";
+
+export { FACTORY_PARTS } from "../constants";
 
 interface PartDefinition {
   name: string;
@@ -27,7 +39,6 @@ export const PARTS: Record<PartId, PartDefinition> = {
     unlock: { label: "完成悬赏", target: 15, progress: s => s.completedMissions } },
 };
 
-export const FACTORY_PARTS: Readonly<EquippedParts> = { tire: "stock", mod: "standard" };
 const OFFICIAL: Record<MapId, EquippedParts> = {
   alpine: { tire: "slick", mod: "turbo" },
   glacier: { tire: "studs", mod: "wing" },
@@ -41,6 +52,61 @@ const OFFICIAL: Record<MapId, EquippedParts> = {
 
 export function recommendedParts(map: MapId): EquippedParts {
   return { ...OFFICIAL[map] };
+}
+
+/** Base upgrade curves stay intact. Only the selected build changes the limits. */
+export function deriveBuildStats(upgrades: UpgradeLevels, parts: EquippedParts): VehicleStats {
+  const stats = deriveVehicleStats(upgrades);
+  stats.parts = { ...parts };
+  if (parts.tire === "mud") stats.topSpeedFactor *= MUD_SPEED_FACTOR;
+  if (parts.tire === "slick") stats.topSpeedFactor *= SLICK_SPEED_FACTOR;
+  if (parts.mod === "tank") stats.fuelCapacity += TANK_CAPACITY_BONUS;
+  return stats;
+}
+
+export function driveFactor(stats: VehicleStats, kind: SurfaceKind): number {
+  return stats.engineFactor * (kind === "ground" && stats.parts.tire === "slick" ? SLICK_DRY_DRIVE : 1);
+}
+
+/** Apply recovery to the penalty left *after* ordinary tyre upgrades, never to total grip. */
+export function contactGrip(grip: number, kind: SurfaceKind, vehicle: VehicleId, tire: TireId): number {
+  if (kind === "ground") return grip;
+  let penalty = 1 - grip;
+  if (vehicle === "crawler") penalty *= 1 - CRAWLER_GRIP_RECOVERY;
+  if (tire === "studs" && kind === "ice") penalty *= 1 - STUD_GRIP_RECOVERY;
+  return (1 - penalty) * (tire === "slick" ? SLICK_WET_GRIP : 1);
+}
+
+export function rollingFactor(kind: SurfaceKind, vehicle: VehicleId, tire: TireId): number {
+  if (kind === "ice") return 1;
+  let factor = tire === "studs" ? STUD_ROLL_FACTOR : 1;
+  if (kind === "mud") {
+    if (vehicle === "truck") factor *= 1 - TRUCK_MUD_REDUCTION;
+    if (tire === "mud") factor *= 1 - MUD_ROLL_REDUCTION;
+  }
+  return factor;
+}
+
+export function perfectAngleFor(vehicle?: VehicleId): number {
+  return PERFECT_ANGLE * (vehicle === "rally" ? RALLY_ANGLE_FACTOR : 1);
+}
+
+export function perfectImpulseFor(vehicle: VehicleId): number {
+  return PERFECT_IMPULSE * (vehicle === "rally" ? RALLY_IMPULSE_FACTOR : 1);
+}
+
+export function nitroCapacity(mod: ModId): number {
+  return mod === "turbo" ? TURBO_NITRO_CAPACITY : MAX_NITRO_TIME;
+}
+
+export function stuntCharge(amount: number, mod: ModId): number {
+  return amount * (mod === "turbo" ? TURBO_CHARGE_FACTOR : 1);
+}
+
+/** A successful landing grants the base charge once; only the bike adds a per-turn bonus. */
+export function flipCharge(flips: number, vehicle: VehicleId, mod: ModId): number {
+  if (flips < 1) return 0;
+  return stuntCharge(NITRO_FLIP_TIME + (vehicle === "moto" ? MOTO_FLIP_BONUS * flips : 0), mod);
 }
 
 export function isPartId(value: unknown): value is PartId {

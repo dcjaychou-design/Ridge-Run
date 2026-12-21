@@ -245,7 +245,8 @@ test("game entry coalesces end and restart frames, keeps UTC entry dates and rou
       }
       this.car.y = -15;
     }
-    return { nitroActive: false, wasGrounded: balancing, grounded: balancing, wasWheelGrounded: balancing, wheelGrounded: balancing,
+    return { nitroActive: false, gliding: false, wheelieAssist: false,
+      wasGrounded: balancing, grounded: balancing, wasWheelGrounded: balancing, wheelGrounded: balancing,
       bodyContact: false, crashed, impacts: [] };
   };
 
@@ -332,6 +333,7 @@ test("game entry coalesces end and restart frames, keeps UTC entry dates and rou
     h.key("KeyR", h.body);
     h.keyUp("KeyR");
     assert.equal(h.node("distanceValue").textContent, "0");
+    assert.equal(h.save().totalDistance, Number(firstRunDistance), "confirmed restart banks the previous peak");
     const initialSteps = steps;
     for (let i = 0; i < 410; i++) assert.equal(h.tick().paints, 1);
     assert.equal(steps - initialSteps, 820);
@@ -346,6 +348,7 @@ test("game entry coalesces end and restart frames, keeps UTC entry dates and rou
     assert.deepEqual(h.tick(), { paints: 1, pending: 1 });
     assert.equal(h.node("resultBounty").textContent, `+${DAILY_RECORD_BOUNTY}`);
     assert.equal(h.save().dailyBest, 240);
+    assert.equal(h.save().totalDistance, Number(firstRunDistance) + 240);
     assert.equal(h.save().dailyGhost?.mapId, getWorldMap());
     assert.equal(h.save().dailyGhost?.dateKey, "2026-11-22");
     assert.equal(decodeChallengeCode(h.node("posterCodeOutput").value)?.dateKey, "2026-11-22");
@@ -357,6 +360,7 @@ test("game entry coalesces end and restart frames, keeps UTC entry dates and rou
     assert.deepEqual(h.tick(), { paints: 1, pending: 1 });
     assert.equal(h.save().dailyDate, "2026-11-23");
     assert.equal(h.save().dailyBest, 0);
+    assert.equal(h.save().totalDistance, Number(firstRunDistance) + 240, "again does not bank a settled run twice");
     // The daily board keeps riding the route it was seeded with; the v3 ridge
     // only takes over the daily slot from the next UTC boundary onward, so a
     // board that already has entries is never re-cut mid-day.
@@ -448,7 +452,11 @@ test("game entry coalesces end and restart frames, keeps UTC entry dates and rou
     h.document.hidden = false;
     h.document.dispatch("visibilitychange");
     assert.deepEqual(h.tick(), { paints: 1, pending: 0 });
+    const beforeHome = h.save().totalDistance;
+    const peakBeforeHome = Number(h.node("distanceValue").textContent);
     h.node("pauseHomeBtn").click();
+    assert.ok(peakBeforeHome > 0);
+    assert.equal(h.save().totalDistance, beforeHome + peakBeforeHome);
     assert.deepEqual(h.tick(), { paints: 1, pending: 0 });
     h.setReduced(false);
     assert.deepEqual(h.tick(), { paints: 1, pending: 1 });
@@ -566,6 +574,8 @@ test("game entry coalesces end and restart frames, keeps UTC entry dates and rou
       finishRun();
       forceFinish = false;
       assert.equal(h.save().sprintBestMs, 0);
+      assert.equal(h.save().sprintFinishes, 0, "DNF cannot count toward the slicks");
+      const distanceBeforeSprint = h.save().totalDistance;
       assert.equal((await report()).qrCode, "");
       h.node("againBtn").click();
       driveLimit = 800;
@@ -574,6 +584,8 @@ test("game entry coalesces end and restart frames, keeps UTC entry dates and rou
       finishRun();
       const sprint = h.save();
       assert.equal(sprint.sprintDate, board);
+      assert.equal(sprint.totalDistance, distanceBeforeSprint + 800);
+      assert.equal(sprint.sprintFinishes, 1);
       assert.equal(sprint.sprintGhost?.mapId, course);
       assert.equal(sprint.sprintBestMs, sprint.mapSprintBests[course]);
       assert.ok(sprint.sprintBestMs > 0);
@@ -595,6 +607,8 @@ test("game entry coalesces end and restart frames, keeps UTC entry dates and rou
       finishRun();
       assert.equal(h.save().sprintBestMs, 0);
       assert.equal(h.save().sprintGhost, null);
+      assert.equal(h.save().sprintFinishes, 1);
+      assert.equal(h.save().totalDistance, sprint.totalDistance, "tuned sprint earns no career progress");
       assert.deepEqual(h.save().mapSprintBests, sprint.mapSprintBests);
       const custom = await report();
       assert.equal(custom.qrPayload, "");
@@ -609,6 +623,7 @@ test("game entry coalesces end and restart frames, keeps UTC entry dates and rou
       finishRun();
       assert.equal(h.node("resultBestLabel").textContent, "对手用时");
       assert.equal(h.node("resultBest").innerHTML, "00:45.00");
+      assert.equal(h.save().sprintFinishes, 2, "a fair sprint challenge also counts");
 
       // Crossing a map mileage threshold announces newly unlocked courses on the result card.
       h.node("homeBtn").click();
@@ -623,6 +638,39 @@ test("game entry coalesces end and restart frames, keeps UTC entry dates and rou
       assert.equal(h.save().unlockedMaps.includes("glacier"), true);
       assert.equal(h.node("newRecord").hidden, false);
       assert.match(h.node("newRecord").textContent, /高寒冰川/);
+
+      // A borrowed glider keeps its skill button under assist. Switching to a
+      // cage-equipped crawler hides it and gives one free bounce, then one rescue.
+      h.node("homeBtn").click();
+      assist.click();
+      assert.equal(boost.hidden, true);
+      h.location.hash = "#challenge=RRQ.t.fjord.2026-12-26.45000";
+      h.window.dispatch("hashchange");
+      h.node("challengeStartBtn").click();
+      assert.equal(boost.hidden, false);
+      assert.match(boost.values.get("aria-label")!, /滑翔/);
+      h.node("pauseBtn").click();
+      h.node("pauseHomeBtn").click();
+      h.node("challengeClearBtn").click();
+      h.location.hash = "#challenge=RRQ.t.trestle.2027-01-15.45000";
+      h.window.dispatch("hashchange");
+      h.node("challengeStartBtn").click();
+      assert.equal(boost.hidden, true);
+      h.tick(); h.tick();
+      const fuelBeforeCage = h.node("fuelValue").textContent;
+      rolloverAt = 10;
+      h.tick(tickMs);
+      assert.match(h.node("toastMain").textContent, /防滚架弹正/);
+      assert.equal(h.node("fuelValue").textContent, fuelBeforeCage);
+      assert.equal(h.save().unlockedParts.includes("cage"), false);
+      crashAndSettle(14);
+      assert.match(h.node("toastMain").textContent, /山脊救援/);
+      crashAndSettle(18);
+      assert.equal(h.node("overOverlay").classList.contains("is-hidden"), false);
+      h.node("againBtn").click();
+      rolloverAt = 10;
+      h.tick(tickMs);
+      assert.match(h.node("toastMain").textContent, /防滚架弹正/);
     } finally {
       PosterGenerator.prototype.render = poster;
       resetLiveTuning();

@@ -4,15 +4,22 @@ import {
   AIR_DAMPING,
   BRAKE,
   BUMP_STOP,
+  CAGE_MASS_FACTOR,
   CEILING_WARNING_GAP,
   CREST_REBOUND_ACCEL,
   DAMPER,
   DUAL_PEDAL_DAMPING,
+  GLIDE_FALL_LIMIT,
+  GLIDE_FULL_SPEED,
+  GLIDE_MAX_LIFT,
+  GLIDE_UPDRAFT_FACTOR,
   GROUND_DAMPING,
   LOAD_BIAS,
   LOW_GEAR_GAIN,
   MAX_SOLVER_SPEED,
   MAX_VERTICAL_SPEED,
+  MOTO_WHEELIE_DAMPING,
+  MOTO_WHEELIE_DRIVE,
   NITRO_SPEED_MULT,
   NITRO_THRUST,
   REBOUND_DAMPING,
@@ -22,6 +29,11 @@ import {
   SPRING,
   START_X,
   SUSPENSION_TRAVEL,
+  TANK_CENTER_RISE,
+  TANK_TURN_FACTOR,
+  UPDRAFT_LIFT,
+  WING_DOWNFORCE,
+  WING_TURN_FACTOR,
 } from "../constants";
 import type {
   BodyImpact,
@@ -35,6 +47,8 @@ import type {
 } from "../types";
 import { clamp, lerp, smoothstep } from "../utils";
 import { surfaceAt, updraftAt } from "./biomes";
+import { isWheelie } from "./landing";
+import { contactGrip, driveFactor, rollingFactor } from "./parts";
 import { ceilingAt, getWorldMap, heightAt, slopeAt } from "./terrain";
 import { getLiveTuning } from "./tuning";
 
@@ -287,6 +301,7 @@ export class VehiclePhysics {
     if (!(dt > 0)) {
       return {
         wasGrounded, grounded: wasGrounded, wasWheelGrounded, wheelGrounded: wasWheelGrounded,
+        gliding: false, wheelieAssist: false,
         bodyContact: this.bodyGrounded, crashed: false, nitroActive: false, landingSpeed: 0, impacts,
       };
     }
@@ -305,6 +320,14 @@ export class VehiclePhysics {
     }
 
     const tuning = getLiveTuning();
+    const { tire, mod } = stats.parts;
+    const massFactor = mod === "cage" ? CAGE_MASS_FACTOR : 1;
+    const mass = config.mass * massFactor;
+    const inertia = config.inertia * massFactor;
+    // Shift the moment arms, not the visible wheel/chassis anchors.
+    const centerRise = mod === "tank" ? TANK_CENTER_RISE : 0;
+    // As with drive bias, read the last settled contact set before overwriting it.
+    const wheelieAssist = config.id === "moto" && wasWheelGrounded && isWheelie(car, slopeAt(car.x));
     const gravity = tuning.gravity;
     let ax = 0;
     let ay = gravity;
@@ -334,8 +357,8 @@ export class VehiclePhysics {
       const ny = -norm;
       const tx = norm;
       const ty = slope * norm;
-      const rx = wx - car.x;
-      const ry = wy - car.y;
+      const rx = wx - car.x - centerRise * sinA;
+      const ry = wy - car.y + centerRise * cosA;
       const pvx = car.vx - car.omega * ry;
       const pvy = car.vy + car.omega * rx;
       const vn = pvx * nx + pvy * ny;
@@ -349,15 +372,16 @@ export class VehiclePhysics {
         if (!wasWheelGrounded) landingSpeed = Math.max(landingSpeed, -vn);
         const share = config.wheelShares[i] ?? 1 / wheelCount;
         const surface = surfaceAt(wx, stats.gripFactor);
+        const rollingScale = rollingFactor(surface.kind, config.id, tire);
         const compression = Math.min(pen, SUSPENSION_TRAVEL);
         const bump = Math.max(0, pen - SUSPENSION_TRAVEL * 0.55);
         const spring = SPRING * stats.springFactor * tuning.springMult * compression + BUMP_STOP * bump;
         const damping = DAMPER * stats.damperFactor * tuning.damperMult * (vn > 0 ? REBOUND_DAMPING : 1);
         const fn = clamp(spring - damping * vn, 0, SPRING_FORCE_CAP);
         support += fn;
-        ax += (nx * fn) / config.mass;
-        ay += (ny * fn) / config.mass;
-        alpha += (rx * ny * fn - ry * nx * fn) / config.inertia;
+        ax += (nx * fn) / mass;
+        ay += (ny * fn) / mass;
+        alpha += (rx * ny * fn - ry * nx * fn) / inertia;
 
         let ft = 0;
         if (throttle) {
@@ -379,7 +403,8 @@ export class VehiclePhysics {
           const driveShare = share * (1 - LOAD_BIAS) + loadShare * LOAD_BIAS;
           ft +=
             config.engineBase *
-            stats.engineFactor *
+            driveFactor(stats, surface.kind) *
+            (wheelieAssist && i === 0 ? MOTO_WHEELIE_DRIVE : 1) *
             tuning.engineMult *
             driveShare *
             boost *
@@ -404,25 +429,26 @@ export class VehiclePhysics {
           ft += Math.min(-vt * REVERSE_DRAG, 900) * share;
         }
         if (surface.rollingResistance > 0 && Math.abs(vt) > 0.05) {
-          ft -= Math.sign(vt) * surface.rollingResistance * share;
+          ft -= Math.sign(vt) * surface.rollingResistance * rollingScale * share;
         }
         // Natural rolling resistance + gentle speed-proportional coasting drag
         // when the drivetrain is idle, shared across axles by `wheelShares`.
         if (!throttle && !input.brake) {
           const speed = Math.abs(vt);
-          const rolling = ROLLING_RESIST_DECEL * Math.min(1, speed / 0.18);
+          const rolling = ROLLING_RESIST_DECEL * rollingScale * Math.min(1, speed / 0.18);
           const decel = (rolling + speed * COAST_DRAG_RATE) * surface.dragMultiplier;
           const stopDecel = dt > 0 ? speed / dt : decel;
-          ft -= Math.sign(vt) * config.mass * Math.min(decel, stopDecel) * share;
+          ft -= Math.sign(vt) * mass * Math.min(decel, stopDecel) * share;
         }
-        const traction = fn * 1.32 * stats.gripFactor * surface.grip;
+        const grip = contactGrip(surface.grip, surface.kind, config.id, tire);
+        const traction = fn * 1.32 * stats.gripFactor * grip;
         const slip = throttle && ft > 0 ? Math.max(0, 1 - traction / ft) : 0;
         ft = clamp(ft, -traction, traction);
-        ax += (tx * ft) / config.mass;
-        ay += (ty * ft) / config.mass;
+        ax += (tx * ft) / mass;
+        ay += (ty * ft) / mass;
         // Drive through the tire patch, producing rear squat and brake dive.
         const momentArm = rx * ty - ry * tx - wheelRadius + compression;
-        alpha += (momentArm * ft * 0.34) / config.inertia;
+        alpha += (momentArm * ft * 0.34) / inertia;
 
         const brakingHard = input.brake && !this.reverseMode && Math.abs(vt) > 0.8;
         car.wheelSpin[i]! += ((vt * (brakingHard ? 0.35 : 1)) / wheelRadius + slip * 14) * dt;
@@ -457,8 +483,8 @@ export class VehiclePhysics {
       const penetration = (wy - gy) * norm;
       pushX += nx * penetration * 0.45;
       pushY += ny * penetration * 0.45;
-      const rx = wx - car.x;
-      const ry = wy - car.y;
+      const rx = wx - car.x - centerRise * sinA;
+      const ry = wy - car.y + centerRise * cosA;
       const pvx = car.vx - car.omega * ry;
       const pvy = car.vy + car.omega * rx;
       const vn = pvx * nx + pvy * ny;
@@ -467,9 +493,9 @@ export class VehiclePhysics {
           BODY_FORCE_CAP,
           Math.max(0, penetration * 16000 - vn * 1200),
         );
-        ax += (nx * fn) / config.mass;
-        ay += (ny * fn) / config.mass;
-        alpha += (rx * ny * fn - ry * nx * fn) / config.inertia;
+        ax += (nx * fn) / mass;
+        ay += (ny * fn) / mass;
+        alpha += (rx * ny * fn - ry * nx * fn) / inertia;
         const vt = pvx * tx + pvy * ty;
         const scrape = Math.min(Math.abs(vt) * 1.6, 9);
         ax -= tx * Math.sign(vt) * scrape;
@@ -488,7 +514,7 @@ export class VehiclePhysics {
     // A sustained compression loads the struts. Under power the unloaded
     // shoulder can then kick the chassis up through the remaining travel.
     // Require a planted approach so a landing cannot feed a second bounce.
-    const load = support / (config.mass * gravity);
+    const load = support / (mass * gravity);
     if (!throttle || !wheelGrounded || bodyContact || !wasWheelGrounded || load > 3.5) {
       this.preload = 0;
     } else {
@@ -519,18 +545,25 @@ export class VehiclePhysics {
         const torque = input.canDrive
           ? config.rotTorque * tuning.airControlMult * gain * (counter ? 1.25 : 1)
           : 0.95;
-        alpha += pitch * torque;
+        const turnFactor = mod === "wing" ? WING_TURN_FACTOR : mod === "tank" ? TANK_TURN_FACTOR : 1;
+        alpha += pitch * torque * turnFactor;
       }
       alpha -= car.omega * (input.gasHeld && input.brakeHeld ? DUAL_PEDAL_DAMPING : AIR_DAMPING);
     } else {
       this.carriedThrottle = throttle;
       alpha -= car.omega * GROUND_DAMPING;
+      if (wheelieAssist) alpha -= car.omega * MOTO_WHEELIE_DAMPING;
+      if (mod === "wing") ay += WING_DOWNFORCE * smoothstep(8, 22, Math.abs(car.vx));
     }
 
-    // Night-summit updraft vents only bite while the car is clear of the ridge.
+    // The wing is mechanical: it needs neither nitro nor throttle, and folding it
+    // restores the normal descent immediately. Assist alone never deploys it.
+    const gliding = config.id === "glider" && !grounded && !car.crashed &&
+      (modifiers.active === true || (input.gasHeld && input.brakeHeld));
     if (!grounded) {
+      if (gliding) ay -= GLIDE_MAX_LIFT * smoothstep(0, GLIDE_FULL_SPEED, Math.abs(car.vx));
       const lift = updraftAt(car.x);
-      if (lift > 0) ay -= 4.4 * lift;
+      if (lift > 0) ay -= UPDRAFT_LIFT * lift * (gliding ? GLIDE_UPDRAFT_FACTOR : 1);
     }
 
     // Real aerodynamic drag slows overspeed naturally on ground and in mid-air
@@ -540,7 +573,7 @@ export class VehiclePhysics {
     ax -= car.vx * 0.025;
 
     car.vx = clamp(car.vx + ax * dt, -MAX_SOLVER_SPEED, MAX_SOLVER_SPEED);
-    car.vy = clamp(car.vy + ay * dt, -MAX_VERTICAL_SPEED, MAX_VERTICAL_SPEED);
+    car.vy = clamp(car.vy + ay * dt, -MAX_VERTICAL_SPEED, gliding ? GLIDE_FALL_LIMIT : MAX_VERTICAL_SPEED);
     car.omega = clamp(
       car.omega + alpha * dt,
       -MAX_ANGULAR_SPEED,
@@ -577,6 +610,8 @@ export class VehiclePhysics {
       wasWheelGrounded,
       wheelGrounded,
       nitroActive: boosting && wheelGrounded,
+      gliding: gliding && !car.crashed,
+      wheelieAssist: wheelieAssist && wheelGrounded && !car.crashed,
       landingSpeed,
       bodyContact,
       ceiling,

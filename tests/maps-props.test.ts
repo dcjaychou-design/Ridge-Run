@@ -238,7 +238,7 @@ test("pad requires tyre contact, gives a tangent impulse once per crossing and o
   assert.equal(hits, 2);
 });
 
-test("barriers allow a clean jump, shatter once and reduce truck drag by 75%", () => {
+test("barriers allow a clean jump, shatter once and reduce truck and crawler drag by 75%", () => {
   const prop = propsForSegment(1).find(p => p.kind === "barrier")!;
   for (const config of Object.values(VEHICLES)) {
     const rig = new VehiclePhysics(config);
@@ -256,7 +256,7 @@ test("barriers allow a clean jump, shatter once and reduce truck drag by 75%", (
     rig.car.wheelWorld.at(-1)!.y = prop.y - config.wheelRadius;
     step(); step();
     assert.equal(hits, 1);
-    assert.equal(rig.car.vx, 10 - (config.id === "truck" ? 0.45 : 1.8));
+    assert.equal(rig.car.vx, 10 - (config.id === "truck" || config.id === "crawler" ? 0.45 : 1.8));
   }
 });
 

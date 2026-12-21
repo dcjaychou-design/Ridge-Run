@@ -5,7 +5,6 @@ import {
   LOW_FUEL_RATIO,
   MAGNET_MAX_TIME,
   MAX_CAMERA_WIDTH,
-  MAX_NITRO_TIME,
   MIN_CAMERA_WIDTH,
   NITRO_MAX_SPEED,
   STAGE_LENGTH,
@@ -206,7 +205,7 @@ export class HudController {
     this.setHidden(this.comboChip, combo <= 0);
     this.setHidden(this.buffBar, nitro <= 0 && magnet <= 0 && combo <= 0);
 
-    const nitroFill = Math.round(clamp(nitro / MAX_NITRO_TIME, 0, 1) * 1000) / 1000;
+    const nitroFill = Math.round(clamp(nitro / snapshot.nitroCapacity, 0, 1) * 1000) / 1000;
     const magnetFill = Math.round(clamp(magnet / MAGNET_MAX_TIME, 0, 1) * 1000) / 1000;
     if (force || nitroFill !== this.last.nitroFill) {
       this.boostButton.style.setProperty("--charge", `${nitroFill}turn`);
