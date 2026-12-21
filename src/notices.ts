@@ -14,13 +14,26 @@ import type { NoticeEntry } from "./types";
 
 export const NOTICES: NoticeEntry[] = [
   {
+    id: "update-v6.1.1",
+    category: "update",
+    version: "v6.1.1",
+    date: "2026-12-21",
+    title: "战报改装外观与桥面弹正修复",
+    summary: "战报海报现已同步展示本局车身改装与战术配件，在完好木栈桥上触发强化防滚架弹正时也会稳稳留在桥面。",
+    pinned: true,
+    items: [
+      { tag: "FIX", tone: "fix", text: "战报外观：结算生成的战报海报现在会按本局实际车况绘制升级部件和已装配件，每日与冲刺海报也会显示官方借用的推荐配件。" },
+      { tag: "FIX", tone: "fix", text: "桥面弹正：在完好木栈桥上翻车触发强化防滚架时，车辆会留在桥面继续前行；断桥或谷底翻车仍按原地形复位。" },
+      { tag: "TUNE", tone: "tune", text: "战报快照：结算后再进车库更换配件或升级，本局战报海报仍完整保留发车时的实跑外观。" },
+    ],
+  },
+  {
     id: "update-v6.1.0",
     category: "update",
     version: "v6.1.0",
     date: "2026-12-21",
     title: "换胎出发，借风飞越栈桥",
     summary: "峡湾的红色风向袋会告诉你何时借风起跳。到了断裂索道，想冲上木桥还是沿谷底走，全看你进弯时留了多少速度。",
-    pinned: true,
     items: [
       { tag: "NEW", tone: "new", text: "战术配件：进车库选一套轮胎和一个模组，解锁一次就能给各辆车免费换装。升级引擎和悬挂，车身也会跟着变。" },
       { tag: "NEW", tone: "new", text: "两辆新车：开 24 号车腾空后按住主动键或同时踩住双踏板就能滑翔。冰坡和泥地上，试试 55 号车的履带。" },
