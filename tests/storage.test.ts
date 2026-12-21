@@ -625,4 +625,20 @@ test("invalid controls and inconsistent sprint ghosts never overwrite legitimate
       assert.ok(session.getSaveReport().repairedFields.includes("autoNitroAssist"));
     });
   }
+
+  store.setItem(SAVE_KEY, JSON.stringify({ ...defaultSave(), boostPos: { inset: 88.4, lift: 42.6 } }));
+  await withMockStorage(store, (session) => {
+    const save = session.loadSave();
+    assert.deepEqual(save.boostPos, { inset: 88, lift: 43 });
+    assert.equal(session.getSaveReport().repairedFields.includes("boostPos"), false);
+  });
+
+  for (const bad of ["10,20", { inset: -5, lift: 30 }, { inset: 40, lift: 999 }]) {
+    store.setItem(SAVE_KEY, JSON.stringify({ ...defaultSave(), boostPos: bad }));
+    await withMockStorage(store, (session) => {
+      const save = session.loadSave();
+      assert.equal(save.boostPos, undefined);
+      assert.ok(session.getSaveReport().repairedFields.includes("boostPos"));
+    });
+  }
 });

@@ -70,11 +70,16 @@ function browserFixture() {
       toggle: (name: string, on: boolean) => on ? this.classes.add(name) : this.classes.delete(name),
     };
     readonly tagName: string;
-    readonly style = { setProperty: noop };
+    readonly styleProps = new Map<string, string>();
+    readonly style = {
+      setProperty: (key: string, value: string) => { this.styleProps.set(key, value); },
+    };
     readonly dataset = {};
     readonly isConnected = true;
     readonly offsetWidth = 20;
     readonly values = new Map<string, string>();
+    parentElement: Element | null = null;
+    rect = { left: 0, top: 0, right: 390, bottom: 844, width: 390, height: 80 };
     textContent = "";
     innerHTML = "";
     value = "";
@@ -91,6 +96,8 @@ function browserFixture() {
       this.tagName = id.endsWith("Btn") ? "BUTTON" : id.endsWith("Range") ? "INPUT" : "DIV";
       if (id.endsWith("Overlay")) this.classes.add("is-hidden");
     }
+
+    getBoundingClientRect() { return this.rect; }
 
     getContext() {
       const context = {
@@ -380,6 +387,19 @@ test("game entry coalesces end and restart frames, keeps UTC entry dates and rou
     assert.equal(boost.classList.contains("is-pressed"), true);
     boost.dispatch("pointercancel", { pointerId: 5 });
     assert.equal(boost.classList.contains("is-pressed"), false);
+    boost.parentElement = h.node("controls");
+    h.node("controls").rect = { left: 0, top: 740, right: 390, bottom: 844, width: 390, height: 104 };
+    boost.rect = { left: 260, top: 650, right: 320, bottom: 710, width: 60, height: 60 };
+    boost.dispatch("pointerdown", { pointerId: 7, clientX: 290, clientY: 680 });
+    boost.dispatch("pointermove", { pointerId: 7, clientX: 300, clientY: 672 });
+    boost.dispatch("pointerup", { pointerId: 7 });
+    assert.equal(h.save().boostPos, undefined, "minor thumb wobble below drag threshold must not move boost button");
+    boost.dispatch("pointerdown", { pointerId: 8, clientX: 290, clientY: 680 });
+    boost.dispatch("pointermove", { pointerId: 8, clientX: 250, clientY: 640 });
+    boost.dispatch("pointerup", { pointerId: 8 });
+    assert.deepEqual(h.save().boostPos, { inset: 110, lift: 70 });
+    assert.equal(boost.styleProps.get("--boost-inset"), "110px");
+    assert.equal(boost.styleProps.get("--boost-lift"), "70px");
     boost.dispatch("pointerdown", { pointerId: 6 });
     const beforePedals = gasSteps;
     h.tick();

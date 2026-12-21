@@ -81,6 +81,11 @@ export type RenderQualityTier = "high" | "balanced" | "lite";
 
 export type RenderQualitySetting = "auto" | RenderQualityTier;
 
+export interface BoostPosition {
+  inset: number;
+  lift: number;
+}
+
 export interface GameSave {
   /** Maximum standard map PB, used only for mileage unlocks. */
   best: number;
@@ -97,6 +102,8 @@ export interface GameSave {
   mapGhosts: Partial<Record<MapId, GhostRecord>>;
   mapSprintBests: Partial<Record<MapId, number>>;
   autoNitroAssist: boolean;
+  /** Optional custom mobile boost-button offset above the right pedal (px). */
+  boostPos?: BoostPosition;
   dailyDate: string;
   dailyBest: number;
   dailyFirstClaimed: boolean;

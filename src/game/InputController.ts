@@ -1,9 +1,10 @@
 import { CAMERA_WIDTH_STEP } from "../constants";
-import type { GameState, RunMode } from "../types";
+import type { BoostPosition, GameState, RunMode } from "../types";
 import { clamp } from "../utils";
 import { byId } from "../ui/dom";
 
 const BOOST_KEYS = ["ShiftLeft", "ShiftRight", "KeyW", "ArrowUp"];
+const BOOST_DRAG_THRESHOLD_PX = 24;
 const RESTART_CONFIRM_WINDOW_MS = 1400;
 
 export interface InputCallbacks {
@@ -34,6 +35,7 @@ export interface InputCallbacks {
   toggleFullscreen: () => void;
   stepCameraWidth: (delta: number) => void;
   showRestartConfirm: () => void;
+  onBoostMove?: (position: BoostPosition) => void;
 }
 
 export function isFormControl(target: EventTarget | null): boolean {
@@ -56,7 +58,7 @@ export class InputController {
     boolean
   >;
   private readonly touch = { gas: false, brake: false, boost: false };
-  private drag?: { id: number; x: number; y: number; right: number; bottom: number };
+  private drag?: { id: number; x: number; y: number; right: number; bottom: number; inset: number; lift: number; moved: boolean };
   private readonly pedalPointers = {
     gas: new Set<number>(),
     brake: new Set<number>(),
@@ -114,10 +116,13 @@ export class InputController {
       const drag = this.drag;
       if (!drag || drag.id !== event.pointerId) return;
       const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
-      if (Math.hypot(dx, dy) < 10) return;
+      if (!drag.moved && Math.hypot(dx, dy) < BOOST_DRAG_THRESHOLD_PX) return;
+      drag.moved = true;
+      drag.inset = clamp(Math.round(drag.right - dx), 0, 210);
+      drag.lift = clamp(Math.round(drag.bottom - dy), 16, 200);
       // Clamp to the thumb zone above the pedals, even across orientation changes.
-      boost.style.setProperty("--boost-inset", `${drag.right - dx}px`);
-      boost.style.setProperty("--boost-lift", `${drag.bottom - dy}px`);
+      boost.style.setProperty("--boost-inset", `${drag.inset}px`);
+      boost.style.setProperty("--boost-lift", `${drag.lift}px`);
     });
   }
 
@@ -363,9 +368,11 @@ export class InputController {
       if (name === "boost" && !active.size && button.parentElement) {
         const bounds = button.parentElement.getBoundingClientRect();
         const rect = button.getBoundingClientRect();
+        const right = clamp(bounds.right - rect.right, 0, bounds.width);
+        const bottom = clamp(bounds.top - rect.bottom, 16, 200);
         this.drag = {
           id: event.pointerId, x: event.clientX, y: event.clientY,
-          right: clamp(bounds.right - rect.right, 0, bounds.width), bottom: bounds.top - rect.bottom,
+          right, bottom, inset: Math.round(right), lift: Math.round(bottom), moved: false,
         };
       }
       active.add(event.pointerId);
@@ -379,7 +386,10 @@ export class InputController {
     };
     const release = (event?: PointerEvent): void => {
       if (event && event.pointerId != null) {
-        if (this.drag?.id === event.pointerId) this.drag = undefined;
+        if (this.drag?.id === event.pointerId) {
+          if (this.drag.moved) this.cb.onBoostMove?.({ inset: this.drag.inset, lift: this.drag.lift });
+          this.drag = undefined;
+        }
         active.delete(event.pointerId);
         try {
           button.releasePointerCapture(event.pointerId);

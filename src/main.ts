@@ -306,6 +306,10 @@ const input = new InputController({
   stepCameraWidth,
   showRestartConfirm: () =>
     hud.showToast("再按一次 R 重开本程", "防止误触 · 1.4 秒内确认", "high"),
+  onBoostMove: (position) => {
+    save.boostPos = position;
+    persistSave(save, true);
+  },
 });
 
 /* ---------- camera / viewport / quality ---------- */
@@ -330,7 +334,12 @@ function syncNitroUi(): void {
   const button = byId("settingsNitroBtn");
   button.textContent = `自动氮气辅助：${assist ? "开" : "关"}`;
   button.setAttribute("aria-pressed", String(assist));
-  byId("boostBtn").hidden = assist;
+  const boost = byId("boostBtn");
+  boost.hidden = assist;
+  if (save.boostPos) {
+    boost.style.setProperty("--boost-inset", `${save.boostPos.inset}px`);
+    boost.style.setProperty("--boost-lift", `${save.boostPos.lift}px`);
+  }
 }
 
 function syncQualityUi(): void {

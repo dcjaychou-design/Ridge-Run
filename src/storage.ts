@@ -282,6 +282,20 @@ function normalizeMaps(save: GameSave, source: Record<string, unknown>, repaired
   if (typeof source.autoNitroAssist === "boolean") save.autoNitroAssist = source.autoNitroAssist;
   else if (source.autoNitroAssist !== undefined) repaired.push("autoNitroAssist");
 
+  if (source.boostPos !== undefined) {
+    if (isPlainObject(source.boostPos)) {
+      const inset = parseFiniteNumber(source.boostPos.inset);
+      const lift = parseFiniteNumber(source.boostPos.lift);
+      if (inset !== null && lift !== null && inset >= 0 && inset <= 240 && lift >= 16 && lift <= 240) {
+        save.boostPos = { inset: Math.round(inset), lift: Math.round(lift) };
+      } else {
+        repaired.push("boostPos");
+      }
+    } else {
+      repaired.push("boostPos");
+    }
+  }
+
   if (isPlainObject(source.mapGhosts)) {
     for (const [id, raw] of Object.entries(source.mapGhosts)) {
       const ghost = isMapId(id) ? sanitizeGhostRecord(raw) : null;
