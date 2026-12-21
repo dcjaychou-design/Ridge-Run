@@ -7,7 +7,7 @@
     ·
     <a href="https://github.com/dcjaychou-design/Ridge-Run/releases/latest/download/Ridge-Run.html"><strong>下载离线试玩版</strong></a>
     ·
-    <strong>当前版本</strong> <code>v6.0.0</code>
+    <strong>当前版本</strong> <code>v6.0.1</code>
     ·
     <strong>环境要求</strong> <code>Node.js 22.18+</code>
     ·
@@ -55,7 +55,7 @@
 | 重新发车 | `R` / `Enter` | 驾驶中 `1.4s` 内双击 `R` 防误触重开；暂停或结算页单按 `R` 立即重开；结算页 `Enter` 也可再跑一程 |
 | 功能快捷键 | `G` / `N` / `M` / `H` / `` ` `` | `G` 车库 · `N` 山脊公报 · `M` 静音 · `H` 返回首页 · `` ` `` 实时手感调参抽屉 |
 | 行车按钮 | `Tab` 后按 `Enter` / `Space` | 在驾驶中操作右上角的视野、全屏、静音与暂停按钮 |
-| 移动端 | 双踏板 + 可拖动圆键 | 左刹车、右油门，右踏板斜上方的氮气键显示余量；开启自动辅助时隐藏圆键 |
+| 移动端 | 双踏板 + 可拖动圆键 | 左刹车、右油门，右踏板斜上方的氮气键显示余量；滑动超防误触阈值可拖动并自动保存位置；开启自动辅助时隐藏圆键 |
 
 ### 本地开发与部署
 
@@ -77,19 +77,19 @@ npm run offline   # 可选：生成 .artifacts/Ridge-Run.html，双击即可离�
 
 ---
 
-## 最新动态 · v6.0.0（2026-12-20）
+## 最新动态 · v6.0.1（2026-12-21）
 
-- **实景选图**：四张老图各有四段新风景，另有经典四季巡礼和带岩顶限高的废弃矿洞。
-- **手动点火**：攒下氮气，在爬坡、出泥地或冲跳台前主动释放；自动辅助默认关闭。
-- **穿环与破障**：高空光环、加速坡板和可撞碎路障加入赛道，重跑同一条路线时位置不变。
-- **每日轮换**：试炼和 800m 冲刺分别从六图抽取赛区，未解锁也能参赛。新版战书带地图，旧码不再通用。
-- **分图纪录**：先备份旧存档，再重开里程与秒表纪录。保留金币、车库、改装和设置，并兑现旧里程已达到的免费车型解锁。
+- **新赛区解锁提示**：常规赛破里程门槛免费解锁新地图时，结算页会高亮提示新赛区并播放解锁音效。
+- **赛区与冲刺战书清晰化**：每日试炼、800m 冲刺与战书发车提示均标明赛区名；冲刺战书结算页直接对照显示对手/领跑用时。
+- **手机氮气键防误拖与记忆**：提高拖动触发阈值避免激烈操作误移，拖动调整后的位置自动写入本地存档。
+- **每日轮换按日分代冻结**：每日与冲刺的地图/车型轮换按 UTC 生效日期分代固定，后续版本扩容新图新车不破坏历史战书校验。
 
 <details>
-<summary>查看历史版本记录（v2.0.0 – v5.0.0）</summary>
+<summary>查看历史版本记录（v2.0.0 – v6.0.0）</summary>
 
 | 版本 | 日期 | 主要更新 |
 | --- | --- | --- |
+| `v6.0.0` | 2026-12-20 | 六张独立地图与实景选图、废弃矿洞岩顶限高、手动氮气与自动辅助开关、穿环/加速板/可撞路障、每日全图轮换与 Wire v5 战书 |
 | `v5.0.0` | 2026-12-18 | 56m 模块山脊、渐进改装、实时手感调参、800m 冲刺、四人幽灵混战、战报二维码与手机端画质优化 |
 | `v4.0.0` | 2026-12-14 | 破晓拉力视觉与三车重绘、首页四季风景巡游、坡肩悬挂蓄力、落点线连击回油与多材质程序化声景 |
 | `v3.1.0` | 2026-12-12 | 自然滑行、负载油耗、落地释放氮气、均衡起伏 v4 赛道、幽灵抽稀与生态过渡优化 |
@@ -383,7 +383,7 @@ npm run offline   # 可选：生成 .artifacts/Ridge-Run.html，双击即可离�
 | 范围 | 保存字段 |
 | --- | --- |
 | 赛区 | `selectedMap`、`unlockedMaps`、`mapBests`、`mapGhosts`、`mapSprintBests`、里程解锁用的 `best` |
-| 车库与设置 | `coins`、`selectedVehicle`、`unlockedVehicles`、`upgrades`、`muted`、`cameraWidth`、`graphicsQuality`、`autoNitroAssist` |
+| 车库与设置 | `coins`、`selectedVehicle`、`unlockedVehicles`、`upgrades`、`muted`、`cameraWidth`、`graphicsQuality`、`autoNitroAssist`、`boostPos` |
 | 每日试炼 | `dailyDate`、`dailyBest`、`dailyFirstClaimed`、`dailyGhost` |
 | 冲刺 | `sprintDate`、`sprintBestMs`、`sprintFirstClaimed`、`sprintGhost` |
 | 其他 | `missions`、`completedMissions`、`lastSeenNoticeId`、`ruleset` |

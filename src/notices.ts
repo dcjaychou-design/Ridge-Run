@@ -14,13 +14,27 @@ import type { NoticeEntry } from "./types";
 
 export const NOTICES: NoticeEntry[] = [
   {
+    id: "update-v6.0.1",
+    category: "update",
+    version: "v6.0.1",
+    date: "2026-12-21",
+    title: "赛区解锁提示与操控打磨",
+    summary: "补齐里程解锁新赛区的结算反馈与每日发车赛区提示，优化冲刺战书结算与手机氮气键拖动记忆。",
+    pinned: true,
+    items: [
+      { tag: "NEW", tone: "new", text: "解锁提示：常规赛里程达标免费解锁新赛区时，结算页会立即高亮显示并播放提示音。" },
+      { tag: "TUNE", tone: "tune", text: "手机氮气：调高氮气圆键防误拖阈值并记住自定义位置，重开页面不再复位。" },
+      { tag: "FIX", tone: "fix", text: "赛区信息：每日试炼、800 米冲刺与战书发车均显示地图名，冲刺战书结算改为对照对手用时。" },
+      { tag: "TUNE", tone: "tune", text: "战书保鲜：每日与冲刺赛区轮换按日期分代冻结，后续新增地图与车辆时旧战书依然有效。" },
+    ],
+  },
+  {
     id: "update-v6.0.0",
     category: "update",
     version: "v6.0.0",
     date: "2026-12-20",
     title: "六图选赛区，氮气自己点火",
     summary: "在首页划到想跑的地图，把氮气留给下一道陡坡。想重走老路线，就选「四季巡礼」。",
-    pinned: true,
     items: [
       { tag: "NEW", tone: "new", text: "六图出发：点地图名查看各图最佳和解锁条件。进废弃矿洞记得收油压低车头，撞到岩顶会翻车。" },
       { tag: "NEW", tone: "new", text: "手动氮气：车轮接地时按住油门和 Shift，手机用右侧氮气圆键。想沿用自动喷射，可在驾驶设置里开启辅助。" },

@@ -1,7 +1,7 @@
 {
   "name": "ridge-run",
   "private": true,
-  "version": "6.0.0",
+  "version": "6.0.1",
   "description": "Six-course hill-climb racer with daily sprints and ghost challenges, built with Canvas 2D and Web Audio.",
   "license": "MIT",
   "type": "module",
