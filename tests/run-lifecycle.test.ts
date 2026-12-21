@@ -87,7 +87,12 @@ function browserFixture() {
     parentElement: Element | null = null;
     rect = { left: 0, top: 0, right: 390, bottom: 844, width: 390, height: 80 };
     textContent = "";
-    innerHTML = "";
+    private _innerHTML = "";
+    get innerHTML() { return this._innerHTML; }
+    set innerHTML(value: string) {
+      this._innerHTML = value;
+      if (value === "") this.children.length = 0;
+    }
     value = "";
     hidden = false;
     inert = false;
@@ -711,6 +716,77 @@ test("game entry coalesces end and restart frames, keeps UTC entry dates and rou
       rolloverAt = 10;
       h.tick(tickMs);
       assert.match(h.node("toastMain").textContent, /防滚架弹正/);
+
+      // --- v6.2.0 License Trials: launch, single-tap instant R, medal payout, nextTrialBtn, pure isolation ---
+      h.node("pauseBtn").click();
+      h.node("pauseHomeBtn").click();
+      const beforeV62 = structuredClone(h.save());
+      h.node("trialsBtn").click();
+      assert.equal(h.node("trialsOverlay").classList.contains("is-hidden"), false);
+      assert.equal(h.node("trialsList").children.length, 6);
+      h.node("trialStartBtn").click();
+      assert.equal(h.node("trialsOverlay").classList.contains("is-hidden"), true);
+      assert.match(h.node("modeChip").textContent, /C-01/);
+      driveLimit = 600;
+      for (let i = 0; i < 12; i++) h.tick();
+      assert.ok(Number(h.node("distanceValue").textContent) > 0);
+      // Single-tap R resets immediately in trials (no confirmation toast required).
+      h.key("KeyR", h.body);
+      h.keyUp("KeyR");
+      assert.equal(h.node("distanceValue").textContent, "0");
+      finishRun();
+      const afterTrial = h.save();
+      assert.equal(afterTrial.trialMedals["C-01"], "ace");
+      assert.ok(afterTrial.coins > beforeV62.coins, "first trial medal awards one-time bounty");
+      assert.deepEqual(afterTrial.mapBests, beforeV62.mapBests);
+      assert.equal(afterTrial.best, beforeV62.best);
+      assert.equal(afterTrial.totalDistance, beforeV62.totalDistance);
+      assert.equal(afterTrial.sprintFinishes, beforeV62.sprintFinishes);
+      assert.equal(h.node("nextTrialBtn").hidden, false);
+      h.node("nextTrialBtn").click();
+      assert.match(h.node("modeChip").textContent, /C-02/);
+
+      // --- v6.2.0 Roguelite Expedition: Action Hall -> 500m draft -> Digit1 quick pick -> isolated best ---
+      h.node("pauseBtn").click();
+      h.node("pauseHomeBtn").click();
+      const beforeRogue = structuredClone(h.save());
+      h.node("actionHallBtn").click();
+      assert.equal(h.node("actionHallOverlay").classList.contains("is-hidden"), false);
+      h.node("rogueliteStartBtn").click();
+      assert.equal(h.node("actionHallOverlay").classList.contains("is-hidden"), true);
+      assert.match(h.node("modeChip").textContent, /补给站远征/);
+      driveLimit = 520;
+      for (let i = 0; i < 400 && h.node("draftOverlay").classList.contains("is-hidden"); i++) h.tick(50);
+      assert.equal(h.node("draftOverlay").classList.contains("is-hidden"), false, "crossing 500m pops 3-of-N draft");
+      assert.equal(h.node("draftCards").children.length, 3);
+      h.key("Digit1", h.body);
+      assert.equal(h.node("draftOverlay").classList.contains("is-hidden"), true);
+      assert.match(h.node("trialObjective").textContent, /词条 ×1/);
+      forceFinish = true;
+      finishRun();
+      forceFinish = false;
+      const afterRogue = h.save();
+      assert.ok((afterRogue.mapRogueliteBests[afterRogue.selectedMap] ?? 0) >= 500);
+      assert.deepEqual(afterRogue.mapBests, beforeRogue.mapBests);
+      assert.equal(afterRogue.best, beforeRogue.best);
+      assert.equal(afterRogue.totalDistance, beforeRogue.totalDistance);
+      assert.equal(afterRogue.sprintFinishes, beforeRogue.sprintFinishes);
+
+      // --- v6.2.0 Storm Chase: Action Hall -> storm engulfment 0.8s -> isolated mapChaseBests ---
+      h.node("homeBtn").click();
+      const beforeChase = structuredClone(h.save());
+      h.node("actionHallBtn").click();
+      h.node("chaseStartBtn").click();
+      assert.match(h.node("modeChip").textContent, /暴风雪追击/);
+      driveLimit = 10;
+      finishRun();
+      const afterChase = h.save();
+      assert.equal(h.node("overTitle").textContent, "风暴吞没失联");
+      assert.match(h.node("resultRunStatus").textContent, /风暴吞没失联/);
+      assert.equal(afterChase.mapChaseBests[afterChase.selectedMap], 10);
+      assert.deepEqual(afterChase.mapBests, beforeChase.mapBests);
+      assert.equal(afterChase.best, beforeChase.best);
+      assert.equal(afterChase.sprintFinishes, beforeChase.sprintFinishes);
     } finally {
       PosterGenerator.prototype.render = poster;
       resetLiveTuning();

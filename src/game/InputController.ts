@@ -24,6 +24,13 @@ export interface InputCallbacks {
   closeChallenge: () => void;
   isPosterOpen: () => boolean;
   closePoster: () => void;
+  isActionHallOpen?: () => boolean;
+  closeActionHall?: () => void;
+  isTrialsOpen?: () => boolean;
+  closeTrials?: () => void;
+  isDraftOpen?: () => boolean;
+  selectDraftIndex?: (index: number) => void;
+  isInstantRestartMode?: () => boolean;
   toggleTuning: () => void;
   startRun: (mode?: RunMode) => void;
   pauseGame: () => void;
@@ -148,6 +155,20 @@ export class InputController {
       return;
     }
 
+    if (this.cb.isDraftOpen?.()) {
+      if (code === "Digit1" || code === "Numpad1") {
+        event.preventDefault();
+        this.cb.selectDraftIndex?.(0);
+      } else if (code === "Digit2" || code === "Numpad2") {
+        event.preventDefault();
+        this.cb.selectDraftIndex?.(1);
+      } else if (code === "Digit3" || code === "Numpad3") {
+        event.preventDefault();
+        this.cb.selectDraftIndex?.(2);
+      }
+      return;
+    }
+
     if (this.cb.isGarageOpen()) {
       if (code === "Escape" || code === "KeyG") {
         event.preventDefault();
@@ -202,11 +223,15 @@ export class InputController {
 
     const challengeOpen = this.cb.isChallengeOpen();
     const posterOpen = this.cb.isPosterOpen();
-    if (challengeOpen || posterOpen) {
+    const actionHallOpen = Boolean(this.cb.isActionHallOpen?.());
+    const trialsOpen = Boolean(this.cb.isTrialsOpen?.());
+    if (challengeOpen || posterOpen || actionHallOpen || trialsOpen) {
       if (code === "Escape") {
         event.preventDefault();
         if (posterOpen) this.cb.closePoster();
-        else this.cb.closeChallenge();
+        else if (challengeOpen) this.cb.closeChallenge();
+        else if (trialsOpen) this.cb.closeTrials?.();
+        else this.cb.closeActionHall?.();
       }
       return;
     }
@@ -307,6 +332,11 @@ export class InputController {
         this.cb.startRun();
       } else if (state === "playing") {
         event.preventDefault();
+        if (this.cb.isInstantRestartMode?.()) {
+          this.restartArmedAt = null;
+          this.cb.startRun();
+          return;
+        }
         const now = performance.now();
         if (
           this.restartArmedAt !== null &&

@@ -1,6 +1,7 @@
 import { STAGE_LENGTH } from "../constants";
 import { stageInfoAt } from "../physics/biomes";
 import { MAPS } from "../physics/maps";
+import { MEDAL_META } from "../trials";
 import type { RunResult } from "../types";
 import { formatRaceTime } from "../utils";
 import { byId } from "./dom";
@@ -134,6 +135,7 @@ export class Overlays {
   private readonly pauseFuel = byId("pauseFuel");
   private readonly resumeBtn = byId<HTMLButtonElement>("resumeBtn");
   private readonly againBtn = byId<HTMLButtonElement>("againBtn");
+  private readonly nextTrialBtn = document.getElementById("nextTrialBtn") as HTMLButtonElement | null;
   private readonly overTitle = byId("overTitle");
   private readonly overCopy = byId("overCopy");
   private readonly resultRunStatus = byId("resultRunStatus");
@@ -171,12 +173,24 @@ export class Overlays {
   }
 
   showResult(result: RunResult): void {
+    const isTrial = result.mode === "trial";
     const isSprint =
       result.mode === "sprint" ||
       (result.mode === "challenge" && (result.sprintDistance ?? 0) > 0);
     const sprintTarget = result.sprintDistance ?? 800;
 
-    if (isSprint) {
+    if (this.nextTrialBtn) {
+      this.nextTrialBtn.hidden = !(isTrial && result.trialMedal && result.trialHasNext);
+    }
+
+    if (isTrial) {
+      const rem = Math.max(0, sprintTarget - result.distance);
+      this.sectorDistance.textContent =
+        result.reason === "finish"
+          ? `${result.trialId ?? ""} ${result.trialName ?? ""} · ${result.trialMetricLabel ?? ""}`
+          : `距考核终点还差 ${rem} m`;
+      this.sectorTrack.style.transform = `scaleX(${Math.min(1, result.distance / Math.max(1, sprintTarget))})`;
+    } else if (isSprint) {
       const rem = Math.max(0, sprintTarget - result.distance);
       this.sectorDistance.textContent =
         result.reason === "finish"
@@ -192,11 +206,14 @@ export class Overlays {
     }
 
     this.resultDistance.innerHTML =
-      isSprint && result.reason === "finish" && result.finishMs
+      (isSprint || isTrial) && result.reason === "finish" && result.finishMs
         ? formatRaceTime(result.finishMs)
         : `${result.distance}<small>m</small>`;
     this.resultCoins.textContent = String(result.coins);
-    if (isSprint) {
+    if (isTrial) {
+      this.resultBestLabel.textContent = "本关最佳";
+      this.resultBest.textContent = result.trialBestMedal ? MEDAL_META[result.trialBestMedal].label : "未获牌";
+    } else if (isSprint) {
       if (result.mode === "sprint") {
         this.resultBestLabel.textContent = "今日最快";
         this.resultBest.innerHTML =
@@ -214,7 +231,13 @@ export class Overlays {
     } else {
       this.resultBest.innerHTML = `${result.best}<small>m</small>`;
       this.resultBestLabel.textContent =
-        result.mode === "daily" ? "今日最佳" : "本图最佳";
+        result.mode === "daily"
+          ? "今日最佳"
+          : result.mode === "roguelite"
+            ? "远征最佳"
+            : result.mode === "chase"
+              ? "追击最佳"
+              : "本图最佳";
     }
     this.resultStunt.textContent = result.highlightStunt || "—";
     this.resultGhost.textContent = result.ghostOutcome || "—";
@@ -223,9 +246,11 @@ export class Overlays {
     const cause =
       result.reason === "finish"
         ? "冲线完赛"
-        : result.reason === "fuel"
-          ? "燃油耗尽"
-          : "翻车";
+        : result.reason === "storm"
+          ? "风暴吞没失联"
+          : result.reason === "fuel"
+            ? "燃油耗尽"
+            : "翻车";
     const packSuffix =
       result.packTotal && result.packTotal > 2 && result.packRank
         ? ` · 混战第 ${result.packRank}/${result.packTotal} 名`
@@ -234,39 +259,76 @@ export class Overlays {
 
     const achieved =
       result.mode !== "standard" &&
-      (result.record || result.challengeWin || result.dailyRecord || result.sprintRecord);
+      (result.record || result.challengeWin || result.dailyRecord || result.sprintRecord || Boolean(result.trialImproved));
     const unlockedNames =
       result.unlockedMaps && result.unlockedMaps.length > 0
         ? result.unlockedMaps.map((id) => MAPS[id].name).join("、")
         : "";
+    const liveryNames =
+      result.unlockedLiveries && result.unlockedLiveries.length > 0
+        ? result.unlockedLiveries.join("、")
+        : "";
     this.overTitle.classList.toggle(
       "is-long",
-      result.mode === "challenge" && result.challengeWin,
+      (result.mode === "challenge" && result.challengeWin) || isTrial,
     );
-    this.newRecord.hidden = !achieved && !unlockedNames;
+    this.newRecord.hidden = !achieved && !unlockedNames && !liveryNames;
     const achievedText =
-      result.challengeWin && result.record
-        ? "击败对手 · 并刷新个人最佳"
-        : result.challengeWin
-          ? result.packTotal && result.packTotal > 2
-            ? `横扫群雄 · 混战第 1 / ${result.packTotal} 名`
-            : "击败对手 · 战书告捷"
-          : result.sprintRecord
-            ? "今日 800m 冲刺最快纪录"
-            : result.dailyRecord
-              ? "今日最佳刷新"
-              : result.mode === "challenge" && result.record
-                ? "新的个人纪录 · 已同步常规赛"
-                : "新的个人纪录";
-    this.newRecord.textContent = achieved
-      ? unlockedNames
-        ? `${achievedText} · 已解锁新赛区：${unlockedNames}`
-        : achievedText
-      : unlockedNames
-        ? `里程达成 · 已解锁新赛区：${unlockedNames}`
-        : achievedText;
+      isTrial && result.trialMedal
+        ? `${MEDAL_META[result.trialMedal].label}达成${result.trialImproved ? " · 刷新本关最佳奖牌" : ""}`
+        : result.mode === "roguelite" && result.record
+          ? "补给站远征新纪录"
+          : result.mode === "chase" && result.record
+            ? "暴风雪追击新纪录"
+            : result.challengeWin && result.record
+              ? "击败对手 · 并刷新个人最佳"
+              : result.challengeWin
+                ? result.packTotal && result.packTotal > 2
+                  ? `横扫群雄 · 混战第 1 / ${result.packTotal} 名`
+                  : "击败对手 · 战书告捷"
+                : result.sprintRecord
+                  ? "今日 800m 冲刺最快纪录"
+                  : result.dailyRecord
+                    ? "今日最佳刷新"
+                    : result.mode === "challenge" && result.record
+                      ? "新的个人纪录 · 已同步常规赛"
+                      : "新的个人纪录";
+    const extras: string[] = [];
+    if (achieved) extras.push(achievedText);
+    if (unlockedNames) extras.push(`已解锁新赛区：${unlockedNames}`);
+    if (liveryNames) extras.push(`已解锁荣誉涂装：${liveryNames}`);
+    this.newRecord.textContent = extras.join(" · ") || achievedText;
 
-    if (result.mode === "challenge") {
+    if (isTrial) {
+      if (result.trialMedal) {
+        this.overTitle.textContent = `考核通过 · ${MEDAL_META[result.trialMedal].label}`;
+        this.overCopy.textContent = `${result.trialId ?? ""} ${result.trialName ?? ""} 实测 ${result.trialMetricLabel ?? ""}。单按 R 可无缝再刷更高奖牌。`;
+      } else {
+        this.overTitle.textContent = "考核未通过";
+        this.overCopy.textContent = `${result.trialFailNote || "未达成铜牌条件"}。单按 R 立即重开本关。`;
+      }
+    } else if (result.mode === "roguelite") {
+      this.overTitle.textContent = result.record ? "远征新纪录" : "远征结束";
+      const cards = result.rogueliteCardNames ?? [];
+      this.overCopy.textContent = cards.length > 0
+        ? `本程共构筑 ${cards.length} 张词条卡（${cards.slice(-4).join(" · ")}）。独立记入本图远征最佳，不污染常规榜。`
+        : "驶过 500m 门牌即可开启三选一词条构筑。独立记入本图远征最佳。";
+    } else if (result.mode === "chase") {
+      this.overTitle.textContent =
+        result.reason === "storm"
+          ? "风暴吞没失联"
+          : result.record
+            ? "追击新纪录"
+            : result.reason === "crash"
+              ? "翻车出局"
+              : "油箱见底";
+      this.overCopy.textContent =
+        result.reason === "storm"
+          ? "风暴吞没持续满 0.8s 导致失联！把氮气、加速坡板和完美落地连起来甩开风墙。"
+          : result.record
+            ? `已刷新本图暴风雪追击最佳至 ${result.best}m，独立于常规纪录保存。`
+            : `本图暴风雪追击最佳 ${result.best}m，保持高速切忌低速拖延。`;
+    } else if (result.mode === "challenge") {
       if (result.challengeWin) {
         this.overTitle.textContent =
           result.packTotal && result.packTotal > 2

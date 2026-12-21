@@ -62,6 +62,7 @@ export class HudController {
   private readonly stageChip = byId("stageChip");
   private readonly modeChip = byId("modeChip");
   private readonly sprintClock = document.getElementById("sprintClock");
+  private readonly trialObjective = document.getElementById("trialObjective");
   private readonly buffBar = byId("buffBar");
   private readonly nitroBuff = byId("nitroBuff");
   private readonly boostButton = byId("boostBtn");
@@ -94,6 +95,7 @@ export class HudController {
     combo: -1,
     fovKey: "",
     sprintKey: "",
+    objectiveKey: "",
   };
 
   setMode(state: GameState): void {
@@ -137,6 +139,19 @@ export class HudController {
       } else {
         this.setHidden(this.sprintClock, true);
         this.last.sprintKey = "";
+      }
+    }
+    if (this.trialObjective) {
+      const obj = snapshot.trialObjective ?? "";
+      if (obj) {
+        if (force || obj !== this.last.objectiveKey) {
+          this.trialObjective.textContent = obj;
+          this.last.objectiveKey = obj;
+        }
+        this.setHidden(this.trialObjective, false);
+      } else {
+        this.setHidden(this.trialObjective, true);
+        this.last.objectiveKey = "";
       }
     }
     if (force || snapshot.best !== this.last.best) {

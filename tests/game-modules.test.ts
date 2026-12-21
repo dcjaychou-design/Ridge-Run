@@ -13,8 +13,10 @@ import {
   createRunSession,
   resetRunSession,
   resolveRunConfig,
+  settleCareer,
   settleMapBest,
 } from "../src/game/RunState.ts";
+import { getTrial } from "../src/trials.ts";
 import { StuntSystem } from "../src/game/StuntSystem.ts";
 import { GhostRecorder } from "../src/ghost/GhostSystem.ts";
 import { selectMap } from "../src/ui/MapSelectModal.ts";
@@ -170,4 +172,69 @@ test("browsing cannot spend coins; mileage unlocks are free and purchases are id
     assert.equal(selectMap(earned, id), true);
     assert.equal(earned.coins, 1000);
   }
+});
+
+test("RunState resolves trial, roguelite and chase modes with isolated HUD and career boundaries", () => {
+  const save = defaultSave();
+  save.selectedMap = "alpine";
+  save.equippedLivery.rally = "carbon";
+  save.mapRogueliteBests.alpine = 1120;
+  save.mapChaseBests.alpine = 740;
+
+  const trial = getTrial("S-04")!;
+  const trialCfg = resolveRunConfig(save, "trial", undefined, trial);
+  assert.equal(trialCfg.seed, trial.seed);
+  assert.equal(trialCfg.mapId, trial.mapId);
+  assert.equal(trialCfg.vehicleId, trial.vehicleId);
+  assert.equal(trialCfg.sprintDistance, trial.targetDistance);
+  assert.equal(trialCfg.livery, "carbon");
+  assert.equal(trialCfg.mutators.stormEnabled, true);
+  assert.equal(trialCfg.mutators.disableRescue, true);
+  assert.equal(trialCfg.ghosts.length, 0);
+
+  const rogueCfg = resolveRunConfig(save, "roguelite");
+  assert.equal(rogueCfg.mapId, "alpine");
+  assert.equal(rogueCfg.sprintDistance, 0);
+  assert.equal(rogueCfg.ghosts.length, 0);
+  assert.match(rogueCfg.modeLabel, /补给站远征/);
+
+  const chaseCfg = resolveRunConfig(save, "chase");
+  assert.equal(chaseCfg.mutators.stormEnabled, true);
+  assert.equal(chaseCfg.ghosts.length, 0);
+  assert.match(chaseCfg.modeLabel, /暴风雪追击/);
+
+  const session = createRunSession(82);
+  session.distance = 620;
+  session.rogueliteCards = ["feather_frame", "nitro_reserve"];
+  const rogueHud = buildHudSnapshot({
+    session, save, runMode: "roguelite", runConfig: rogueCfg,
+    fuelCapacity: 82, speed: 12, state: "playing", crashed: false,
+    viewportWidth: 1280, cameraScale: 36,
+  });
+  assert.equal(rogueHud.best, 1120);
+  assert.equal(rogueHud.rogueliteCards, 2);
+  assert.match(rogueHud.trialObjective ?? "", /词条 ×2/);
+
+  session.chase.active = true;
+  session.chase.gap = 19.4;
+  const chaseHud = buildHudSnapshot({
+    session, save, runMode: "chase", runConfig: chaseCfg,
+    fuelCapacity: 82, speed: 12, state: "playing", crashed: false,
+    viewportWidth: 1280, cameraScale: 36,
+  });
+  assert.equal(chaseHud.best, 740);
+  assert.equal(chaseHud.trialObjective, "风暴距车 19m");
+
+  // Trial and roguelite never inflate totalDistance or sprintFinishes; chase credits distance only.
+  const trialSession = createRunSession(82);
+  trialSession.distance = 900;
+  assert.equal(settleCareer(save, trialSession, 40_000, { countDistance: false, countSprintFinish: false }), false);
+  assert.equal(save.totalDistance, 0);
+  assert.equal(save.sprintFinishes, 0);
+
+  const chaseSession = createRunSession(82);
+  chaseSession.distance = 860;
+  assert.equal(settleCareer(save, chaseSession, 0, { countDistance: true, countSprintFinish: false }), true);
+  assert.equal(save.totalDistance, 860);
+  assert.equal(save.sprintFinishes, 0);
 });

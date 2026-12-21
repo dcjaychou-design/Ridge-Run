@@ -1,9 +1,11 @@
+import { createChaseState, resetChaseState, type ChaseState } from "../chase";
 import { effectiveCameraWidth } from "../camera";
 import {
   CURRENT_TERRAIN_VERSION,
   MAX_SAVE_INT,
   MAX_SPRINT_MS,
   SPRINT_DISTANCE,
+  STAGE_LENGTH,
   VEHICLES,
 } from "../constants";
 import {
@@ -21,10 +23,12 @@ import {
   ghostTerrainVersion,
   type GhostPose,
 } from "../ghost/GhostSystem";
+import { createMutators, type RunMutators } from "../physics/mutators";
 import { newPropState, type PropState } from "../physics/trackProps";
 import { MAP_ORDER, MAPS } from "../physics/maps";
 import { nitroCapacity, recommendedParts } from "../physics/parts";
 import { stageInfoAt } from "../physics/biomes";
+import { getTrial, type TrialDefinition } from "../trials";
 import type {
   EquippedParts,
   FrameFxState,
@@ -58,6 +62,8 @@ export interface RunConfig {
   sprintDistance: number;
   dateKey?: string;
   modeLabel: string;
+  trialId?: string;
+  mutators: RunMutators;
 }
 
 export interface ActiveGhostEntry {
@@ -81,6 +87,7 @@ export interface RunSession {
   emptyWarned: boolean;
   lowFuelWarned: boolean;
   rescueUsed: boolean;
+  rescueCount: number;
   cageUsed: boolean;
   careerSettled: boolean;
   gliding: boolean;
@@ -97,6 +104,16 @@ export interface RunSession {
   props: PropState;
   lastStageGlobal: number;
   runFlips: number;
+  gatesPassed: number;
+  crossedBridges: Set<number>;
+  trialCrashed: boolean;
+  mutators: RunMutators;
+  chase: ChaseState;
+  rogueliteCards: string[];
+  rogueliteMilestone: number;
+  rogueliteSeed: number;
+  draftSlowTimer: number;
+  draftPending: boolean;
   perfectLandings: number;
   wheelieSteps: number;
   coinsCollected: number;
@@ -186,6 +203,7 @@ export function createRunSession(fuelCapacity: number): RunSession {
     emptyWarned: false,
     lowFuelWarned: false,
     rescueUsed: false,
+    rescueCount: 0,
     cageUsed: false,
     careerSettled: false,
     gliding: false,
@@ -202,6 +220,16 @@ export function createRunSession(fuelCapacity: number): RunSession {
     props: newPropState(),
     lastStageGlobal: 0,
     runFlips: 0,
+    gatesPassed: 0,
+    crossedBridges: new Set(),
+    trialCrashed: false,
+    mutators: createMutators(),
+    chase: createChaseState(false),
+    rogueliteCards: [],
+    rogueliteMilestone: 0,
+    rogueliteSeed: 1,
+    draftSlowTimer: 0,
+    draftPending: false,
     perfectLandings: 0,
     wheelieSteps: 0,
     coinsCollected: 0,
@@ -232,6 +260,7 @@ export function resetRunSession(
   session.emptyWarned = false;
   session.lowFuelWarned = false;
   session.rescueUsed = false;
+  session.rescueCount = 0;
   session.cageUsed = false;
   session.careerSettled = false;
   session.gliding = false;
@@ -248,6 +277,15 @@ export function resetRunSession(
   session.props = newPropState();
   session.lastStageGlobal = 0;
   session.runFlips = 0;
+  session.gatesPassed = 0;
+  session.crossedBridges.clear();
+  session.trialCrashed = false;
+  session.mutators = createMutators();
+  resetChaseState(session.chase, false);
+  session.rogueliteCards = [];
+  session.rogueliteMilestone = 0;
+  session.draftSlowTimer = 0;
+  session.draftPending = false;
   session.perfectLandings = 0;
   session.wheelieSteps = 0;
   session.coinsCollected = 0;
@@ -263,12 +301,22 @@ export function resetRunSession(
 }
 
 /** Settle the peak once, whether the player finished, restarted or returned home.
- * A sprint challenge can count as a finish without changing the daily board. */
-export function settleCareer(save: GameSave, session: RunSession, finishMs = 0): boolean {
+ * Mutated modes (roguelite) and borrowed trials do not inflate career totals or sprint counts. */
+export function settleCareer(
+  save: GameSave,
+  session: RunSession,
+  finishMs = 0,
+  options: { countDistance?: boolean; countSprintFinish?: boolean } = {},
+): boolean {
   if (session.careerSettled) return false;
   session.careerSettled = true;
+  if (options.countDistance === false) return false;
   if (session.runCustomTuned || !Number.isFinite(session.distance) || session.distance < 1) return false;
-  const finish = session.distance >= SPRINT_DISTANCE && finishMs >= 100 && finishMs <= MAX_SPRINT_MS;
+  const finish =
+    options.countSprintFinish !== false &&
+    session.distance >= SPRINT_DISTANCE &&
+    finishMs >= 100 &&
+    finishMs <= MAX_SPRINT_MS;
   const metres = finish ? SPRINT_DISTANCE : Math.floor(session.distance);
   save.totalDistance = Math.min(MAX_SAVE_INT, save.totalDistance + metres);
   if (finish) save.sprintFinishes = Math.min(MAX_SAVE_INT, save.sprintFinishes + 1);
@@ -280,7 +328,62 @@ export function resolveRunConfig(
   save: GameSave,
   mode: RunMode,
   rivals?: readonly GhostRecord[],
+  trial?: TrialDefinition | null,
 ): RunConfig {
+  if (mode === "trial" && trial) {
+    return {
+      seed: trial.seed,
+      mapId: trial.mapId,
+      terrainVersion: CURRENT_TERRAIN_VERSION,
+      vehicleId: trial.vehicleId,
+      upgrades: { ...trial.upgrades },
+      parts: { ...trial.parts },
+      livery: save.equippedLivery[trial.vehicleId] ?? "factory",
+      ghosts: [],
+      ghostKind: "pb",
+      recordMode: "standard",
+      sprintDistance: trial.targetDistance,
+      modeLabel: `驾照考核 ${trial.id} · ${trial.name}`,
+      trialId: trial.id,
+      mutators: createMutators(trial.mutators),
+    };
+  }
+  if (mode === "roguelite") {
+    const mapId = save.selectedMap;
+    return {
+      seed: 0,
+      mapId,
+      terrainVersion: CURRENT_TERRAIN_VERSION,
+      vehicleId: save.selectedVehicle,
+      upgrades: { ...save.upgrades[save.selectedVehicle] },
+      parts: { ...save.equippedParts[save.selectedVehicle] },
+      livery: save.equippedLivery[save.selectedVehicle] ?? "factory",
+      ghosts: [],
+      ghostKind: "pb",
+      recordMode: "standard",
+      sprintDistance: 0,
+      modeLabel: `补给站远征 · ${MAPS[mapId].name}`,
+      mutators: createMutators(),
+    };
+  }
+  if (mode === "chase") {
+    const mapId = save.selectedMap;
+    return {
+      seed: 0,
+      mapId,
+      terrainVersion: CURRENT_TERRAIN_VERSION,
+      vehicleId: save.selectedVehicle,
+      upgrades: { ...save.upgrades[save.selectedVehicle] },
+      parts: { ...save.equippedParts[save.selectedVehicle] },
+      livery: save.equippedLivery[save.selectedVehicle] ?? "factory",
+      ghosts: [],
+      ghostKind: "pb",
+      recordMode: "standard",
+      sprintDistance: 0,
+      modeLabel: `暴风雪追击 · ${MAPS[mapId].name}`,
+      mutators: createMutators({ stormEnabled: true }),
+    };
+  }
   if (mode === "daily") {
     const dateKey = save.dailyDate;
     const seed = dailySeedFor(dateKey);
@@ -301,6 +404,7 @@ export function resolveRunConfig(
       sprintDistance: 0,
       dateKey,
       modeLabel: `每日试炼 · ${MAPS[mapId].name} · #${config.number}`,
+      mutators: createMutators(),
     };
   }
   if (mode === "sprint") {
@@ -323,6 +427,7 @@ export function resolveRunConfig(
       sprintDistance: SPRINT_DISTANCE,
       dateKey,
       modeLabel: `800m冲刺 · ${MAPS[mapId].name} · #${config.number}`,
+      mutators: createMutators(),
     };
   }
   if (mode === "challenge" && rivals && rivals.length > 0) {
@@ -352,6 +457,7 @@ export function resolveRunConfig(
       sprintDistance: sprint ? SPRINT_DISTANCE : 0,
       dateKey: fair ? primary.dateKey : undefined,
       modeLabel: `战书${packSuffix} · ${MAPS[primary.mapId].name} · #${config.number} · ${fair ? "公平Lv.5" : "自备车辆"} ${targetTag}`,
+      mutators: createMutators(),
     };
   }
   const mapId = save.selectedMap;
@@ -369,6 +475,7 @@ export function resolveRunConfig(
     recordMode: "standard",
     sprintDistance: 0,
     modeLabel: "",
+    mutators: createMutators(),
   };
 }
 
@@ -419,9 +526,40 @@ export function buildHudSnapshot(params: {
 }): HudSnapshot {
   const { session, save, runMode, runConfig } = params;
   const stage = stageInfoAt(session.distance, runConfig.mapId);
+  let trialObjective: string | undefined;
+  if (runMode === "trial" && runConfig.trialId) {
+    const trial = getTrial(runConfig.trialId);
+    if (trial) {
+      const parts: string[] = [];
+      if (trial.objective === "fuel") parts.push(`余油 ${session.fuel.toFixed(1)}`);
+      else if (trial.objective === "flips") parts.push(`空翻 ${session.runFlips}/${trial.medals.bronze}`);
+      else if (trial.objective === "gates") parts.push(`穿环 ${session.gatesPassed}/${trial.medals.bronze}`);
+      else if (trial.objective === "perfect") parts.push(`完美 ${session.perfectLandings}/${trial.medals.bronze}`);
+      else if (trial.objective === "wheelie") parts.push(`单轮 ${(session.wheelieSteps / 120).toFixed(1)}s`);
+      if (trial.minGates) parts.push(`环 ${session.gatesPassed}/${trial.minGates}`);
+      if (trial.minBridges) parts.push(`栈桥 ${session.crossedBridges.size}/${trial.minBridges}`);
+      if (trial.noCrash) parts.push("零翻车");
+      if (parts.length > 0) trialObjective = parts.join(" · ");
+    }
+  } else if (runMode === "roguelite") {
+    const nextDepot = STAGE_LENGTH - (Math.floor(session.distance) % STAGE_LENGTH);
+    trialObjective = `词条 ×${session.rogueliteCards.length} · 距补给站 ${nextDepot}m`;
+  } else if (runMode === "chase") {
+    trialObjective = `风暴距车 ${Math.max(0, Math.round(session.chase.gap))}m`;
+  }
+  const best =
+    runMode === "daily"
+      ? save.dailyBest
+      : runMode === "roguelite"
+        ? save.mapRogueliteBests[runConfig.mapId] ?? 0
+        : runMode === "chase"
+          ? save.mapChaseBests[runConfig.mapId] ?? 0
+          : runMode === "trial"
+            ? runConfig.sprintDistance
+            : save.mapBests[runConfig.mapId] ?? 0;
   return {
     distance: session.distance,
-    best: runMode === "daily" ? save.dailyBest : save.mapBests[runConfig.mapId] ?? 0,
+    best,
     coins: save.coins,
     runCoins: session.runCoins,
     fuel: session.fuel,
@@ -433,7 +571,7 @@ export function buildHudSnapshot(params: {
     stageName: stage.name,
     stageAccent: stage.accent,
     nitro: session.jump.nitroTime,
-    nitroCapacity: nitroCapacity(runConfig.parts.mod),
+    nitroCapacity: nitroCapacity(runConfig.parts.mod, session.mutators),
     magnet: session.jump.magnetTime,
     combo: session.jump.perfectCombo,
     cameraWidth: effectiveCameraWidth(
@@ -446,5 +584,9 @@ export function buildHudSnapshot(params: {
       runConfig.sprintDistance > 0 ? Math.round(session.runTime * 1000) : undefined,
     sprintTargetDistance:
       runConfig.sprintDistance > 0 ? runConfig.sprintDistance : undefined,
+    trialObjective,
+    stormGap: session.chase.active ? session.chase.gap : undefined,
+    stormEngulf: session.chase.active ? session.chase.engulfTimer : undefined,
+    rogueliteCards: runMode === "roguelite" ? session.rogueliteCards.length : undefined,
   };
 }

@@ -1,5 +1,10 @@
 import { AudioController } from "./audio/AudioController";
 import {
+  resetChaseState,
+  settleChaseBest,
+  stepChase,
+} from "./chase";
+import {
   applyCameraView,
   cameraWidthTag,
   clampCameraWidth,
@@ -61,13 +66,31 @@ import {
   ghostProgress,
 } from "./ghost/GhostSystem";
 import { ensureChunksAhead } from "./items";
+import { syncUnlockedLiveries } from "./liveries";
 import {
   MissionTracker,
   missionTitle,
   settleCompletedMissions,
 } from "./missions";
 import { MAPS } from "./physics/maps";
-import { deriveBuildStats } from "./physics/parts";
+import { createMutators } from "./physics/mutators";
+import { deriveBuildStats, nitroCapacity } from "./physics/parts";
+import {
+  compileRogueliteMutators,
+  drawDraftChoices,
+  getRogueliteCard,
+  settleRogueliteBest,
+  type RogueliteCard,
+} from "./roguelite";
+import {
+  evaluateTrial,
+  getTrial,
+  isTierUnlocked,
+  nextTrialId,
+  settleTrialResult,
+  MEDAL_META,
+  type TrialDefinition,
+} from "./trials";
 import { VehiclePhysics } from "./physics/VehiclePhysics";
 import { stageInfoAt, surfaceAt } from "./physics/biomes";
 import { bridgeAt, bridgeY, contactSlope, windAt } from "./physics/crossings";
@@ -107,7 +130,9 @@ import type {
   VehicleStats,
   ViewState,
 } from "./types";
+import { ActionHallModal } from "./ui/ActionHallModal";
 import { ChallengeController, type RunSummary } from "./ui/ChallengeController";
+import { DraftModal } from "./ui/DraftModal";
 import { GarageModal } from "./ui/GarageModal";
 import { HudController } from "./ui/HudController";
 import { MapSelectModal } from "./ui/MapSelectModal";
@@ -115,6 +140,7 @@ import { MissionBoard } from "./ui/MissionBoard";
 import { NoticeModal } from "./ui/NoticeModal";
 import { Overlays, onOverlayStackChange } from "./ui/Overlays";
 import { TitleScreen } from "./ui/TitleScreen";
+import { TrialsModal } from "./ui/TrialsModal";
 import { TuningPanel } from "./ui/TuningPanel";
 import {
   applyViewportCss,
@@ -193,6 +219,7 @@ const mapSelect = new MapSelectModal(save, audio, (id) => {
   freshRoute = true;
   hud.updateMeta(save.mapBests[id] ?? 0, save.coins);
   challengeController.updateModeUi();
+  actionHall.sync();
   requestSceneRefresh();
 });
 
@@ -216,6 +243,21 @@ const challengeController = new ChallengeController({
   overlays,
 });
 
+let activeTrial: TrialDefinition | null = null;
+
+const draftModal = new DraftModal();
+
+const trialsModal = new TrialsModal(save, audio, (trial) => {
+  activeTrial = trial;
+  startRun("trial");
+});
+
+const actionHall = new ActionHallModal(save, audio, {
+  onStartRoguelite: () => startRun("roguelite"),
+  onStartChase: () => startRun("chase"),
+  onOpenChallenge: () => challengeController.openChallengeModal(),
+});
+
 const noticeModal = new NoticeModal({
   save,
   audio,
@@ -225,6 +267,9 @@ const noticeModal = new NoticeModal({
     !garage.isOpen &&
     !titleScreen.isOpen &&
     !mapSelect.isOpen &&
+    !trialsModal.isOpen &&
+    !actionHall.isOpen &&
+    !draftModal.isOpen &&
     overlays.challenge.classList.contains("is-hidden"),
 });
 
@@ -232,9 +277,10 @@ const noticeModal = new NoticeModal({
 function resolveRunConfig(
   mode: RunMode,
   rivals?: readonly GhostRecord[],
+  trial?: TrialDefinition | null,
 ): RunConfig {
   if (mode === "daily" || mode === "sprint") refreshDailyBoard();
-  return resolveRunConfigFor(save, mode, rivals);
+  return resolveRunConfigFor(save, mode, rivals, trial);
 }
 
 let runMode: RunMode = "standard";
@@ -273,6 +319,10 @@ const stunts = new StuntSystem({
   car,
   getVehicleId: () => runConfig.vehicleId,
   getStats: () => stats,
+  getMutators: () => session.mutators,
+  onGatePass: () => {
+    session.gatesPassed++;
+  },
   audio,
   hud,
   particles: worldRenderer.particles,
@@ -296,6 +346,13 @@ const input = new InputController({
   closeChallenge: () => overlays.hideChallenge(),
   isPosterOpen: () => !overlays.poster.classList.contains("is-hidden"),
   closePoster: () => overlays.hidePoster(),
+  isActionHallOpen: () => actionHall.isOpen,
+  closeActionHall: () => actionHall.close(),
+  isTrialsOpen: () => trialsModal.isOpen,
+  closeTrials: () => trialsModal.close(),
+  isDraftOpen: () => draftModal.isOpen,
+  selectDraftIndex: (index) => draftModal.selectIndex(index),
+  isInstantRestartMode: () => runMode === "trial",
   toggleTuning: () => tuningPanel.toggle(),
   startRun: (mode) => startRun(mode),
   pauseGame,
@@ -534,6 +591,8 @@ function refreshDailyBoard(): void {
 function updateHomeModes(): void {
   refreshDailyBoard();
   challengeController.updateModeUi();
+  trialsModal.syncBadge();
+  actionHall.sync();
 }
 
 function settleMissions(): void {
@@ -564,7 +623,14 @@ function snapshot(): HudSnapshot {
 
 function resetRun(): void {
   // Cover restart and home as well as normal settlement, without paying twice.
-  if (settleCareer(save, session)) persistSave(save, true);
+  if (
+    settleCareer(save, session, 0, {
+      countDistance: runMode !== "roguelite" && runMode !== "trial",
+      countSprintFinish: false,
+    })
+  ) {
+    persistSave(save, true);
+  }
   const config = VEHICLES[runConfig.vehicleId];
   stats = deriveBuildStats(runConfig.upgrades, runConfig.parts);
   syncNitroUi();
@@ -580,6 +646,12 @@ function resetRun(): void {
     isLiveTuningModified(),
     buildActiveGhosts(runConfig),
   );
+  session.mutators = createMutators(runConfig.mutators);
+  if (session.mutators.startingFuel !== null) {
+    session.fuel = Math.min(stats.fuelCapacity, session.mutators.startingFuel);
+  }
+  resetChaseState(session.chase, session.mutators.stormEnabled);
+  session.rogueliteSeed = ((Date.now() ^ Math.imul(save.totalDistance + 1, 0x9e3779b1)) >>> 0) || 1;
   hud.syncImpactFrame(session.frameFx);
 
   ghostRecorder.reset({
@@ -593,7 +665,7 @@ function resetRun(): void {
   settleMissions();
 
   worldRenderer.clearTransient();
-  session.chunkCursor = ensureChunksAhead(car.x, 0, session.items);
+  session.chunkCursor = ensureChunksAhead(car.x, 0, session.items, session.mutators);
   snapVisualCar();
   hud.setModeChip(
     runMode === "standard" ? "" : runConfig.modeLabel,
@@ -609,13 +681,17 @@ function startRun(mode: RunMode = runMode): void {
     mapSelect.open();
     return;
   }
+  if (mode === "trial" && !activeTrial) {
+    trialsModal.open();
+    return;
+  }
   const loadedPack =
     state !== "intro" && runMode === "challenge"
       ? runConfig.ghosts
       : challengeController.loadedChallenges;
   if (mode === "challenge" && loadedPack.length === 0) {
     audio.deny();
-    hud.showToast("尚无战书", "先在首页载入好友的挑战码");
+    hud.showToast("尚无战书", "先在行动大厅载入好友的挑战码");
     return;
   }
   const rival = loadedPack[0];
@@ -627,13 +703,16 @@ function startRun(mode: RunMode = runMode): void {
   if (fromMenu) byId("previewStill").getAnimations?.().forEach(effect => effect.cancel());
   const previousDailyDate = save.dailyDate;
   runMode = mode;
-  runConfig = resolveRunConfig(mode, loadedPack);
+  runConfig = resolveRunConfig(mode, loadedPack, mode === "trial" ? activeTrial : null);
   const dailyRolledOnStart =
     (mode === "daily" || mode === "sprint") &&
     previousDailyDate !== "" &&
     previousDailyDate !== save.dailyDate;
   if (dailyRolledOnStart) challengeController.updateModeUi();
   if (garage.isOpen) garage.close();
+  if (trialsModal.isOpen) trialsModal.close();
+  if (actionHall.isOpen) actionHall.close();
+  if (draftModal.isOpen) draftModal.close();
   audio.ensure();
   overlays.hideAll();
   overlays.hideNotice();
@@ -660,7 +739,22 @@ function startRun(mode: RunMode = runMode): void {
   const config = VEHICLES[runConfig.vehicleId];
   const mapName = MAPS[runConfig.mapId].name;
   if (mode !== "daily" && mode !== "sprint") audio.select();
-  if (mode === "daily") {
+  if (mode === "trial" && activeTrial) {
+    hud.showToast(
+      `驾照考核 · ${activeTrial.id} ${activeTrial.name}`,
+      `${activeTrial.brief}（单按 R 无延迟重来）`,
+    );
+  } else if (mode === "roguelite") {
+    hud.showToast(
+      `补给站远征 · ${mapName}`,
+      "每驶过 500m 门牌弹出 3 选 1 词条卡 · 独立榜单",
+    );
+  } else if (mode === "chase") {
+    hud.showToast(
+      `暴风雪追击 · ${mapName}`,
+      "风暴墙正从起点后方逼近！吞没满 0.8s 即失联",
+    );
+  } else if (mode === "daily") {
     audio.dailyStart();
     hud.showToast(
       dailyRolledOnStart ? "UTC 新日切换 · 每日试炼" : "每日试炼发车",
@@ -733,17 +827,77 @@ function resumeGame(): void {
   requestSceneRefresh();
 }
 
+function openRogueliteDraft(): void {
+  session.draftPending = false;
+  if (state !== "playing" || runMode !== "roguelite" || draftModal.isOpen) return;
+  const choices = drawDraftChoices(
+    session.rogueliteCards,
+    session.rogueliteMilestone,
+    session.rogueliteSeed,
+  );
+  if (choices.length === 0) {
+    session.draftSlowTimer = 0;
+    return;
+  }
+  session.draftSlowTimer = 0;
+  state = "paused";
+  session.nitroActive = false;
+  input.clearPressed();
+  audio.updateEngine(false, false, 0, false);
+  audio.draftOpen();
+  const pickedNames = session.rogueliteCards
+    .map((id) => getRogueliteCard(id)?.name ?? "")
+    .filter(Boolean);
+  draftModal.open(
+    session.rogueliteMilestone * STAGE_LENGTH,
+    choices,
+    pickedNames,
+    (card) => applyDraftCard(card),
+  );
+  requestSceneRefresh();
+}
+
+function applyDraftCard(card: RogueliteCard): void {
+  session.rogueliteCards.push(card.id);
+  session.mutators = compileRogueliteMutators(session.rogueliteCards);
+  if (card.instantFuel && card.instantFuel > 0) {
+    session.fuel = Math.min(stats.fuelCapacity, session.fuel + card.instantFuel);
+    if (session.fuel / stats.fuelCapacity > LOW_FUEL_RATIO) {
+      session.lowFuelWarned = false;
+    }
+  }
+  if (card.instantNitro && card.instantNitro > 0) {
+    session.jump.nitroTime = Math.min(
+      nitroCapacity(runConfig.parts.mod, session.mutators),
+      session.jump.nitroTime + card.instantNitro,
+    );
+  }
+  audio.ensure();
+  audio.upgrade();
+  state = "playing";
+  accumulator = 0;
+  hud.setMode("playing");
+  hud.update(snapshot(), true);
+  hud.showToast(`已装配 · ${card.name}`, card.effect, "high");
+  requestSceneRefresh();
+}
+
 function endRun(reason: RunEndReason): void {
   if (state !== "playing") return;
-  const isSprintRun = runConfig.sprintDistance > 0;
-  const finishedSprint = isSprintRun && reason === "finish";
-  const finalDistance = finishedSprint
+  const mode = runMode;
+  const isTrialRun = mode === "trial";
+  const isRogueliteRun = mode === "roguelite";
+  const isChaseRun = mode === "chase";
+  const isSpecialMode = isTrialRun || isRogueliteRun || isChaseRun;
+  const isSprintRun = !isTrialRun && runConfig.sprintDistance > 0;
+  const finishedTarget = runConfig.sprintDistance > 0 && reason === "finish";
+  const finishedSprint = isSprintRun && finishedTarget;
+  const finalDistance = finishedTarget
     ? runConfig.sprintDistance
     : Math.floor(session.distance);
-  const finishMs = finishedSprint
+  const finishMs = finishedTarget
     ? Math.max(100, Math.round(session.runTime * 1000))
     : 0;
-  const mode = runMode;
   const standardChallenge =
     mode === "challenge" && runConfig.recordMode === "standard";
   let record = false;
@@ -751,6 +905,7 @@ function endRun(reason: RunEndReason): void {
   let sprintRecord = false;
   let challengeWin = false;
   let endBounty = 0;
+  let unlockedLiveries: string[] = [];
 
   const packStanding =
     mode === "challenge" && session.activeGhosts.length > 0
@@ -765,10 +920,44 @@ function endRun(reason: RunEndReason): void {
         )
       : null;
 
+  const trialDef = isTrialRun && runConfig.trialId ? getTrial(runConfig.trialId) : null;
+  let trialEval: ReturnType<typeof evaluateTrial> | null = null;
+  let trialBestMedal: ReturnType<typeof settleTrialResult>["bestMedal"] = null;
+  let trialImproved = false;
+
   const customRun = session.runCustomTuned || isLiveTuningModified();
   if (!customRun) {
-    settleCareer(save, session, finishMs);
-    if (mode === "daily") {
+    settleCareer(save, session, finishedSprint ? finishMs : 0, {
+      countDistance: !isTrialRun && !isRogueliteRun,
+      countSprintFinish: finishedSprint,
+    });
+    if (isTrialRun && trialDef) {
+      trialEval = evaluateTrial(trialDef, {
+        finished: reason === "finish",
+        crashed: session.trialCrashed || reason === "crash",
+        stormLost: reason === "storm",
+        elapsedSec: session.runTime,
+        remainingFuel: session.fuel,
+        flips: session.runFlips,
+        gates: session.gatesPassed,
+        perfectLandings: session.perfectLandings,
+        wheelieSec: session.wheelieSteps * GOAL_STEP,
+        bridgesCrossed: session.crossedBridges.size,
+      });
+      const settled = settleTrialResult(save, trialDef.id, trialEval.medal);
+      trialImproved = settled.improved;
+      trialBestMedal = settled.bestMedal;
+      endBounty += settled.bounty;
+      unlockedLiveries = settled.unlockedLiveries;
+      record = settled.improved;
+      trialsModal.syncBadge();
+    } else if (isRogueliteRun) {
+      record = settleRogueliteBest(save, runConfig.mapId, finalDistance);
+      actionHall.sync();
+    } else if (isChaseRun) {
+      record = settleChaseBest(save, runConfig.mapId, finalDistance);
+      actionHall.sync();
+    } else if (mode === "daily") {
       const settlement = settleDaily(save, runConfig.dateKey, finalDistance);
       dailyRecord = settlement.dailyRecord;
       endBounty += settlement.bounty;
@@ -783,9 +972,11 @@ function endRun(reason: RunEndReason): void {
       challengeWin = packStanding.beatAll;
       if (challengeWin) endBounty += CHALLENGE_WIN_BOUNTY;
     }
+  } else if (trialDef) {
+    trialBestMedal = save.trialMedals[trialDef.id] ?? null;
   }
 
-  const canRecordGhost = !customRun && (!isSprintRun || finishedSprint);
+  const canRecordGhost = !customRun && !isSpecialMode && (!isSprintRun || finishedSprint);
   const finishedGhost = canRecordGhost
     ? ghostRecorder.finish(finalDistance, car.x, car.y, car.angle)
     : null;
@@ -795,6 +986,8 @@ function endRun(reason: RunEndReason): void {
   const beforeMaps = save.unlockedMaps;
   if (!customRun && (mode === "standard" || standardChallenge)) {
     record = settleMapBest(save, runConfig.mapId, finalDistance, finishedGhost);
+    const newlyEarned = syncUnlockedLiveries(save);
+    if (newlyEarned.length > 0) unlockedLiveries = newlyEarned;
   }
   const unlockedMaps = save.unlockedMaps.filter((id) => !beforeMaps.includes(id));
   if (mode === "daily" && dailyRecord) save.dailyGhost = finishedGhost ? compactGhost(finishedGhost) : null;
@@ -802,13 +995,16 @@ function endRun(reason: RunEndReason): void {
 
   settleMissions();
 
-  if (endBounty > 0) {
+  if (isTrialRun && trialEval?.medal) {
+    if (endBounty > 0) stunts.grantCoins(endBounty);
+    audio.medalWin(trialEval.medal === "ace");
+  } else if (endBounty > 0) {
     stunts.grantCoins(endBounty);
     if (challengeWin || finishedSprint) audio.challengeWin();
     else audio.mission();
   } else if (finishedSprint) {
     audio.challengeWin();
-  } else if (unlockedMaps.length > 0) {
+  } else if (unlockedMaps.length > 0 || unlockedLiveries.length > 0) {
     audio.unlock();
   }
 
@@ -869,12 +1065,23 @@ function endRun(reason: RunEndReason): void {
     }
   }
 
-  const resultBest = mode === "daily" ? save.dailyBest : save.mapBests[runConfig.mapId] ?? 0;
+  const resultBest =
+    mode === "daily"
+      ? save.dailyBest
+      : mode === "roguelite"
+        ? save.mapRogueliteBests[runConfig.mapId] ?? 0
+        : mode === "chase"
+          ? save.mapChaseBests[runConfig.mapId] ?? 0
+          : save.mapBests[runConfig.mapId] ?? 0;
   const bountyTotal = session.missionEarnings + endBounty;
+  const posterModeLabel =
+    isTrialRun && trialDef
+      ? `${runConfig.modeLabel}${trialEval?.medal ? ` · ${MEDAL_META[trialEval.medal].label}` : ""}`
+      : runConfig.modeLabel || "STANDARD RUN";
   const summary: RunSummary = {
     mode,
     recordMode: runConfig.recordMode,
-    modeLabel: runConfig.modeLabel || "STANDARD RUN",
+    modeLabel: posterModeLabel,
     vehicleId: runConfig.vehicleId,
     distance: finalDistance,
     finishMs: finishedSprint ? finishMs : undefined,
@@ -939,14 +1146,30 @@ function endRun(reason: RunEndReason): void {
     ghostOutcome,
     bounty: bountyTotal,
     rescueUsed: session.rescueUsed,
-    finishMs: finishedSprint ? finishMs : undefined,
+    finishMs: finishedTarget ? finishMs : undefined,
     bestMs: mode === "sprint" ? save.sprintBestMs : save.mapSprintBests[runConfig.mapId],
     rivalMs: rivalMs > 0 ? rivalMs : undefined,
-    sprintDistance: isSprintRun ? runConfig.sprintDistance : undefined,
+    sprintDistance: runConfig.sprintDistance > 0 ? runConfig.sprintDistance : undefined,
     sprintRecord,
     packRank: packStanding ? packStanding.rank : undefined,
     packTotal: packStanding ? packStanding.total : undefined,
     unlockedMaps: unlockedMaps.length > 0 ? unlockedMaps : undefined,
+    trialId: trialDef?.id,
+    trialName: trialDef?.name,
+    trialMedal: trialEval?.medal ?? null,
+    trialBestMedal,
+    trialImproved,
+    trialMetricLabel: trialEval?.metricLabel,
+    trialFailNote: trialEval?.failReason,
+    trialHasNext: (() => {
+      const nextId = trialDef ? nextTrialId(trialDef.id) : null;
+      const next = nextId ? getTrial(nextId) : null;
+      return Boolean(next && isTierUnlocked(save, next.tier));
+    })(),
+    rogueliteCardNames: isRogueliteRun
+      ? session.rogueliteCards.map((id) => getRogueliteCard(id)?.name ?? id)
+      : undefined,
+    unlockedLiveries: unlockedLiveries.length > 0 ? unlockedLiveries : undefined,
   };
   hud.hideToast();
   overlays.showResult(result);
@@ -956,6 +1179,9 @@ function endRun(reason: RunEndReason): void {
 
 function goHome(): void {
   if (garage.isOpen) garage.close();
+  if (trialsModal.isOpen) trialsModal.close();
+  if (actionHall.isOpen) actionHall.close();
+  if (draftModal.isOpen) draftModal.close();
   input.disarmRestart();
   overSettleTimer = 0;
   state = "intro";
@@ -984,7 +1210,13 @@ function goHome(): void {
 function respawn(kind: "stall" | "rescue" | "cage"): void {
   const rescue = kind === "rescue";
   const cage = kind === "cage";
-  const cost = cage ? 0 : rescue ? RESCUE_FUEL_COST : RESPAWN_FUEL_COST;
+  const cost = cage
+    ? 0
+    : rescue
+      ? session.mutators.freeRescue
+        ? 0
+        : RESCUE_FUEL_COST
+      : RESPAWN_FUEL_COST;
   session.nitroActive = false;
   session.gliding = false;
   const bridges = session.props.bridges;
@@ -1028,9 +1260,18 @@ function respawn(kind: "stall" | "rescue" | "cage"): void {
   addShake(rescue ? 0.28 : 0.45);
   const low = session.fuel / stats.fuelCapacity <= LOW_FUEL_RATIO;
   if (low) session.lowFuelWarned = true;
+  const maxRescues = 1 + session.mutators.extraRescues;
   hud.showToast(
-    cage ? "防滚架弹正 · 已用 1/1" : rescue ? "山脊救援 · 已用 1/1" : "脱困整备",
-    cage ? "不扣燃油 · 保留山脊救援" : `消耗 ${cost} 点燃油 · ${low ? "油量告急" : "已退回坡面"}`,
+    cage
+      ? "防滚架弹正 · 已用 1/1"
+      : rescue
+        ? `山脊救援 · 已用 ${session.rescueCount}/${maxRescues}`
+        : "脱困整备",
+    cage
+      ? "不扣燃油 · 保留山脊救援"
+      : cost === 0
+        ? "应急油囊免扣燃油 · 已退回坡面"
+        : `消耗 ${cost} 点燃油 · ${low ? "油量告急" : "已退回坡面"}`,
     "high",
   );
 }
@@ -1129,7 +1370,16 @@ function simulate(dt: number): void {
 
   const bridges = session.props.bridges;
   const brokenBefore = bridges.broken.size;
-  const events = physics.solve(dt, drive, stats, { nitro, active, runTime: session.runTime, bridges });
+  const events = physics.solve(dt, drive, stats, {
+    nitro,
+    active,
+    runTime: session.runTime,
+    bridges,
+    mutators: session.mutators,
+  });
+  if (bridges.active !== null && bridges.wheels !== 0) {
+    session.crossedBridges.add(bridges.active);
+  }
   if (bridges.broken.size !== brokenBefore) {
     audio.bridgeCreak(1, true);
     worldRenderer.particles.spawnDebris(car.x, car.y + physics.vehicle.wheelLocalY, "#dfa065");
@@ -1140,7 +1390,7 @@ function simulate(dt: number): void {
   const { nitroActive } = events;
   session.gliding = events.gliding;
   session.nitroActive = nitroActive;
-  jump.nitroTime = remainingNitro(jump.nitroTime, nitroActive, dt);
+  jump.nitroTime = remainingNitro(jump.nitroTime, nitroActive, dt, session.mutators);
   if (!car.crashed && session.fuel > 0) {
     const reverseActive =
       canDrive && brake && physics.isReversing && events.wheelGrounded;
@@ -1153,6 +1403,7 @@ function simulate(dt: number): void {
         reverse: reverseActive,
       },
       stats.fuelEfficiency,
+      session.mutators,
     );
     session.fuel = Math.max(0, session.fuel - dt * burn);
   }
@@ -1167,10 +1418,29 @@ function simulate(dt: number): void {
     particles.spawnPickup(impact.x, impact.y, "#f0b15e");
     addShake(clamp(impact.strength * 0.06, 0.08, 0.44));
   }
-  stepTrackProps(session.props, car, physics.vehicle, previousCar, session.runTime, dt, stunts.hitProp);
+  stepTrackProps(
+    session.props,
+    car,
+    physics.vehicle,
+    previousCar,
+    session.runTime,
+    dt,
+    stunts.hitProp,
+    session.mutators,
+  );
   ghostRecorder.tick(dt, car.x, car.y, car.angle);
   car.maxX = Math.max(car.maxX, car.x);
   session.distance = car.maxX - START_X;
+
+  if (
+    session.chase.active &&
+    stepChase(session.chase, car.x, session.distance, session.runTime, dt, session.mutators.stormSpeedMult)
+  ) {
+    addShake(0.9);
+    audio.crash();
+    endRun("storm");
+    return;
+  }
 
   if (
     runConfig.sprintDistance > 0 &&
@@ -1274,10 +1544,22 @@ function simulate(dt: number): void {
     particles.spawnShockwave(car.x, car.y, "#eb633a", 5.5);
     particles.spawnJumpBurst(car.x, car.y, 2, "#eb633a");
     audio.crash();
-    const rescue = canRescue({ used: session.rescueUsed, fuel: session.fuel });
+    session.trialCrashed = true;
+    const rescue = canRescue({
+      used: session.rescueUsed,
+      usedCount: session.rescueCount,
+      maxRescues: 1 + session.mutators.extraRescues,
+      free: session.mutators.freeRescue,
+      disabled: session.mutators.disableRescue,
+      fuel: session.fuel,
+    });
     hud.showToast(
       events.ceiling && events.ceiling.clearance <= 0 ? "撞上岩顶" : "翻车失控",
-      rescue ? `即将救援 · 消耗 ${RESCUE_FUEL_COST} 点燃油` : "本程即将结算",
+      rescue
+        ? session.mutators.freeRescue
+          ? "即将救援 · 应急油囊免扣燃油"
+          : `即将救援 · 消耗 ${RESCUE_FUEL_COST} 点燃油`
+        : "本程即将结算",
       "high",
     );
   }
@@ -1285,8 +1567,19 @@ function simulate(dt: number): void {
   if (car.crashed) {
     car.crashTimer += dt;
     if (car.crashTimer > CRASH_SETTLE_TIME) {
-      if (canRescue({ used: session.rescueUsed, fuel: session.fuel })) {
-        session.rescueUsed = true;
+      const maxRescues = 1 + session.mutators.extraRescues;
+      if (
+        canRescue({
+          used: session.rescueUsed,
+          usedCount: session.rescueCount,
+          maxRescues,
+          free: session.mutators.freeRescue,
+          disabled: session.mutators.disableRescue,
+          fuel: session.fuel,
+        })
+      ) {
+        session.rescueCount++;
+        session.rescueUsed = session.rescueCount >= maxRescues;
         respawn("rescue");
         respawned = true;
       } else {
@@ -1352,13 +1645,33 @@ function simulate(dt: number): void {
     );
   }
 
+  if (
+    runMode === "roguelite" &&
+    !car.crashed &&
+    !draftModal.isOpen &&
+    !session.draftPending &&
+    session.draftSlowTimer <= 0
+  ) {
+    const milestone = Math.floor(session.distance / STAGE_LENGTH);
+    if (milestone > session.rogueliteMilestone) {
+      session.rogueliteMilestone = milestone;
+      if (reducedMotionQuery?.matches) {
+        openRogueliteDraft();
+        return;
+      }
+      session.draftSlowTimer = 0.26;
+      session.draftPending = true;
+    }
+  }
+
   updateGhost();
-  updateMissions(dt);
+  if (runMode !== "trial" && runMode !== "roguelite") updateMissions(dt);
   stunts.updateItems(dt);
   session.chunkCursor = ensureChunksAhead(
     car.x,
     session.chunkCursor,
     session.items,
+    session.mutators,
   );
   particles.update(dt);
   worldRenderer.track.update(
@@ -1419,6 +1732,7 @@ function render(time: number): void {
     sprintDistance: runConfig.sprintDistance,
     activeGhosts: session.activeGhosts,
     jump: session.jump,
+    chase: session.chase,
     reducedMotion: Boolean(reducedMotionQuery?.matches),
     nitroActive: nitroDriving(),
   });
@@ -1429,6 +1743,9 @@ function hasCoveringOverlay(): boolean {
     garage.isOpen ||
     titleScreen.isOpen ||
     mapSelect.isOpen ||
+    trialsModal.isOpen ||
+    actionHall.isOpen ||
+    draftModal.isOpen ||
     overlays.isNoticeOpen() ||
     !overlays.challenge.classList.contains("is-hidden") ||
     !overlays.poster.classList.contains("is-hidden")
@@ -1480,7 +1797,12 @@ function frame(now: number): void {
       syncQualityUi();
       resize();
     }
-    accumulator += dt;
+    let simDt = dt;
+    if (session.draftSlowTimer > 0) {
+      session.draftSlowTimer = Math.max(0, session.draftSlowTimer - dt);
+      simDt = dt * clamp(session.draftSlowTimer / 0.26, 0.14, 1);
+    }
+    accumulator += simDt;
     let steps = 0;
     const maxSteps = activeQuality.maxSimSteps;
     while (accumulator >= GOAL_STEP && steps < maxSteps && state === "playing") {
@@ -1489,6 +1811,16 @@ function frame(now: number): void {
       steps++;
     }
     if (steps === maxSteps) accumulator = 0;
+    if (
+      state === "playing" &&
+      runMode === "roguelite" &&
+      !car.crashed &&
+      session.draftPending &&
+      session.draftSlowTimer <= 0 &&
+      !draftModal.isOpen
+    ) {
+      openRogueliteDraft();
+    }
     hud.update(snapshot());
     if (tuningPanel.isOpen) {
       tuningPanel.updateTelemetry({
@@ -1530,6 +1862,7 @@ function frame(now: number): void {
           biome: stageInfoAt(session.distance).id,
           gliding: session.gliding,
           wind: windAt(car.x, session.runTime),
+          stormThreat: session.chase.active ? session.chase.threat : 0,
         }
       : undefined,
   );
@@ -1576,10 +1909,13 @@ function openGarage(): void {
       runMode === "sprint" ||
       (runMode === "challenge" &&
         (runConfig.recordMode === "daily" || runConfig.recordMode === "sprint")));
+  const trialLocked = state === "over" && runMode === "trial";
   garage.open(
     fairLocked
       ? "公平赛使用官方车型、全 Lv.5 和赛区推荐配件。自己的改装仅对常规赛及常规战书生效。"
-      : undefined,
+      : trialLocked
+        ? "驾照考核采用指定车型与固定改装；在此切换的荣誉涂装会在考核中立即生效。"
+        : undefined,
     state === "intro" ? mapSelect.mapId : runConfig.mapId,
   );
 }
@@ -1735,7 +2071,7 @@ document.addEventListener("visibilitychange", () => {
     lastFrame = 0;
     audio.updateEngine(false, false, 0, false);
     audio.setBackgrounded(true);
-    if (state === "playing") pauseGame();
+    if (state === "playing" && !draftModal.isOpen) pauseGame();
     return;
   }
   audio.setBackgrounded(false);
@@ -1752,9 +2088,15 @@ window.setInterval(() => {
 byId("startBtn").addEventListener("click", () => startRun("standard"));
 byId("dailyBtn").addEventListener("click", () => startRun("daily"));
 document.getElementById("sprintBtn")?.addEventListener("click", () => startRun("sprint"));
-byId("challengeBtn").addEventListener("click", () =>
-  challengeController.openChallengeModal(),
-);
+document.getElementById("trialsBtn")?.addEventListener("click", () => trialsModal.open());
+document.getElementById("nextTrialBtn")?.addEventListener("click", () => {
+  const nextId = activeTrial ? nextTrialId(activeTrial.id) : null;
+  const next = nextId ? getTrial(nextId) : null;
+  if (next && isTierUnlocked(save, next.tier)) {
+    activeTrial = next;
+    startRun("trial");
+  }
+});
 byId("challengeStartBtn").addEventListener("click", () =>
   startRun("challenge"),
 );

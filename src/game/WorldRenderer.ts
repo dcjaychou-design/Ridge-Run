@@ -1,3 +1,4 @@
+import type { ChaseState } from "../chase";
 import { GHOST_RADAR_RANGE, START_X, VEHICLES } from "../constants";
 import { biomePaletteAt, stageInfoAt } from "../physics/biomes";
 import { AtmosphereRenderer } from "../render/AtmosphereRenderer";
@@ -10,6 +11,7 @@ import { drawCavern, drawTrackProps } from "../render/PropRenderer";
 import { ParticleSystem } from "../render/ParticleSystem";
 import type { RenderQualityProfile } from "../render/RenderQuality";
 import { SkyRenderer } from "../render/SkyRenderer";
+import { StormRenderer } from "../render/StormRenderer";
 import { TerrainRenderer } from "../render/TerrainRenderer";
 import { TrackRenderer } from "../render/TrackRenderer";
 import { VehicleRenderer, type GhostScreenPos, type VehicleVisual } from "../render/VehicleRenderer";
@@ -46,6 +48,7 @@ export interface WorldRenderParams {
   sprintDistance: number;
   activeGhosts: readonly ActiveGhostEntry[];
   jump: JumpState;
+  chase?: ChaseState;
   reducedMotion: boolean;
   nitroActive: boolean;
 }
@@ -63,6 +66,7 @@ export class WorldRenderer {
   private readonly vehicleRenderer = new VehicleRenderer();
   private readonly jumpFx = new JumpFxRenderer();
   private readonly atmosphere = new AtmosphereRenderer();
+  private readonly storm = new StormRenderer();
   readonly showcase = new HomeShowcase();
   readonly track = new TrackRenderer();
   readonly particles = new ParticleSystem();
@@ -219,6 +223,9 @@ export class WorldRenderer {
         radarTarget.entry.color,
         radarTarget.entry.tag,
       );
+    }
+    if (state !== "intro" && params.chase?.active) {
+      this.storm.draw(rc, params.chase, reducedMotion);
     }
     this.atmosphere.drawGrain(rc);
   }
