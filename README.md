@@ -371,6 +371,9 @@ npm run offline   # 可选：生成 .artifacts/Ridge-Run.html，双击即可离�
 │   └── ui/
 │       ├── TitleScreen.ts             # 驾驶手册、悬赏与设置面板
 │       ├── MapSelectModal.ts          # 实景选图、地图卡片和解锁确认
+│       ├── ActionHallModal.ts         # 特别行动抽屉（补给站远征、暴风雪追击、战书队列）
+│       ├── TrialsModal.ts             # 24 关驾照考核大厅（C/B/A/S 分级与四档奖牌展示）
+│       ├── DraftModal.ts              # 补给站远征 500m 三选一词条卡弹窗（支持 1/2/3 秒选）
 │       ├── HudController.ts           # HUD 脏检查更新、冲刺秒表与 Toast 优先级
 │       ├── GarageModal.ts             # 车库弹窗、实时改装规格与缓存预览
 │       ├── MissionBoard.ts            # 首页/暂停/结算悬赏看板与隐藏面板延迟刷新

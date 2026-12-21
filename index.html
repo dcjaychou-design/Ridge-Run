@@ -41,6 +41,7 @@
       <span class="best-line">最佳 <b id="bestHud">0</b> m</span>
       <div class="leg-line" aria-hidden="true"><b id="legProgress"></b></div>
       <span class="sprint-clock" id="sprintClock" hidden>⏱ 00:00.00 · 距终点 800m</span>
+      <span class="trial-objective" id="trialObjective" hidden></span>
       <span class="mode-chip" id="modeChip" hidden></span>
     </div>
 
@@ -161,9 +162,6 @@
         <span id="startLabel">发车出发</span>
         <svg class="launch-arrows" viewBox="0 0 32 24" aria-hidden="true"><path d="m3 2 9 10-9 10h7l9-10-9-10Zm12 0 9 10-9 10h7l9-10-9-10Z"/></svg>
       </button>
-      <button class="side-action" id="garageHomeBtn" type="button" title="整备车库 (G)">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12 4 10l2-5h12l2 5 2 2v7h-3v-2H5v2H2ZM4 10h16M5 13.5h2m10 0h2M2 9h2m16 0h2"/></svg>整备车库
-      </button>
       <button class="side-action" id="dailyBtn" type="button" aria-describedby="dailyBtnMeta">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="14" r="8"/><path d="M10 2h4m-2 0v4m6 2 2-2m-1-1 2 2m-9 3v4l3 2"/></svg>每日试炼
         <small id="dailyBtnMeta" class="race-meta"></small>
@@ -171,6 +169,14 @@
       <button class="side-action side-action--sprint" id="sprintBtn" type="button" aria-describedby="sprintBtnMeta">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4v16M5 5h10l-2 4 2 4H5"/></svg>800m冲刺
         <small id="sprintBtnMeta" class="race-meta"></small>
+      </button>
+      <button class="side-action side-action--trials" id="trialsBtn" type="button" aria-haspopup="dialog" aria-controls="trialsOverlay" aria-describedby="trialsBtnMeta">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="9" r="6"/><path d="m8.5 14-1.5 7 5-2.5 5 2.5-1.5-7"/></svg>驾照考核
+        <small id="trialsBtnMeta" class="race-meta">0/24 奖牌</small>
+      </button>
+      <button class="side-action" id="garageHomeBtn" type="button" title="整备车库 (G)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12 4 10l2-5h12l2 5 2 2v7h-3v-2H5v2H2ZM4 10h16M5 13.5h2m10 0h2M2 9h2m16 0h2"/></svg>整备车库
+        <small class="race-meta">配件 · 涂装</small>
       </button>
       <p class="save-status save-status--home" id="homeSaveStatus" role="status" hidden></p>
       <p class="portrait-tip" id="portraitTip" hidden>横持手机或点右上角全屏可获宽屏视野</p>
@@ -192,9 +198,9 @@
 
     <footer class="menu-foot">
       <nav aria-label="赛事中心">
-        <button id="guideBtn" type="button" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h6l3 2 3-2h6v14h-6l-3 2-3-2H3ZM12 7v14"/></svg>驾驶手册</button>
+        <button id="actionHallBtn" type="button" aria-haspopup="dialog" aria-controls="actionHallOverlay"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/><circle cx="19" cy="18" r="2.5"/></svg>特别行动</button>
         <button id="missionsBtn" type="button" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="13" r="9"/><circle cx="11" cy="13" r="5"/><path d="M11 13 20 4m-3 3V4l3-2v3h3l-3 2Z"/></svg>悬赏任务</button>
-        <button id="challengeBtn" type="button" aria-describedby="challengeBtnMeta"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 5h20v14H2ZM2 6l10 8L22 6"/></svg>战书挑战<small id="challengeBtnMeta" class="hint"></small></button>
+        <button id="guideBtn" type="button" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h6l3 2 3-2h6v14h-6l-3 2-3-2H3ZM12 7v14"/></svg>驾驶手册</button>
       </nav>
     </footer>
   </section>
@@ -354,11 +360,72 @@
         <button class="btn-primary" id="againBtn" type="button">再跑一程
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18 18 6M9 6h9v9"/></svg>
         </button>
+        <button class="btn-primary btn-next-trial" id="nextTrialBtn" type="button" hidden>下一关考核</button>
         <button class="btn-ghost" id="copyChallengeBtn" type="button">复制战书链接</button>
         <button class="btn-ghost" id="posterBtn" type="button">生成战术战报</button>
         <button class="btn-ghost" id="resultUpgradeBtn" type="button">整备车库 <kbd>G</kbd></button>
         <button class="btn-ghost" id="homeBtn" type="button">回到主页</button>
       </div>
+    </div>
+  </section>
+
+  <section class="screen is-hidden" id="actionHallOverlay" role="dialog" aria-modal="true" aria-labelledby="actionHallTitle" aria-hidden="true" inert>
+    <div class="modal action-hall-modal">
+      <button class="icon-btn pit-close" id="actionHallCloseBtn" type="button" aria-label="关闭行动大厅"><svg viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
+      <p class="eyebrow">SPECIAL OPERATIONS · 特别行动</p>
+      <h2 id="actionHallTitle">行动大厅</h2>
+      <p class="modal-copy" id="actionHallMapNote">当前出征赛区独立记榜，不污染常规 PB 与每日/冲刺榜。</p>
+      <div class="action-hall-list">
+        <button class="action-op action-op--roguelite" id="rogueliteStartBtn" type="button">
+          <span class="action-op-kicker">500M LIGHT ROGUELITE</span>
+          <strong>补给站远征</strong>
+          <small id="rogueliteBtnMeta">每 500m 弹出三选一流派词条卡 · 24 张分档构筑</small>
+        </button>
+        <button class="action-op action-op--chase" id="chaseStartBtn" type="button">
+          <span class="action-op-kicker">STORM PURSUIT</span>
+          <strong id="chaseCardTitle">暴风雪追击</strong>
+          <small id="chaseBtnMeta">动态风暴墙紧追身后 · 吞没 0.8s 判失联</small>
+        </button>
+        <button class="action-op action-op--challenge" id="challengeBtn" type="button" aria-describedby="challengeBtnMeta">
+          <span class="action-op-kicker">RIVAL &amp; PACK QUEUE</span>
+          <strong>战书挑战 · 4 人混战队列</strong>
+          <small id="challengeBtnMeta">粘贴战书码 / 最多 4 人同屏混战</small>
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <section class="screen screen--trials is-hidden" id="trialsOverlay" role="dialog" aria-modal="true" aria-labelledby="trialsTitle" aria-hidden="true" inert>
+    <div class="modal trials-modal">
+      <header class="trials-head">
+        <div>
+          <p class="eyebrow">LICENSE TRIALS · 24 STAGES</p>
+          <h2 id="trialsTitle">驾照考核</h2>
+        </div>
+        <button class="icon-btn" id="trialsCloseBtn" type="button" aria-label="关闭驾照考核"><svg viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
+      </header>
+      <p class="trials-summary" id="trialsSummary">已获 0/24 枚奖牌</p>
+      <div class="trial-tabs" id="trialsTabs" role="group" aria-label="执照等级"></div>
+      <div class="trial-grid" id="trialsList" aria-label="考核关卡列表"></div>
+      <div class="trial-detail" aria-live="polite">
+        <strong id="trialDetailTitle"></strong>
+        <p id="trialDetailBrief"></p>
+        <div class="trial-targets" id="trialDetailTargets"></div>
+      </div>
+      <footer class="trials-foot">
+        <span class="trials-hint">考核内单按 <kbd>R</kbd> 无延迟重来 · 独立结算不污染常规榜</span>
+        <button class="btn-primary" id="trialStartBtn" type="button">开始考核</button>
+      </footer>
+    </div>
+  </section>
+
+  <section class="screen screen--draft is-hidden" id="draftOverlay" role="dialog" aria-modal="true" aria-labelledby="draftTitle" aria-hidden="true" inert>
+    <div class="modal draft-modal">
+      <p class="eyebrow">SUPPLY DEPOT · 3 CHOOSE 1</p>
+      <h2 id="draftTitle">500m 补给站整备</h2>
+      <p class="modal-copy" id="draftSubtitle">按键盘 1 / 2 / 3 或点击卡片秒选，选完无缝恢复全速。</p>
+      <div class="draft-grid" id="draftCards"></div>
+      <p class="draft-deck" id="draftDeckSummary"></p>
     </div>
   </section>
 
