@@ -317,6 +317,7 @@ npm run offline   # 可选：生成 .artifacts/Ridge-Run.html，双击即可离�
 │   ├── bootstrap.ts                   # 获取存档写权限后启动游戏
 │   ├── main.ts                        # 顶层主循环、状态机、生命周期与系统装配
 │   ├── camera.ts                      # 线性 FOV 缩放、速度/氮气拉远与竖屏视野
+│   ├── chase.ts                       # 暴风雪追击推进曲线、橡皮筋追赶、分图换皮与失联判定
 │   ├── items.ts                       # Chunk 道具防重叠生成、模块抬升与磁铁吸引
 │   ├── types.ts                       # 全局类型定义
 │   ├── constants.ts                   # 物理、载具、改装曲线、冲刺与混战常数
@@ -358,6 +359,7 @@ npm run offline   # 可选：生成 .artifacts/Ridge-Run.html，双击即可离�
 │   │   ├── MountainRenderer.ts        # 四层视差雪峰林带、像素预算控制与滚动缓存
 │   │   ├── TerrainRenderer.ts         # 合批碎石/草木/岩影、冰泥结晶与 800m 终点拱门
 │   │   ├── PropRenderer.ts            # 风向袋、阵风流线、柔性栈桥、矿洞、穿环、坡板与路障
+│   │   ├── StormRenderer.ts           # 分图追击风暴墙、边缘结霜风沙与失联倒计时渲染
 │   │   ├── StrataCache.ts             # 8m 世界坐标岩层路径分块缓存（最多 24 块）
 │   │   ├── TrackRenderer.ts           # 制动胎印与固定步长排气轨迹
 │   │   ├── VehicleRenderer.ts         # 五车外观、升级与配件图层、动态滑翔翼和多色幽灵
@@ -401,6 +403,7 @@ npm run offline   # 可选：生成 .artifacts/Ridge-Run.html，双击即可离�
     ├── showcase.test.ts               # 首页展示贴坡与视角隔离测试
     ├── trials.test.ts                 # 24 关考核完整性、实景机关校验、四档奖牌与防滚架解锁
     ├── roguelite.test.ts              # 24 张肉鸽卡池抽卡确定性、叠加安全上限与榜单隔离
+    ├── chase.test.ts                  # 暴风雪追击速度曲线、0.8s 吞没判定、风暴渲染与榜单隔离
     ├── ui-performance.test.ts         # HUD 无变更零写入、Toast 优先级与隐藏悬赏延后刷新
     └── docs-sync.test.ts              # 版本号四处联动、山脊公报结构与 README 工程路径校验
 ```

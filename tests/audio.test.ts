@@ -336,3 +336,27 @@ test("mine warning echoes use bounded audio-clock voices and respect mute", (t) 
   assert.equal(ac.sources.length, count);
   assert.ok(ac.sources.every(source => source.stopAt === ac.currentTime));
 });
+
+test("storm threat modulates existing wind/ridge loops with zero allocations and pauses cleanly", (t) => {
+  const { ac, audio } = fixture(t);
+  audio.ensure();
+  ac.currentTime += 0.1;
+  audio.updateEngine(true, true, 14, false, "rally", { grounded: true, biome: "glacier", stormThreat: 0 });
+  const [, , , windLoop, ridgeLoop] = ac.sources.filter(s => s.loop);
+  const calmWind = windLoop!.output.output.gain.value;
+  const calmRidge = ridgeLoop!.output.output.gain.value;
+  const countBefore = ac.sources.length;
+
+  ac.currentTime += 0.1;
+  audio.updateEngine(true, true, 14, false, "rally", { grounded: true, biome: "glacier", stormThreat: 0.9 });
+  assert.equal(ac.sources.length, countBefore, "storm howl reuses existing loops without allocating nodes");
+  assert.ok(windLoop!.output.output.gain.value > calmWind);
+  assert.ok(ridgeLoop!.output.output.gain.value > calmRidge);
+
+  audio.draftOpen();
+  audio.medalWin(true);
+  assert.ok(ac.sources.length > countBefore);
+
+  audio.updateEngine(false, false, 0, false);
+  assert.ok(windLoop!.output.output.gain.value === 0);
+});

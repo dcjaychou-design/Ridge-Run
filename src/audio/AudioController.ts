@@ -11,6 +11,8 @@ export interface EngineUpdateOptions {
   gliding?: boolean;
   /** Signed acceleration at the car, from the fixed-step weather field. */
   wind?: number;
+  /** Storm chase proximity threat [0, 1] modulating low wind howl. */
+  stormThreat?: number;
   /** Optional normalized drivetrain load; inferred from motion if absent. */
   load?: number;
 }
@@ -380,12 +382,17 @@ export class AudioController {
     skid.level.setTargetAtTime(braking ? contact * (0.052 + 0.079 * travel) : 0, t, 0.032);
 
     const pressure = options?.biome === "fjord" ? clamp(Math.abs(options.wind || 0) / WIND_PEAK_ACCEL, 0, 1) : 0;
+    const storm = clamp(options?.stormThreat ?? 0, 0, 1);
     const wing = !grounded && options?.gliding ? 1 : 0;
     const gust = 1 + Math.sin(t * 0.81) * 0.19 + Math.sin(t * 1.73) * 0.12;
-    air.hz.setTargetAtTime(ridge.hz * gust + pressure * 690, t, pressure ? 0.14 : 0.67);
-    air.level.setTargetAtTime(ridge.gain * gust + pressure * 0.093, t, 0.18);
-    wind.hz.setTargetAtTime(170 + travel * 670 + (grounded ? 0 : 180) + wing * 620, t, 0.16);
-    wind.level.setTargetAtTime(travel ** 1.45 * (grounded ? 0.079 : 0.102) + wing * (0.036 + travel * 0.048), t, 0.14);
+    air.hz.setTargetAtTime(ridge.hz * gust + pressure * 690 + storm * 340, t, pressure || storm ? 0.14 : 0.67);
+    air.level.setTargetAtTime(ridge.gain * gust + pressure * 0.093 + storm * 0.095, t, 0.16);
+    wind.hz.setTargetAtTime(170 + travel * 670 + (grounded ? 0 : 180) + wing * 620 + storm * 220, t, 0.16);
+    wind.level.setTargetAtTime(
+      travel ** 1.45 * (grounded ? 0.079 : 0.102) + wing * (0.036 + travel * 0.048) + storm * 0.09,
+      t,
+      0.14,
+    );
     const ignition = Math.exp(-(t - this.lastBoost) / 0.17);
     jet.hz.setTargetAtTime(1000 + 790 * travel + 930 * ignition, t, 0.06);
     jet.level.setTargetAtTime(boost ? 0.052 + 0.041 * ignition : 0, t, 0.045);
@@ -489,6 +496,10 @@ export class AudioController {
   mission(): void { this.call([740, 988, 1318], 0.086); }
   challengeWin(): void { this.call([523, 659, 784, 1046], 0.104); }
   dailyStart(): void { this.call([880, 1175], 0.094); }
+  draftOpen(): void { this.call([587, 784, 1046], 0.064); }
+  medalWin(ace = false): void {
+    this.call(ace ? [587, 784, 988, 1175, 1568] : [523, 659, 784, 1046], 0.072);
+  }
 
   private call(notes: number[], gap: number): void {
     notes.forEach((pitch, i) => this.note(pitch, i === notes.length - 1 ? 0.31 : 0.18,
