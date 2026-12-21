@@ -6,6 +6,7 @@ import {
 import { generateChunkItems } from "../items";
 import type { CarState, Item, Vec2, VehicleConfig } from "../types";
 import { clamp, lerp, mulberry32 } from "../utils";
+import { newBridgeState, type BridgeState } from "./crossings";
 import { MAP_ORDER, themeAtStage } from "./maps";
 import {
   createTerrainSampler, cycleBoostFor, getLayoutSeed, getWorldMap, getWorldSeed, heightAt, onWorldSeedChange,
@@ -94,10 +95,11 @@ export interface PropState {
   spent: Set<number>;
   padUntil: number;
   padContact: number | null;
+  bridges: BridgeState;
 }
 
 export function newPropState(): PropState {
-  return { spent: new Set(), padUntil: 0, padContact: null };
+  return { spent: new Set(), padUntil: 0, padContact: null, bridges: newBridgeState() };
 }
 
 function hitsBarrier(car: CarState, config: VehicleConfig, prop: TrackProp): boolean {
@@ -130,7 +132,8 @@ export function stepTrackProps(
       const y = lerp(previous.y, car.y, (prop.x - previous.x) / (car.x - previous.x));
       if (Math.abs(y - prop.y) > GATE_RADIUS) continue;
     } else if (prop.kind === "pad") {
-      if (!car.wheelWorld.some((wheel, i) => car.contact[i] && Math.abs(wheel.x - prop.x) <= PAD_LENGTH / 2)) continue;
+      if (!car.wheelWorld.some((wheel, i) => car.contact[i] && !(state.bridges.wheels & (1 << i)) &&
+        Math.abs(wheel.x - prop.x) <= PAD_LENGTH / 2)) continue;
       touching = prop.id;
       if (state.padContact === prop.id || time < state.padUntil) continue;
       state.padUntil = time + PAD_COOLDOWN;

@@ -300,7 +300,7 @@ test("fair-spec rally can run 800m on all maps with real fuel, tyre contacts and
         brake = air && err > 0.07;
       }
       const input = { gasHeld: gas, throttle: gas, brakeHeld: brake, brake, canDrive: fuel > 0 };
-      const e = rig.solve(GOAL_STEP, input, stats, { nitro: false });
+      const e = rig.solve(GOAL_STEP, input, stats, { nitro: false, bridges: props.bridges, runTime: (i + 1) * GOAL_STEP });
       assert.ok(!e.crashed, `${id}: crashed at ${car.x}`);
       stepTrackProps(props, car, rig.vehicle, previous, i * GOAL_STEP, GOAL_STEP, () => hits++);
       air = !e.grounded;

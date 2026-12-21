@@ -1,4 +1,4 @@
-import { MAX_SOLVER_SPEED, NITRO_MAX_SPEED, VEHICLES } from "../constants";
+import { MAX_SOLVER_SPEED, NITRO_MAX_SPEED, VEHICLES, WIND_PEAK_ACCEL } from "../constants";
 import type { BiomeId, SurfaceKind, VehicleId } from "../types";
 import { clamp, mulberry32, smoothstep, TAU } from "../utils";
 
@@ -8,6 +8,9 @@ export interface EngineUpdateOptions {
   braking?: boolean;
   surface?: SurfaceKind;
   biome?: BiomeId;
+  gliding?: boolean;
+  /** Signed acceleration at the car, from the fixed-step weather field. */
+  wind?: number;
   /** Optional normalized drivetrain load; inferred from motion if absent. */
   load?: number;
 }
@@ -181,6 +184,7 @@ export class AudioController {
   private lastCharge = -Infinity;
   private lastCoin = -Infinity;
   private lastLanding = -Infinity;
+  private lastCreak = -Infinity;
 
   constructor(initialMuted: boolean, onMutedChange: (muted: boolean) => void) {
     this.muted = initialMuted;
@@ -257,7 +261,7 @@ export class AudioController {
       for (const source of this.fading) stopSource(source, t);
       this.transients.clear();
       this.fading.clear();
-      this.lastCoin = this.lastLanding = this.lastCharge = -Infinity;
+      this.lastCoin = this.lastLanding = this.lastCharge = this.lastCreak = -Infinity;
       this.master.gain.setValueAtTime(0, t);
     } else {
       this.master.gain.setTargetAtTime(MASTER, t, 0.018);
@@ -375,11 +379,13 @@ export class AudioController {
     skid.hz.setTargetAtTime(road.slip * (0.68 + travel * 0.61 + 0.06 * Math.sin(t * 27)), t, 0.042);
     skid.level.setTargetAtTime(braking ? contact * (0.052 + 0.079 * travel) : 0, t, 0.032);
 
+    const pressure = options?.biome === "fjord" ? clamp(Math.abs(options.wind || 0) / WIND_PEAK_ACCEL, 0, 1) : 0;
+    const wing = !grounded && options?.gliding ? 1 : 0;
     const gust = 1 + Math.sin(t * 0.81) * 0.19 + Math.sin(t * 1.73) * 0.12;
-    air.hz.setTargetAtTime(ridge.hz * gust, t, 0.67);
-    air.level.setTargetAtTime(ridge.gain * gust, t, 0.53);
-    wind.hz.setTargetAtTime(170 + travel * 670 + (grounded ? 0 : 180), t, 0.16);
-    wind.level.setTargetAtTime(travel ** 1.45 * (grounded ? 0.079 : 0.102), t, 0.14);
+    air.hz.setTargetAtTime(ridge.hz * gust + pressure * 690, t, pressure ? 0.14 : 0.67);
+    air.level.setTargetAtTime(ridge.gain * gust + pressure * 0.093, t, 0.18);
+    wind.hz.setTargetAtTime(170 + travel * 670 + (grounded ? 0 : 180) + wing * 620, t, 0.16);
+    wind.level.setTargetAtTime(travel ** 1.45 * (grounded ? 0.079 : 0.102) + wing * (0.036 + travel * 0.048), t, 0.14);
     const ignition = Math.exp(-(t - this.lastBoost) / 0.17);
     jet.hz.setTargetAtTime(1000 + 790 * travel + 930 * ignition, t, 0.06);
     jet.level.setTargetAtTime(boost ? 0.052 + 0.041 * ignition : 0, t, 0.045);
@@ -435,6 +441,17 @@ export class AudioController {
     this.burst(ice ? 4100 : 1350, ice ? 1600 : 190, 0.17, 0.14);
     this.note(ice ? 1800 : 320, 0.13, 0.035, ice ? 1300 : 100, 0, "triangle");
     this.burst(ice ? 2900 : 780, 320, 0.12, 0.095, 0.055);
+  }
+
+  bridgeCreak(strain: number, broken = false): void {
+    if (!this.ac || this.muted || this.backgrounded || !Number.isFinite(strain)) return;
+    if (!broken && (strain <= 0 || this.ac.currentTime - this.lastCreak < 0.52)) return;
+    this.lastCreak = this.ac.currentTime;
+    const tension = clamp(strain, 0, 1);
+    this.note(206 + 74 * tension, 0.31, 0.019 + 0.02 * tension, 91, 0, "triangle");
+    this.note(173, 0.21, 0.022, 108, 0.068, "triangle");
+    this.burst(820, 210, 0.3, 0.042 + 0.043 * tension);
+    if (broken) this.breakBarrier(false);
   }
 
   rockEcho(): void {

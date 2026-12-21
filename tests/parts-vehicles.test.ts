@@ -1,20 +1,25 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  FUEL_BURN_NITRO, GOAL_STEP, GRAVITY, MAX_SAVE_INT, MAX_SPRINT_MS, START_X, VEHICLES,
-  deriveVehicleStats,
+  BRIDGE_BREAK_TIME, FUEL_BURN_NITRO, GOAL_STEP, GRAVITY, MAX_SAVE_INT, MAX_SPRINT_MS,
+  MAX_VERTICAL_SPEED, START_X, SUSPENSION_TRAVEL, VEHICLES, WIND_PITCH_FACTOR, deriveVehicleStats,
 } from "../src/constants.ts";
 import { fairUpgrades, refreshDaily } from "../src/daily.ts";
 import { createRunSession, resetRunSession, resolveRunConfig, settleCareer } from "../src/game/RunState.ts";
 import { StuntSystem } from "../src/game/StuntSystem.ts";
 import { VehiclePhysics } from "../src/physics/VehiclePhysics.ts";
 import { surfaceAt, visiblePatches, visibleVents } from "../src/physics/biomes.ts";
+import {
+  bridgeForSegment, bridgeSlope, bridgeY, contactSlope, contactY, deckContact, gustAt,
+  newBridgeState, windAt, windZoneForSegment,
+} from "../src/physics/crossings.ts";
 import { fuelBurnRate } from "../src/physics/fuel.ts";
 import { landingCue } from "../src/physics/landing.ts";
 import {
   contactGrip, deriveBuildStats, driveFactor, equipPart, partCost, recommendedParts, rollingFactor,
 } from "../src/physics/parts.ts";
-import { setWorldSeed, slopeAt } from "../src/physics/terrain.ts";
+import { heightAt, segmentKindAt, setWorldSeed, slopeAt } from "../src/physics/terrain.ts";
+import { newPropState, stepTrackProps } from "../src/physics/trackProps.ts";
 import { defaultSave } from "../src/storage.ts";
 import type { ModId, TireId, VehicleId } from "../src/types.ts";
 
@@ -281,4 +286,204 @@ test("glider deploys only in air, responds to either input, limits descent and a
   const foldedLift = free.vy - fly("glider", false, idle, 20, 0, vent.x).vy;
   const openLift = open.vy - fly("glider", true, idle, 20, 0, vent.x).vy;
   near(openLift / foldedLift, 1.6);
+});
+
+test("fjord gusts and 40m warnings are seed-stable; current wheel contact scales force and torque", () => {
+  setWorldSeed(73, undefined, "fjord");
+  const zone = windZoneForSegment(1)!;
+  const x = (zone.start + zone.end) / 2;
+  near(zone.start - zone.sockX, 40);
+  assert.equal(windAt(zone.start, 0), 0);
+  assert.equal(windAt(zone.end, 0), 0);
+  assert.equal(windAt(x, 1), gustAt(zone, 1));
+  assert.ok(gustAt(windZoneForSegment(3)!, 1) * windAt(x, 1) < 0);
+  const delta = windAt(x, 1) - windAt(x, 3);
+  assert.ok(Math.abs(delta) > 0.01);
+  const sample = (runTime: number, grounded: boolean) => {
+    const rig = new VehiclePhysics(VEHICLES.rally);
+    rig.teleportTo(x);
+    rig.car.y += grounded ? 0.4 : -5;
+    const result = rig.solve(GOAL_STEP, idle, build(), { nitro: false, runTime });
+    assert.equal(result.grounded, grounded);
+    return rig.car;
+  };
+  for (const grounded of [true, false]) {
+    const a = sample(1, grounded), b = sample(3, grounded);
+    const impulse = GOAL_STEP * delta * (grounded ? 0.3 : 1);
+    near(a.vx - b.vx, impulse);
+    near(a.omega - b.omega, impulse * WIND_PITCH_FACTOR);
+  }
+  setWorldSeed(73, undefined, "trestle");
+  assert.equal(windAt(x, 1), 0);
+  setWorldSeed(74, undefined, "fjord");
+  assert.notDeepEqual(windZoneForSegment(1), zone);
+  setWorldSeed(73, undefined, "fjord");
+  assert.deepEqual(windZoneForSegment(1), zone);
+  assert.equal(windAt(x, 1), gustAt(zone, 1));
+});
+
+test("bridge spans keep both banks fixed, sag only inside the valley and occur rarely in canyon basins", () => {
+  for (const map of ["trestle", "canyon", "alpine"] as const) {
+    setWorldSeed(71, undefined, map);
+    const spans = Array.from({ length: 180 }, (_, i) => bridgeForSegment(i));
+    let count = 0;
+    spans.forEach((span, i) => {
+      assert.deepEqual(bridgeForSegment(i), span);
+      if (!span) return;
+      count++;
+      assert.ok(["basin", "summitGap"].includes(segmentKindAt(span.start)));
+      near(bridgeY(span, span.start, 0.8), heightAt(span.start));
+      near(bridgeY(span, span.end, 0.8), heightAt(span.end));
+      const x = (span.start + span.end) / 2;
+      near(bridgeY(span, x, 0.8) - bridgeY(span, x), 0.8);
+      assert.ok(heightAt(x) - bridgeY(span, x, 0.8) > 2);
+    });
+    if (map === "trestle") assert.ok(count >= 55);
+    else if (map === "canyon") assert.ok(count > 0 && count < 30);
+    else assert.equal(count, 0);
+  }
+});
+
+test("all five rigs can take the first trestle at speed or the valley pad at low speed from spawn", () => {
+  setWorldSeed(0, undefined, "trestle");
+  const span = bridgeForSegment(1)!;
+  const mid = (span.start + span.end) / 2;
+  const stats = deriveVehicleStats({ engine: 1, suspension: 1, tires: 1, fuel: 1 });
+  for (const config of Object.values(VEHICLES)) {
+    for (const fast of [false, true]) {
+      const rig = new VehiclePhysics(config), props = newPropState();
+      rig.reset();
+      const car = rig.car;
+      let loaded = false, pad = false, above: boolean | undefined;
+      for (let step = 1; step < 4000 && car.x <= span.end + 2; step++) {
+        const before = { x: car.x, y: car.y };
+        const input = fast || car.vx < 4 ? gas : car.vx > 5 ? { ...idle, brake: true, brakeHeld: true } : idle;
+        const runTime = step * GOAL_STEP;
+        const event = rig.solve(GOAL_STEP, input, stats, { nitro: false, runTime, bridges: props.bridges });
+        assert.ok(!event.crashed, `${config.id} at ${car.x}`);
+        stepTrackProps(props, car, config, before, runTime, GOAL_STEP, prop => {
+          if (prop.x > span.start && prop.x < span.end && prop.kind === "pad") pad = true;
+        });
+        if (props.bridges.load > 0 && props.bridges.sag > 0.1) loaded = true;
+        if (before.x < mid && car.x >= mid) above = car.y < bridgeY(span, car.x, props.bridges.sag);
+      }
+      assert.ok(car.x > span.end, config.id);
+      assert.equal(loaded, fast, config.id);
+      assert.equal(above, fast, config.id);
+      assert.equal(pad, !fast, config.id);
+      assert.equal(props.bridges.broken.size, 0);
+    }
+  }
+});
+
+function overBridge(id: VehicleId, initialHeight: number, vy: number, mod: ModId = "standard") {
+  const rig = new VehiclePhysics(VEHICLES[id]);
+  const stats = build(mod), session = createRunSession(stats.fuelCapacity);
+  const span = bridgeForSegment(1)!;
+  const x = (span.start + span.end) / 2;
+  const ride = rig.vehicle.wheelRadius + rig.vehicle.wheelLocalY;
+  const angle = Math.atan(span.grade);
+  const y = bridgeY(span, x) - ride / Math.cos(angle) - initialHeight;
+  Object.assign(rig.car, { x, y, angle, vy });
+  const step = (dt = GOAL_STEP) => rig.solve(dt, idle, stats, { nitro: false, bridges: session.props.bridges });
+  return { rig, car: rig.car, session, bridges: session.props.bridges, span, step, ride };
+}
+
+test("tyres pass through from below, then catch on descent, even in reverse or at terminal speed", () => {
+  setWorldSeed(0, undefined, "trestle");
+  const { car, step, bridges, span, ride } = overBridge("rally", -1, -7);
+  car.vx = -2;
+  for (let i = 0; i < 60; i++) {
+    assert.equal(step().grounded, false);
+    assert.equal(bridges.wheels, 0);
+  }
+  assert.ok(car.y + ride < bridgeY(span, car.x));
+  for (let i = 0; i < 160; i++) step();
+  assert.equal(bridges.wheels, 3);
+  assert.ok(car.wheelCompression.every(travel => travel > 0));
+  for (const wheel of car.wheelWorld) {
+    const ground = bridgeY(span, wheel.x, bridges.sag);
+    const slope = bridgeSlope(span, wheel.x, bridges.sag);
+    assert.ok(Math.abs((ground - wheel.y) / Math.hypot(1, slope) - VEHICLES.rally.wheelRadius) < 0.001);
+  }
+  const x = car.x, radius = 0.5;
+  const y = bridgeY(span, x) - radius * Math.hypot(1, span.grade) + 0.003;
+  const state = newBridgeState();
+  state.velocity = 1;
+  assert.equal(deckContact(span, state, 0, x, y, 0, 0.5, radius, false, GOAL_STEP), false);
+  state.velocity = -1;
+  assert.equal(deckContact(span, state, 0, x, y, 0, -0.1, radius, false, GOAL_STEP), true);
+  for (const id of ["moto", "rally", "crawler"] as const) {
+    const fall = overBridge(id, 0.12, MAX_VERTICAL_SPEED);
+    fall.step();
+    const impact = fall.step();
+    assert.ok(impact.wheelGrounded && impact.landingSpeed! > 40);
+    assert.ok(fall.bridges.load > 0);
+    assert.ok(fall.car.y + fall.ride - contactY(fall.car.x, fall.bridges) <= SUSPENSION_TRAVEL + 0.01);
+    for (let i = 0; i < 180; i++) fall.step();
+    assert.ok(fall.bridges.load > 0 && Math.abs(fall.car.vy) < 0.1);
+  }
+});
+
+test("spring load includes cage mass, relaxes after departure and only sustained overload breaks a span", () => {
+  setWorldSeed(0, undefined, "trestle");
+  const park = (id: VehicleId, mod: ModId = "standard") => {
+    const testRig = overBridge(id, 0.12, 0, mod);
+    for (let i = 0; i < 220; i++) testRig.step();
+    assert.ok(testRig.bridges.sag > 0);
+    const before = structuredClone(testRig.bridges);
+    testRig.step(0);
+    assert.deepEqual(testRig.bridges, before);
+    return testRig;
+  };
+  const light = park("rally"), cage = park("rally", "cage");
+  assert.ok(Math.abs(cage.bridges.sag / light.bridges.sag - 1.1) < 0.005);
+  for (let i = 0; i < 250; i++) light.step();
+  assert.equal(light.bridges.broken.size, 0);
+  light.car.y -= 25;
+  for (let i = 0; i < 160; i++) light.step();
+  assert.ok(Math.abs(light.bridges.sag) < 0.005);
+  for (const id of ["truck", "crawler"] as const) {
+    const heavy = park(id, "cage");
+    assert.ok(heavy.bridges.sag > cage.bridges.sag && heavy.bridges.overload > 0.5);
+    assert.equal(heavy.bridges.broken.size, 0);
+    for (let i = 0; i < BRIDGE_BREAK_TIME / GOAL_STEP; i++) heavy.step();
+    assert.deepEqual(heavy.bridges.broken, new Set([1]));
+    assert.ok(heavy.car.y > bridgeY(heavy.span, heavy.car.x) + 1);
+    heavy.rig.teleportTo(heavy.car.x);
+    heavy.step();
+    assert.ok(heavy.bridges.broken.has(1));
+    resetRunSession(heavy.session, 100, false, []);
+    assert.equal(heavy.session.props.bridges.broken.size, 0);
+  }
+});
+
+test("landing hint and perfect-landing kick use the same live plank, not the canyon underneath", () => {
+  setWorldSeed(0, undefined, "trestle");
+  const { car, session, stunts } = stuntRig("moto");
+  const span = bridgeForSegment(1)!;
+  const state = session.props.bridges;
+  state.active = 1; state.sag = 0.38;
+  car.x = span.start + 8;
+  const y = bridgeY(span, car.x, state.sag);
+  car.y = y - 2;
+  const slope = bridgeSlope(span, car.x, state.sag);
+  car.angle = Math.atan(slope);
+  const predict = () => landingCue(car, 0.78, "moto", state)!;
+  near(predict().y, y);
+  near(predict().angle, car.angle);
+  state.wheels = 3;
+  near(contactSlope(car.x, state), slope);
+  assert.ok(Math.abs(slope - slopeAt(car.x)) > 0.16);
+  session.jump.duration = 0.6;
+  stunts.finishJump(false, 1);
+  assert.equal(session.perfectLandings, 1);
+  near(car.vy, car.vx * slope);
+  car.vx = car.vy = 0;
+  state.wheels = 0;
+  car.y = y - 0.5;
+  near(predict().y, heightAt(car.x));
+  car.y = y - 2;
+  state.broken.add(1);
+  near(predict().y, heightAt(car.x));
 });

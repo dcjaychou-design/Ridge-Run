@@ -1,5 +1,7 @@
 /* Shared domain types for Ridge Run. */
 
+import type { BridgeState } from "./physics/crossings";
+
 export type VehicleId = "rally" | "moto" | "truck" | "glider" | "crawler";
 export type TireId = "stock" | "studs" | "mud" | "slick";
 export type ModId = "standard" | "cage" | "wing" | "tank" | "turbo";
@@ -216,6 +218,9 @@ export interface PhysicsModifiers {
   nitro: boolean;
   /** Raw button press, independent of automatic ignition or remaining charge. */
   active?: boolean;
+  /** Fixed-step race clock and per-run damage shared with track rendering. */
+  runTime?: number;
+  bridges?: BridgeState;
 }
 
 export interface BodyImpact {

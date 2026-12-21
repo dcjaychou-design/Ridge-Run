@@ -1,4 +1,5 @@
 import { AIR_TAKEOFF_THRESHOLD, JUMP_STAGES, PERFECT_MIN_AIR } from "../constants";
+import type { BridgeState } from "../physics/crossings";
 import { landingCue } from "../physics/landing";
 import type { CarState, GhostKind, JumpState, RenderContext, VehicleConfig } from "../types";
 import { clamp, roundRect, TAU, withAlpha } from "../utils";
@@ -7,9 +8,9 @@ import { clamp, roundRect, TAU, withAlpha } from "../utils";
 export class JumpFxRenderer {
   /** Two small chevrons paint the tangent of the predicted landing. The
    * tint compares current pitch, not a promised score or automatic steering. */
-  drawLandingLine(rc: RenderContext, car: CarState, jump: JumpState, rig: VehicleConfig): void {
+  drawLandingLine(rc: RenderContext, car: CarState, jump: JumpState, rig: VehicleConfig, bridges?: BridgeState): void {
     if (!jump.airborne || car.crashed || jump.duration < AIR_TAKEOFF_THRESHOLD) return;
-    const cue = landingCue(car, rig.wheelRadius + rig.wheelLocalY, rig.id);
+    const cue = landingCue(car, rig.wheelRadius + rig.wheelLocalY, rig.id, bridges);
     if (!cue || jump.duration + cue.seconds < PERFECT_MIN_AIR || cue.seconds < 0.045) return;
     const x = this.toScreenX(rc, cue.x), y = this.toScreenY(rc, cue.y);
     const { ctx, view } = rc;

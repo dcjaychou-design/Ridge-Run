@@ -70,9 +70,10 @@ import { MAPS } from "./physics/maps";
 import { deriveBuildStats } from "./physics/parts";
 import { VehiclePhysics } from "./physics/VehiclePhysics";
 import { stageInfoAt, surfaceAt } from "./physics/biomes";
+import { contactSlope, windAt } from "./physics/crossings";
 import { fuelBurnRate, remainingNitro, requestNitro } from "./physics/fuel";
 import { canRescue, recoveryPosition } from "./physics/recovery";
-import { getWorldMap, segmentKindAt, setWorldSeed, slopeAt } from "./physics/terrain";
+import { getWorldMap, segmentKindAt, setWorldSeed } from "./physics/terrain";
 import { stepTrackProps } from "./physics/trackProps";
 import { isLiveTuningModified, onLiveTuningChange } from "./physics/tuning";
 import {
@@ -1114,7 +1115,16 @@ function simulate(dt: number): void {
   previousCar.angle = car.angle;
   previousCar.vx = car.vx;
 
-  const events = physics.solve(dt, drive, stats, { nitro, active });
+  const bridges = session.props.bridges;
+  const brokenBefore = bridges.broken.size;
+  const events = physics.solve(dt, drive, stats, { nitro, active, runTime: session.runTime, bridges });
+  if (bridges.broken.size !== brokenBefore) {
+    audio.bridgeCreak(1, true);
+    worldRenderer.particles.spawnDebris(car.x, car.y + physics.vehicle.wheelLocalY, "#dfa065");
+    addShake(0.46);
+  } else if (bridges.load > 0 && (bridges.velocity > 0.12 || bridges.overload > 0)) {
+    audio.bridgeCreak(Math.max(bridges.overload, bridges.sag + bridges.velocity * 0.36));
+  }
   const { nitroActive } = events;
   session.gliding = events.gliding;
   session.nitroActive = nitroActive;
@@ -1289,7 +1299,7 @@ function simulate(dt: number): void {
 
   if (car.contactCount > 0 && !car.crashed && Math.abs(car.vx) > 2) {
     for (let i = 0; i < car.contact.length; i++) {
-      if (!car.contact[i]) continue;
+      if (!car.contact[i] || (session.props.bridges.wheels & (1 << i))) continue;
       const wheel = car.wheelWorld[i]!;
       const surface = surfaceAt(wheel.x, stats.gripFactor);
       if (surface.kind === "mud" && Math.random() < dt * 20) {
@@ -1345,6 +1355,7 @@ function simulate(dt: number): void {
     physics.vehicle,
     nitroActive,
     brake && !physics.isReversing,
+    session.props.bridges.wheels,
   );
 
   const fuelRatio = session.fuel / stats.fuelCapacity;
@@ -1470,7 +1481,7 @@ function frame(now: number): void {
     if (tuningPanel.isOpen) {
       tuningPanel.updateTelemetry({
         speedKmh: Math.abs(car.vx) * 3.6,
-        slopeDeg: (Math.atan(slopeAt(car.x)) * 180) / Math.PI,
+        slopeDeg: (Math.atan(contactSlope(car.x, session.props.bridges)) * 180) / Math.PI,
         segmentKind: segmentKindAt(car.x),
         cameraWidth: effectiveCameraWidth(W, camera.scale, save.cameraWidth),
       });
@@ -1503,8 +1514,10 @@ function frame(now: number): void {
       ? {
           grounded: car.contactCount > 0,
           braking: input.readBrake() && !physics.isReversing,
-          surface: surfaceAt(car.x, stats.gripFactor).kind,
+          surface: session.props.bridges.wheels ? "ground" : surfaceAt(car.x, stats.gripFactor).kind,
           biome: stageInfoAt(session.distance).id,
+          gliding: session.gliding,
+          wind: windAt(car.x, session.runTime),
         }
       : undefined,
   );

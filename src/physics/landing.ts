@@ -1,5 +1,6 @@
 import { WHEELIE_ANGLE, WHEELIE_MIN_SPEED } from "../constants";
 import type { CarState, VehicleId } from "../types";
+import { bridgeAt, bridgeSlope, bridgeY, type BridgeState } from "./crossings";
 import { perfectAngleFor } from "./parts";
 import { heightAt, slopeAt } from "./terrain";
 import { getLiveTuning } from "./tuning";
@@ -22,26 +23,34 @@ export function landingCue(
   car: Pick<CarState, "x" | "y" | "vx" | "vy" | "angle">,
   rideHeight: number,
   vehicleId?: VehicleId,
+  bridges?: BridgeState,
 ) {
   const gravity = getLiveTuning().gravity;
-  const clearance = (t: number) => heightAt(car.x + car.vx * t) -
-    (car.y + car.vy * t + gravity * t * t / 2 + rideHeight);
+  const bottom = (t: number) => car.y + car.vy * t + gravity * t * t / 2 + rideHeight;
   let previous = 0;
   for (let step = 1; step <= 26; step++) {
     let t = step * 0.06;
-    if (clearance(t) > 0) {
+    const nextX = car.x + car.vx * t;
+    const bridge = bridges && bridgeAt(nextX, bridges);
+    const sag = bridge && bridge.index === bridges?.active ? bridges.sag : 0;
+    // Sweep from the preceding sample, never project through a deck overhead.
+    const deck = bridge && bottom(previous) <= bridgeY(bridge, car.x + car.vx * previous, sag);
+    const nextY = deck ? bridgeY(bridge, nextX, sag) : heightAt(nextX);
+    if (nextY > bottom(t)) {
       previous = t;
       continue;
     }
     for (let n = 0; n < 6; n++) {
       const mid = (previous + t) * 0.5;
-      if (clearance(mid) > 0) previous = mid;
+      const x = car.x + car.vx * mid;
+      if ((deck ? bridgeY(bridge, x, sag) : heightAt(x)) > bottom(mid)) previous = mid;
       else t = mid;
     }
     const x = car.x + car.vx * t;
-    const angle = Math.atan(slopeAt(x));
+    const angle = Math.atan(deck ? bridgeSlope(bridge, x, sag) : slopeAt(x));
+    const y = deck ? bridgeY(bridge, x, sag) : heightAt(x);
     const error = pitchError(car.angle, angle);
-    return { x, y: heightAt(x), angle, error, aligned: Math.abs(error) < perfectAngleFor(vehicleId), seconds: t };
+    return { x, y, angle, error, aligned: Math.abs(error) < perfectAngleFor(vehicleId), seconds: t };
   }
   return null;
 }

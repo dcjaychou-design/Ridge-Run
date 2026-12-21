@@ -3,6 +3,9 @@ import assert from "node:assert/strict";
 import { STAGE_LENGTH } from "../src/constants.ts";
 import { biomePaletteAt, stageInfoAt } from "../src/physics/biomes.ts";
 import { setWorldSeed } from "../src/physics/terrain.ts";
+import { bridgeForSegment, bridgeY, newBridgeState, windZoneForSegment } from "../src/physics/crossings.ts";
+import { newPropState } from "../src/physics/trackProps.ts";
+import { drawTrackProps } from "../src/render/PropRenderer.ts";
 import { AtmosphereRenderer } from "../src/render/AtmosphereRenderer.ts";
 import { MountainRenderer } from "../src/render/MountainRenderer.ts";
 import {
@@ -21,6 +24,52 @@ import type { GhostRecord, RenderContext, VehicleId } from "../src/types.ts";
 
 // The four-season route exercises all transitions and weather layers.
 test.beforeEach(() => setWorldSeed(0, undefined, "medley"));
+
+test("windsocks lead the viewport and the deflected deck follows the physical beam on every tier", () => {
+  const state = { ...newPropState(), bridges: newBridgeState() };
+  function paint(x: number, tier: "high" | "lite", time = 3) {
+    const points: number[][] = [], shades: string[] = [], anchors: number[] = [], directions: number[] = [];
+    const ctx = {
+      save() {}, restore() {}, beginPath() {}, closePath() {}, arc() {}, setLineDash() {}, rotate() {}, fillRect() {},
+      fillStyle: "", strokeStyle: "", fill() { shades.push(this.fillStyle); }, stroke() { shades.push(this.strokeStyle); },
+      translate(x: number) { anchors.push(x); }, scale(x: number) { directions.push(x); },
+      moveTo(x: number, y: number) { points.push([x, y]); }, lineTo(x: number, y: number) { points.push([x, y]); },
+    };
+    drawTrackProps({ ctx: ctx as unknown as CanvasRenderingContext2D, view: { x, y: 0, scale: 30 },
+      width: 900, height: 540, stage: stageInfoAt(x), palette: biomePaletteAt(x), time: 0,
+      quality: QUALITY_PROFILES[tier] }, state, time, true);
+    assert.ok(points.flat().every(Number.isFinite));
+    return { points, shades, anchors, directions };
+  }
+  setWorldSeed(0, undefined, "fjord");
+  for (const index of [1, 3]) {
+    const zone = windZoneForSegment(index)!;
+    const sock = paint(zone.start - 40, "lite");
+    assert.ok(sock.anchors.includes(zone.sockX) && sock.directions.includes(zone.direction));
+    assert.ok(sock.shades.includes("#ff382b"));
+    assert.deepEqual(sock, paint(zone.sockX, "lite"));
+    assert.notDeepEqual(sock.points, paint(zone.sockX, "lite", 4).points, "even reduced motion must show the actual gust");
+    const center = (zone.start + zone.end) / 2;
+    assert.ok(paint(center, "lite").points.length < paint(center, "high").points.length);
+  }
+  setWorldSeed(0, undefined, "trestle");
+  const span = bridgeForSegment(1)!;
+  const mid = (span.start + span.end) / 2;
+  state.bridges.active = 1;
+  for (const tier of ["high", "lite"] as const) {
+    state.bridges.broken.clear();
+    state.bridges.sag = state.bridges.overload = 0;
+    const unloaded = paint(mid, tier);
+    state.bridges.sag = 0.6;
+    state.bridges.overload = 0.8;
+    const loaded = paint(mid, tier);
+    assert.ok(loaded.shades.includes("#ff4926"));
+    assert.ok(loaded.points.some(([x, y]) => Math.abs(x - mid) < 1 && Math.abs(bridgeY(span, x, 0.6) - y) < 1e-6));
+    assert.notDeepEqual(loaded.points, unloaded.points);
+    state.bridges.broken.add(1);
+    assert.ok(paint(mid, tier).points.length < unloaded.points.length);
+  }
+});
 
 function sceneryHarness() {
   let scale = 2;

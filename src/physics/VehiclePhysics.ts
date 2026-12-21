@@ -32,6 +32,8 @@ import {
   TANK_CENTER_RISE,
   TANK_TURN_FACTOR,
   UPDRAFT_LIFT,
+  WIND_GROUND_WEIGHT,
+  WIND_PITCH_FACTOR,
   WING_DOWNFORCE,
   WING_TURN_FACTOR,
 } from "../constants";
@@ -46,7 +48,11 @@ import type {
   Vec2,
 } from "../types";
 import { clamp, lerp, smoothstep } from "../utils";
-import { surfaceAt, updraftAt } from "./biomes";
+import { GROUND_SURFACE, surfaceAt, updraftAt } from "./biomes";
+import {
+  beginBridgeStep, bridgeSlope, bridgeY, contactSlope, deckContact, deckVelocity,
+  heightBelow, newBridgeState, stepBridge, windAt, type Bridge, type BridgeState,
+} from "./crossings";
 import { isWheelie } from "./landing";
 import { contactGrip, driveFactor, rollingFactor } from "./parts";
 import { ceilingAt, getWorldMap, heightAt, slopeAt } from "./terrain";
@@ -98,6 +104,7 @@ export class VehiclePhysics {
   private brakeWasHeld = false;
   private carriedThrottle = false;
   private preload = 0;
+  private localBridges = newBridgeState();
 
   constructor(config: VehicleConfig) {
     this.config = config;
@@ -135,6 +142,7 @@ export class VehiclePhysics {
     this.placeAt(START_X, 0);
     this.car.maxX = START_X;
     this.bodyGrounded = false;
+    this.localBridges = newBridgeState();
   }
 
   /**
@@ -226,7 +234,7 @@ export class VehiclePhysics {
     this.car.wheelCompression.fill(0);
   }
 
-  private updateWheelWorld(seatTires: boolean): void {
+  private updateWheelWorld(seatTires: boolean, bridge?: Bridge | null, state?: BridgeState): void {
     const car = this.car;
     const config = this.config;
     const c = Math.cos(car.angle);
@@ -239,16 +247,39 @@ export class VehiclePhysics {
       if (seatTires) {
         // Project the hub onto the contact plane along the local strut. Sample
         // after integration so wheel positions and the rendered pose agree.
-        const slope = slopeAt(wx);
+        const deck = bridge && state && (state.wheels & (1 << i)) && wx >= bridge.start && wx <= bridge.end;
+        const slope = deck ? bridgeSlope(bridge, wx, state.sag) : slopeAt(wx);
         const alignment = c + slope * s;
         if (alignment > 0) {
-          const depth = wy - heightAt(wx) + config.wheelRadius * Math.sqrt(1 + slope * slope);
+          const surfaceY = deck ? bridgeY(bridge, wx, state.sag) : heightAt(wx);
+          const depth = wy - surfaceY + config.wheelRadius * Math.sqrt(1 + slope * slope);
           travel = clamp(depth / alignment, 0, SUSPENSION_TRAVEL);
         }
       }
       car.wheelCompression[i] = travel;
       car.wheelWorld[i]!.x = wx + travel * s;
       car.wheelWorld[i]!.y = wy - travel * c;
+    }
+  }
+
+  /** There is deliberately no chassis collision on the upper route. Resolve
+   * the hard end of strut travel here so a terminal-speed wheel impact cannot
+   * punch the whole rig through a plank or wind up the spring without bound. */
+  private stopAtDeck(bridge: Bridge, state: BridgeState): void {
+    const { car, config } = this;
+    const c = Math.cos(car.angle), s = Math.sin(car.angle);
+    for (let i = 0; i < config.wheelPositions.length; i++) {
+      if (!(state.wheels & (1 << i))) continue;
+      const lx = config.wheelPositions[i]!, ly = config.wheelLocalY - SUSPENSION_TRAVEL;
+      const x = car.x + lx * c - ly * s;
+      if (x < bridge.start || x > bridge.end) continue;
+      const slope = bridgeSlope(bridge, x, state.sag);
+      const bottom = car.y + lx * s + ly * c + config.wheelRadius * Math.hypot(1, slope);
+      const excess = bottom - bridgeY(bridge, x, state.sag);
+      if (excess > 0 && c + slope * s > 0) {
+        car.y -= excess;
+        car.vy = Math.min(car.vy, slope * car.vx + deckVelocity(bridge, state, x));
+      }
     }
   }
 
@@ -326,8 +357,11 @@ export class VehiclePhysics {
     const inertia = config.inertia * massFactor;
     // Shift the moment arms, not the visible wheel/chassis anchors.
     const centerRise = mod === "tank" ? TANK_CENTER_RISE : 0;
+    const bridges = modifiers.bridges ?? this.localBridges;
+    const bridge = beginBridgeStep(bridges, car.x);
+    let bridgeWheels = 0, bridgeLoad = 0;
     // As with drive bias, read the last settled contact set before overwriting it.
-    const wheelieAssist = config.id === "moto" && wasWheelGrounded && isWheelie(car, slopeAt(car.x));
+    const wheelieAssist = config.id === "moto" && wasWheelGrounded && isWheelie(car, contactSlope(car.x, bridges));
     const gravity = tuning.gravity;
     let ax = 0;
     let ay = gravity;
@@ -350,17 +384,19 @@ export class VehiclePhysics {
       const ly = config.wheelLocalY;
       const wx = car.x + lx * cosA - ly * sinA;
       const wy = car.y + lx * sinA + ly * cosA;
-      const gy = heightAt(wx);
-      const slope = slopeAt(wx);
+      const rx = wx - car.x - centerRise * sinA;
+      const ry = wy - car.y + centerRise * cosA;
+      const pvx = car.vx - car.omega * ry;
+      const wheelVy = car.vy + car.omega * rx;
+      const onDeck = bridge && deckContact(bridge, bridges, i, wx, wy, pvx, wheelVy, wheelRadius, car.contact[i]!, dt);
+      const gy = onDeck ? bridgeY(bridge, wx, bridges.sag) : heightAt(wx);
+      const slope = onDeck ? bridgeSlope(bridge, wx, bridges.sag) : slopeAt(wx);
+      const pvy = onDeck ? wheelVy - deckVelocity(bridge, bridges, wx) : wheelVy;
       const norm = 1 / Math.sqrt(1 + slope * slope);
       const nx = slope * norm;
       const ny = -norm;
       const tx = norm;
       const ty = slope * norm;
-      const rx = wx - car.x - centerRise * sinA;
-      const ry = wy - car.y + centerRise * cosA;
-      const pvx = car.vx - car.omega * ry;
-      const pvy = car.vy + car.omega * rx;
       const vn = pvx * nx + pvy * ny;
       const vt = pvx * tx + pvy * ty;
       const pen = (wy - gy) * norm + wheelRadius;
@@ -371,7 +407,11 @@ export class VehiclePhysics {
         car.contactCount++;
         if (!wasWheelGrounded) landingSpeed = Math.max(landingSpeed, -vn);
         const share = config.wheelShares[i] ?? 1 / wheelCount;
-        const surface = surfaceAt(wx, stats.gripFactor);
+        if (onDeck) {
+          bridgeWheels |= 1 << i;
+          bridgeLoad += share;
+        }
+        const surface = onDeck ? GROUND_SURFACE : surfaceAt(wx, stats.gripFactor);
         const rollingScale = rollingFactor(surface.kind, config.id, tire);
         const compression = Math.min(pen, SUSPENSION_TRAVEL);
         const bump = Math.max(0, pen - SUSPENSION_TRAVEL * 0.55);
@@ -463,6 +503,8 @@ export class VehiclePhysics {
       }
     }
 
+    if (bridge) stepBridge(bridge, bridges, bridgeWheels, bridgeLoad, car.x, car.vx, mass, dt);
+
     // Soft chassis probes: rear bumper, belly and front bumper are a second
     // line of defence so sharp crests cannot clip straight through the body.
     let bodyContact = false;
@@ -510,6 +552,9 @@ export class VehiclePhysics {
 
     const wheelGrounded = car.contactCount > 0;
     const grounded = wheelGrounded || bodyContact;
+    const wind = windAt(car.x, modifiers.runTime ?? 0) * (grounded ? WIND_GROUND_WEIGHT : 1);
+    ax += wind;
+    alpha += wind * WIND_PITCH_FACTOR;
 
     // A sustained compression loads the struts. Under power the unloaded
     // shoulder can then kick the chassis up through the remaining travel.
@@ -536,7 +581,8 @@ export class VehiclePhysics {
       if (!input.gasHeld || input.brakeHeld) this.carriedThrottle = false;
       const pitch = Number(input.brakeHeld) - Number(input.gasHeld);
       if (pitch) {
-        const clearance = heightAt(car.x) - car.y - config.wheelLocalY - wheelRadius;
+        const bottom = car.y + config.wheelLocalY + wheelRadius;
+        const clearance = heightBelow(car.x, bottom, bridges) - bottom;
         const highJump = smoothstep(0.45, AIR_CONTROL_FULL_HEIGHT, clearance);
         const counter = pitch * car.omega < 0;
         const gain = this.carriedThrottle
@@ -582,6 +628,7 @@ export class VehiclePhysics {
     car.x += car.vx * dt;
     car.y += car.vy * dt;
     car.angle += car.omega * dt;
+    if (bridge && bridges.wheels) this.stopAtDeck(bridge, bridges);
 
     if (car.x < MIN_X) {
       car.x = MIN_X;
@@ -601,7 +648,7 @@ export class VehiclePhysics {
       }
     }
 
-    this.updateWheelWorld(true);
+    this.updateWheelWorld(true, bridge, bridges);
     this.bodyGrounded = bodyContact;
 
     return {

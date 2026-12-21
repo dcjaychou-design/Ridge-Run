@@ -207,6 +207,15 @@ export const BARRIER_HEIGHT = 1.15;
 export const BARRIER_COINS = 2;
 export const BARRIER_DRAG = 1.8;
 export const TRUCK_BARRIER_REDUCTION = 0.75;
+export const WIND_WARNING_DISTANCE = 40;
+export const WIND_PEAK_ACCEL = 5;
+export const WIND_GROUND_WEIGHT = 0.3;
+export const WIND_PITCH_FACTOR = 0.055;
+export const BRIDGE_ENTRY_SPEED = 9;
+export const BRIDGE_OVERLOAD_MASS = 230;
+export const BRIDGE_SLOW_SPEED = 3;
+export const BRIDGE_BREAK_TIME = 2;
+export const BRIDGE_FLEX_PER_KG = 0.0027;
 
 /* ---------- tactical builds & signature handling ---------- */
 export const FACTORY_PARTS: Readonly<EquippedParts> = { tire: "stock", mod: "standard" };

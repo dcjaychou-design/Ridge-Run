@@ -554,7 +554,7 @@ export function visibleVents(x0: number, x1: number): UpdraftVent[] {
   return out;
 }
 
-const GROUND_SURFACE: SurfaceState = {
+export const GROUND_SURFACE: SurfaceState = {
   kind: "ground",
   grip: 1,
   rollingResistance: 0,

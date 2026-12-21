@@ -23,10 +23,10 @@ import {
   WHEELIE_START,
 } from "../constants";
 import { updateWorldItems } from "../items";
+import { contactSlope, contactY, heightBelow } from "../physics/crossings";
 import { fuelAfterLanding } from "../physics/fuel";
 import { isWheelie, pitchError } from "../physics/landing";
 import { flipCharge, nitroCapacity, perfectAngleFor, perfectImpulseFor, stuntCharge } from "../physics/parts";
-import { heightAt, slopeAt } from "../physics/terrain";
 import type { TrackProp } from "../physics/trackProps";
 import type { ParticleSystem } from "../render/ParticleSystem";
 import { persistSave } from "../storage";
@@ -140,8 +140,8 @@ export class StuntSystem {
     jump.flash = 0.12;
     jump.flashColor = "#f0b15e";
     this.setFrameFx("air", 0, "#f0b15e", 0.48);
-    particles.spawnDust(car.x - 0.8, heightAt(car.x - 0.8), -1, car.vx);
-    particles.spawnDust(car.x + 0.8, heightAt(car.x + 0.8), 1, car.vx);
+    particles.spawnDust(car.x - 0.8, heightBelow(car.x - 0.8, car.y, session.props.bridges), -1, car.vx);
+    particles.spawnDust(car.x + 0.8, heightBelow(car.x + 0.8, car.y, session.props.bridges), 1, car.vx);
     audio.takeoff();
   }
 
@@ -222,6 +222,7 @@ export class StuntSystem {
     let flashColor = baseColor;
     let perfectLanded = false;
     let recovered = 0;
+    const landingY = contactY(car.x, session.props.bridges);
 
     if (stage) reward += stage.reward;
 
@@ -253,7 +254,7 @@ export class StuntSystem {
         particles.spawnShockwave(car.x, car.y, "#ffe9a8", 4.8 + flips * 1.4);
       }
 
-      const slope = slopeAt(car.x);
+      const slope = contactSlope(car.x, session.props.bridges);
       const slopeAngle = Math.atan(slope);
       const angleDiff = Math.abs(pitchError(car.angle, slopeAngle));
       if (duration >= PERFECT_MIN_AIR) {
@@ -301,7 +302,7 @@ export class StuntSystem {
           flashColor = "#89d8c8";
           particles.spawnShockwave(
             car.x,
-            heightAt(car.x) - 0.04,
+            landingY - 0.04,
             "#89d8c8",
             4.4 + jump.perfectCombo * 0.9,
           );
@@ -323,12 +324,12 @@ export class StuntSystem {
     if (!perfectLanded) {
       particles.spawnShockwave(
         car.x,
-        heightAt(car.x) - 0.04,
+        landingY - 0.04,
         flashColor,
         tier ? 4 + tier * 2.2 : 2.6,
       );
     }
-    particles.spawnLandingBurst(car.x, heightAt(car.x), tier, flashColor);
+    particles.spawnLandingBurst(car.x, landingY, tier, flashColor);
     addShake(clamp(impactSpeed * 0.09, 0.12, 0.95) * (perfectLanded ? 0.64 : 1));
     audio.landing(tier, impactSpeed);
 
@@ -416,7 +417,7 @@ export class StuntSystem {
   updateWheelie(dt: number): void {
     const { session, car, particles, audio, hud } = this.deps;
     const { jump } = session;
-    const balancing = !jump.airborne && isWheelie(car, slopeAt(car.x));
+    const balancing = !jump.airborne && isWheelie(car, contactSlope(car.x, session.props.bridges));
 
     if (!balancing) {
       jump.wheelieTime = 0;
@@ -432,7 +433,7 @@ export class StuntSystem {
     jump.wheelieTick -= WHEELIE_INTERVAL;
     this.grantCoins(WHEELIE_REWARD);
     const rear = car.wheelWorld[0]!;
-    particles.spawnWheelieSpark(rear.x, heightAt(rear.x));
+    particles.spawnWheelieSpark(rear.x, contactY(rear.x, session.props.bridges));
     audio.coinPickup(session.runCoins);
     hud.showToast(`单轮平衡 +${WHEELIE_REWARD}`, "后轮着地摩擦火花", "low");
   }

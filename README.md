@@ -291,6 +291,7 @@ npm run offline   # 可选：生成 .artifacts/Ridge-Run.html，双击即可离�
 │   ├── physics/
 │   │   ├── maps.ts                    # 地图注册表、永久序号、路况权重和解锁条件
 │   │   ├── parts.ts                   # 战术配件、全车解锁、分车装配与赛区推荐
+│   │   ├── crossings.ts               # 确定性阵风、单向桥面与逐程承重断裂
 │   │   ├── terrain.ts                 # v6 C1 山脊、局部岩顶与独立地形采样
 │   │   ├── trackProps.ts              # 分段确定性布点、碰撞、冷却和每程消耗状态
 │   │   ├── biomes.ts                  # 各图分段调色板、连续混合权重与冰/泥/风口布局

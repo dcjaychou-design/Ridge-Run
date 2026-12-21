@@ -1,4 +1,8 @@
-import { BARRIER_HEIGHT, GATE_RADIUS, PAD_LENGTH, START_X, TERRAIN_SEGMENT_LENGTH } from "../constants";
+import { BARRIER_HEIGHT, GATE_RADIUS, PAD_LENGTH, START_X, TERRAIN_SEGMENT_LENGTH, WIND_PEAK_ACCEL } from "../constants";
+import {
+  bridgeForSegment, bridgeY, gustAt, windZoneForSegment,
+  type Bridge, type BridgeState, type WindZone,
+} from "../physics/crossings";
 import { propsForSegment, type PropState } from "../physics/trackProps";
 import { ceilingAt, heightAt, slopeAt } from "../physics/terrain";
 import type { RenderContext } from "../types";
@@ -91,14 +95,118 @@ export function drawCavern(rc: RenderContext): void {
   ctx.restore();
 }
 
-/** Visible segments share the same immutable layout and spent IDs as the solver. */
-export function drawTrackProps(rc: RenderContext, state: PropState, time: number): void {
+/** Signed gust sets the vane even when decorative motion is disabled. */
+function drawWind(rc: RenderContext, zone: WindZone, time: number, motion: boolean, half: number): void {
   const { ctx, view } = rc;
+  const gust = gustAt(zone, time);
+  const force = Math.min(1, Math.abs(gust) / WIND_PEAK_ACCEL);
+  const direction = Math.sign(gust) || zone.direction;
+  if (Math.abs(zone.sockX - view.x) < half) {
+    ctx.save();
+    ctx.translate(zone.sockX, heightAt(zone.sockX));
+    ctx.fillStyle = "#202635"; ctx.fillRect(-0.08, -3.04, 0.16, 3.2);
+    ctx.fillStyle = "#ffe8bb"; ctx.fillRect(-0.035, -3.02, 0.04, 3);
+    ctx.fillStyle = "#ef472f"; ctx.fillRect(-0.12, -3.16, 0.24, 0.18);
+    ctx.translate(0, -2.7); ctx.scale(direction, 1);
+    const wave = motion ? 0.08 * Math.sin(time * 10 + zone.phase) : 0;
+    const length = 1.1 + force * 1.3;
+    const drop = (u: number) => (1 - force) * u * u * 1.1 + wave * u * Math.sin(5 * u);
+    ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(0.32, -0.35); ctx.lineTo(0.32, 0.35); ctx.closePath();
+    ctx.lineWidth = 0.034; ctx.strokeStyle = "#452d37"; ctx.stroke();
+    for (let i = 0; i < 5; i++) {
+      const a = i / 5, b = a + 0.2;
+      const ha = 0.35 - 0.18 * a, hb = 0.35 - 0.18 * b;
+      ctx.beginPath();
+      ctx.moveTo(0.32 + length * a, drop(a) - ha); ctx.lineTo(0.32 + length * b, drop(b) - hb);
+      ctx.lineTo(0.32 + length * b, drop(b) + hb); ctx.lineTo(0.32 + length * a, drop(a) + ha);
+      ctx.closePath(); ctx.fillStyle = i % 2 ? "#fff3d8" : "#ff382b"; ctx.fill();
+      ctx.strokeStyle = "#601c2977"; ctx.stroke();
+    }
+    ctx.restore();
+  }
+  if (zone.start > view.x + half || zone.end < view.x - half) return;
+  const count = rc.quality?.tier === "lite" ? 7 : rc.quality?.tier === "balanced" ? 14 : 25;
+  // Keep advection monotonic even as the gust weakens late in a long run.
+  const travel = motion ? time * (0.48 + zone.strength / WIND_PEAK_ACCEL * 0.45) : 0;
+  ctx.beginPath();
+  for (let i = 0; i < count; i++) {
+    const seed = zone.index * 37 + i;
+    const phase = (hash(seed) + travel) % 1;
+    const x = zone.start + (direction > 0 ? phase : 1 - phase) * (zone.end - zone.start);
+    if (Math.abs(x - view.x) > half) continue;
+    const y = heightAt(x) - 0.8 - hash(seed + 91) * 7;
+    const dx = direction * (0.48 + 2.7 * force) * (0.45 + hash(seed + 51));
+    ctx.moveTo(x, y); ctx.lineTo(x + dx, y - 0.13 * Math.abs(dx));
+  }
+  ctx.lineWidth = 0.046; ctx.strokeStyle = withAlpha("#e0faff", 0.24 + force * 0.49); ctx.stroke();
+}
+
+/** Deck, hangers and warning stripe all sample the solver's deflected beam. */
+function drawBridge(rc: RenderContext, bridge: Bridge, state: BridgeState): void {
+  const { ctx } = rc;
+  const { start, end, index } = bridge;
+  const active = state.active === index;
+  const broken = state.broken.has(index);
+  const sag = active ? state.sag : 0;
+  const warning = active && state.overload > 0;
+  const lite = rc.quality?.tier === "lite";
+  const spans = Math.ceil((end - start) / (lite ? 1.6 : 0.78));
+  const step = (end - start) / spans;
+  const leftY = bridgeY(bridge, start), rightY = bridgeY(bridge, end);
+  const cable = (u: number) => leftY + (rightY - leftY) * u - 3.3 + 2.38 * 4 * u * (1 - u);
+  ctx.beginPath();
+  for (const x of [start, end]) {
+    const y = bridgeY(bridge, x);
+    ctx.moveTo(x, heightAt(x) + 0.2); ctx.lineTo(x, y - 3.58);
+  }
+  ctx.strokeStyle = "#382b2b"; ctx.lineWidth = 0.31; ctx.stroke();
+  ctx.strokeStyle = "#bb8656"; ctx.lineWidth = 0.17; ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(start, cable(0));
+  for (let i = 1; i <= spans; i++) ctx.lineTo(start + step * i, cable(i / spans));
+  for (let i = 1; i < spans; i += lite ? 2 : 3) {
+    const x = start + step * i;
+    const y = cable(i / spans);
+    ctx.moveTo(x, y); ctx.lineTo(x, broken ? y + 0.3 + hash(i) * 0.7 : bridgeY(bridge, x, sag) + 0.12);
+  }
+  ctx.strokeStyle = "#253239"; ctx.lineWidth = 0.075; ctx.stroke();
+  if (broken) return;
+  ctx.beginPath();
+  for (let i = 0; i < spans; i++) {
+    const x = start + i * step, next = x + step - 0.036;
+    const y = bridgeY(bridge, x, sag), other = bridgeY(bridge, next, sag);
+    ctx.moveTo(x, y); ctx.lineTo(next, other); ctx.lineTo(next, other + 0.25);
+    ctx.lineTo(x, y + 0.25); ctx.closePath();
+  }
+  ctx.fillStyle = warning ? "#ce5327" : "#bb7942"; ctx.fill();
+  ctx.strokeStyle = "#41291e"; ctx.lineWidth = 0.05; ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(start, leftY);
+  for (let i = 1; i <= spans; i++) {
+    const x = start + i * step;
+    ctx.lineTo(x, bridgeY(bridge, x, sag));
+  }
+  ctx.lineWidth = warning ? 0.09 + state.overload * 0.08 : 0.065;
+  ctx.strokeStyle = warning ? "#ff4926" : "#ffdc93"; ctx.stroke();
+}
+
+/** Visible segments share the same immutable layout and spent IDs as the solver. */
+export function drawTrackProps(rc: RenderContext, state: PropState, runTime: number, reducedMotion = false): void {
+  const { ctx, view } = rc;
+  const time = reducedMotion ? 0 : runTime;
   const half = worldSpace(rc) + 3;
   const first = Math.max(0, Math.floor((view.x - half - START_X) / TERRAIN_SEGMENT_LENGTH));
   const last = Math.floor((view.x + half - START_X) / TERRAIN_SEGMENT_LENGTH);
   const lite = rc.quality?.tier === "lite";
+  if (rc.stage.id === "fjord") {
+    // A windsock can be in the preceding segment, 40 m before its zone.
+    for (let i = first; i <= last + 1; i++) {
+      const zone = windZoneForSegment(i);
+      if (zone) drawWind(rc, zone, runTime, !reducedMotion, half);
+    }
+  }
   for (let i = first; i <= last; i++) {
+    const bridge = bridgeForSegment(i);
+    if (bridge) drawBridge(rc, bridge, state.bridges);
     for (const prop of propsForSegment(i)) {
       if (state.spent.has(prop.id) || Math.abs(prop.x - view.x) > half) continue;
       ctx.save();

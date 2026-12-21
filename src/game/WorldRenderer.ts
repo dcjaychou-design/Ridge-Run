@@ -135,7 +135,7 @@ export class WorldRenderer {
     this.terrain.drawVents(rc);
 
     if (state !== "intro") {
-      drawTrackProps(rc, params.props, reducedMotion ? 0 : params.runTime);
+      drawTrackProps(rc, params.props, params.runTime, reducedMotion);
       this.terrain.drawMarkers(rc);
       if (sprintDistance > 0) {
         this.terrain.drawSprintFinish(rc, sprintDistance);
@@ -196,7 +196,7 @@ export class WorldRenderer {
     this.particles.draw(rc, false);
     if (state === "playing" || state === "paused") {
       if (!reducedMotion) this.track.drawWake(rc);
-      this.jumpFx.drawLandingLine(rc, renderCar, jump, vehicle);
+      this.jumpFx.drawLandingLine(rc, renderCar, jump, vehicle, params.props.bridges);
       this.jumpFx.drawMagnetAura(rc, renderCar, jump);
     }
     this.vehicleRenderer.draw(rc, displayedCar, vehicle, params.visual);

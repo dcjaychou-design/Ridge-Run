@@ -294,6 +294,37 @@ test("unsupported, prefixed and partially available Web Audio degrade without in
   await Promise.resolve();
 });
 
+test("fjord wind and gliding retune separate loops; bridge stress is throttled until failure", t => {
+  const { ac, audio } = fixture(t);
+  audio.ensure();
+  const update = (gliding: boolean, wind: number) => {
+    ac.currentTime += 0.1;
+    audio.updateEngine(true, false, 15, false, "glider", { grounded: false, biome: "fjord", gliding, wind });
+  };
+  update(false, 0);
+  const [, , , air, ridge] = ac.sources.filter(s => s.loop);
+  const windLevel = air.output.output.gain.value, ridgeLevel = ridge.output.output.gain.value;
+  const before = ac.sources.length;
+  update(true, -5);
+  assert.ok(air.output.output.gain.value > windLevel);
+  assert.ok(ridge.output.output.gain.value > 2 * ridgeLevel);
+  update(false, 5);
+  assert.equal(air.output.output.gain.value, windLevel);
+  assert.equal(ac.sources.length, before);
+  audio.bridgeCreak(0.65);
+  const creak = ac.sources.length;
+  assert.ok(creak > before);
+  audio.bridgeCreak(1);
+  assert.equal(ac.sources.length, creak);
+  audio.bridgeCreak(1, true);
+  assert.ok(ac.sources.length > creak);
+  const count = ac.sources.length;
+  audio.setBackgrounded(true);
+  audio.bridgeCreak(1, true);
+  assert.equal(ac.sources.length, count);
+  assert.ok(ac.sources.every(s => s.stopAt === ac.currentTime));
+});
+
 test("mine warning echoes use bounded audio-clock voices and respect mute", (t) => {
   const { ac, audio } = fixture(t);
   audio.ensure();

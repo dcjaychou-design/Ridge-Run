@@ -26,7 +26,7 @@ export class TrackRenderer {
     for (const pt of this.wake) pt.strength = 0;
   }
 
-  update(car: CarState, dt: number, rig: VehicleConfig, boost: boolean, braking: boolean): void {
+  update(car: CarState, dt: number, rig: VehicleConfig, boost: boolean, braking: boolean, deckWheels = 0): void {
     this.time += dt;
     const sample = this.wake[this.head]!;
     const c = Math.cos(car.angle), s = Math.sin(car.angle);
@@ -40,7 +40,8 @@ export class TrackRenderer {
     if (car.crashed || Math.abs(car.vx) < 1.2) return;
     for (let i = 0; i < car.wheelWorld.length; i++) {
       const wheel = car.wheelWorld[i]!;
-      if (!car.contact[i] || Math.abs(wheel.x - (this.lastX[i] ?? -Infinity)) < 0.24) continue;
+      // Upper-route tyres leave no tracks in the dirt several metres below.
+      if (!car.contact[i] || (deckWheels & (1 << i)) || Math.abs(wheel.x - (this.lastX[i] ?? -Infinity)) < 0.24) continue;
       this.lastX[i] = wheel.x;
       const mark = { x: wheel.x, y: heightAt(wheel.x), angle: Math.atan(slopeAt(wheel.x)), born: this.time, braking };
       if (this.marks.length < MAX_MARKS) this.marks.push(mark);
