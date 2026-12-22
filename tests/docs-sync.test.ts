@@ -11,6 +11,7 @@ import { MODS, PARTS, TIRES, recommendedParts } from "../src/physics/parts.ts";
 import { ROGUELITE_CARDS } from "../src/roguelite.ts";
 import { TRIALS } from "../src/trials.ts";
 import { LATEST_NOTICE_ID, NOTICES } from "../src/notices.ts";
+import { WORKSHOP_MODIFIERS } from "../src/workshop.ts";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -18,12 +19,13 @@ function readText(relPath: string): string {
   return readFileSync(path.join(ROOT, relPath), "utf8");
 }
 
-test("package.json, index.html, notices.ts, and README.md stay synchronized on the same SemVer release", () => {
+test("package, lock, manifest, home, bulletin and README stay on the same SemVer release", () => {
   const pkg = JSON.parse(readText("package.json")) as { version: string };
   assert.match(pkg.version, /^\d+\.\d+\.\d+$/);
   const lock = JSON.parse(readText("package-lock.json"));
   assert.equal(lock.version, pkg.version);
   assert.equal(lock.packages[""].version, pkg.version);
+  assert.equal(JSON.parse(readText("public/manifest.webmanifest")).version, pkg.version);
   const expectedTag = `v${pkg.version}`;
 
   const html = readText("index.html");
@@ -174,6 +176,19 @@ test("player tables match the garage unlock prices, vehicle specs and official l
     const row = `| ${MAPS[id].name} | ${PARTS[tire].name} | ${PARTS[mod].name} |`;
     assert.ok(lines.includes(row), `Incorrect official kit: ${id}`);
   }
+});
+
+test("workshop guide preserves every numbered flag, challenge format and borrowing boundary", () => {
+  const guide = readText("README.md");
+  for (const { bit, name } of WORKSHOP_MODIFIERS) {
+    assert.ok(guide.includes(`| ${bit} | ${name} |`), `Missing workshop bit ${bit}: ${name}`);
+  }
+  assert.ok(guide.includes("RRQ.w.<mapCode>.<vehCode>.<seed36>.<mut36>.<score>"));
+  assert.ok(guide.includes("所有图车均可临时借用"));
+  assert.ok(guide.includes("不推进悬赏与解锁"));
+  const html = readText("index.html");
+  assert.match(html, /id="workshopBtn"[^>]*aria-controls="workshopOverlay"/);
+  assert.ok(html.includes('<link rel="stylesheet" href="/src/workshop.css">'));
 });
 
 test("v6.2 docs reflect 24 trials, 4 honor liveries, 24 roguelite cards, storm chase and save fields", () => {

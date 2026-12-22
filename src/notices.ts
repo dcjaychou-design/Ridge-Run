@@ -14,13 +14,27 @@ import type { NoticeEntry } from "./types";
 
 export const NOTICES: NoticeEntry[] = [
   {
+    id: "update-v6.3.0",
+    category: "update",
+    version: "v6.3.0",
+    date: "2026-12-22",
+    title: "从火山到月面，奇观工坊开张",
+    summary: "驾驶三款新车穿越火山裂谷和高空月面。想把月球重力带回松林？在奇观工坊选好词条，发张战报请好友来跑。",
+    pinned: true,
+    items: [
+      { tag: "NEW", tone: "new", text: "三车入库：液压车接地点按就能跳，补给车护住货箱每过 500 米领赏，月面车腾空后能用氮气微调落点。" },
+      { tag: "NEW", tone: "new", text: "两座新赛区：在火山裂谷借蒸汽跃起，避开落石红圈。到了高空月面，借低重力连翻，收集晶柱补充氮气。" },
+      { tag: "NEW", tone: "new", text: "奇观工坊：从特别行动进入，临时借用任意图车，从十条词条中任选最多四条。工坊不发金币，也不改生涯纪录。" },
+      { tag: "EVENT", tone: "event", text: "好友应战：扫码重现好友的工坊赛道和词条，或复制完整战书，和最多四名好友的幽灵同屏比里程或冲刺用时。" },
+    ],
+  },
+  {
     id: "update-v6.2.1",
     category: "update",
     version: "v6.2.1",
     date: "2026-12-22",
     title: "限油考核校准与远征体验修复",
     summary: "校准了两关限油驾照考核的初始油量与奖牌门槛，并修复了远征返航里程隔离、低重力落点预测及断桥判定细节。",
-    pinned: true,
     items: [
       { tag: "FIX", tone: "fix", text: "限油校准：调整 C-02 与 S-01 限油考核初始油量与四档奖牌门槛，善用下坡滑行与完美落地回油即可稳冲金银乃至王牌。" },
       { tag: "FIX", tone: "fix", text: "里程隔离：修复驾照考核或补给站远征中途暂停返回首页时误记累计里程的问题，确保常规成长与特别行动严格分开。" },
