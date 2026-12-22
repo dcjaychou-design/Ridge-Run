@@ -59,11 +59,11 @@ import {
   beginBridgeStep, bridgeSlope, bridgeY, contactSlope, deckContact, deckVelocity,
   heightBelow, newBridgeState, stepBridge, windAt, type Bridge, type BridgeState,
 } from "./crossings";
-import { isWheelie } from "./landing";
+import { effectiveGravityScale, isWheelie } from "./landing";
 import { DEFAULT_MUTATORS } from "./mutators";
 import { contactGrip, driveFactor, rollingFactor } from "./parts";
 import { ceilingAt, getWorldMap, heightAt, slopeAt } from "./terrain";
-import { geothermalLiftAt, gravityScale } from "./trackProps";
+import { geothermalLiftAt } from "./trackProps";
 import { seatTrailer, stepTrailer, trailerOnDeck } from "./trailer";
 import { getLiveTuning } from "./tuning";
 
@@ -404,7 +404,7 @@ export class VehiclePhysics {
     let bridgeWheels = 0, bridgeLoad = 0;
     // As with drive bias, read the last settled contact set before overwriting it.
     const wheelieAssist = config.id === "moto" && wasWheelGrounded && isWheelie(car, contactSlope(car.x, bridges));
-    const gravity = tuning.gravity * mut.gravityMult * gravityScale();
+    const gravity = tuning.gravity * effectiveGravityScale(mut);
     let ax = 0;
     let ay = gravity;
     let alpha = 0;
@@ -457,7 +457,7 @@ export class VehiclePhysics {
           bridgeWheels |= 1 << i;
           bridgeLoad += share;
         }
-        const surface = onDeck ? GROUND_SURFACE : surfaceAt(wx, stats.gripFactor);
+        const surface = onDeck && !mut.allIce ? GROUND_SURFACE : surfaceAt(wx, stats.gripFactor, mut.allIce);
         const rollingScale = rollingFactor(surface.kind, config.id, tire) * mut.rollingDragMult;
         const compression = clamp(pen, 0, travelLimit);
         const bump = Math.max(0, pen - travelLimit * 0.55);
@@ -634,7 +634,7 @@ export class VehiclePhysics {
     if (!grounded && mut.airGravityMult !== 1) {
       ay += gravity * (mut.airGravityMult - 1);
     }
-    const wind = windAt(car.x, modifiers.runTime ?? 0) * mut.windMult * (grounded ? WIND_GROUND_WEIGHT : 1);
+    const wind = windAt(car.x, modifiers.runTime ?? 0, mut.headwind) * mut.windMult * (grounded ? WIND_GROUND_WEIGHT : 1);
     ax += wind;
     alpha += wind * WIND_PITCH_FACTOR;
 

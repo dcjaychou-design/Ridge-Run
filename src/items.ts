@@ -66,9 +66,13 @@ export function generateChunkItems(
   // Fuel spawns on evenly spaced even chunks (2, 8, 14...) so it never lands inside
   // odd-chunk coin arcs. Clean, fast driving sustains multi-loop runs while missing
   // a barrel, stalling in mud, or spending a rescue creates real fuel pressure.
-  const disableFuel = mutators?.disableFuelSpawns === true;
+  const disableFuel = mutators?.disableFuelSpawns || mutators?.oneDropFuel;
   const fuelStep = Math.max(4, FUEL_CHUNK_INTERVAL + (mutators?.fuelIntervalOffset ?? 0) * 2);
-  if (!disableFuel && chunk >= 2 && (chunk - 2) % fuelStep === 0) {
+  // Interleave a second even chunk half a cycle (rounded down) after each
+  // barrel. The standard route's existing pickup coordinates stay untouched.
+  const fuelSlot = (chunk - 2) % fuelStep;
+  const extraBarrel = mutators?.doubleFuel && fuelSlot === Math.floor(fuelStep / 4) * 2;
+  if (!disableFuel && chunk >= 2 && (fuelSlot === 0 || extraBarrel)) {
     const x = baseX + 13 + rng() * 17;
     fuelX = x;
     items.push({

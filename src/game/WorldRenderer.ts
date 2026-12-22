@@ -26,6 +26,13 @@ import type {
   ViewState,
 } from "../types";
 import type { ActiveGhostEntry } from "./RunState";
+import { isSprintRecord } from "../workshop";
+
+/** Never darken cached biome palettes in place: the next run may use the same map. */
+export function runPaletteAt(distance: number, polarNight = false) {
+  const palette = biomePaletteAt(distance);
+  return polarNight ? { ...palette, nightFactor: 1 } : palette;
+}
 
 export interface WorldRenderParams {
   ctx: CanvasRenderingContext2D;
@@ -114,7 +121,8 @@ export class WorldRenderer {
     ctx.imageSmoothingQuality = "low";
 
     const stage = stageInfoAt(sceneryDistance);
-    const palette = biomePaletteAt(sceneryDistance);
+    const polarNight = state !== "intro" && params.mutators?.polarNight;
+    const palette = runPaletteAt(sceneryDistance, polarNight);
     const baseContext: RenderContext = {
       ctx,
       width,
@@ -139,6 +147,13 @@ export class WorldRenderer {
     this.terrain.draw(rc);
     this.track.draw(rc);
     this.terrain.drawVents(rc);
+    if (polarNight) {
+      // Tint the landscape before drawing illuminated markers and headlight beams.
+      ctx.save();
+      ctx.fillStyle = "rgba(5, 12, 40, 0.64)";
+      ctx.fillRect(0, 0, width, height);
+      ctx.restore();
+    }
 
     if (state !== "intro") {
       drawTrackProps(rc, params.props, params.runTime, reducedMotion);
@@ -156,7 +171,7 @@ export class WorldRenderer {
     if (state !== "intro" && activeGhosts.length > 0) {
       for (const entry of activeGhosts) {
         const sprintMs =
-          entry.record.mode === "sprint" && entry.record.duration
+          isSprintRecord(entry.record) && entry.record.duration
             ? Math.round(entry.record.duration * 1000)
             : undefined;
         this.vehicleRenderer.drawGhostMarker(
@@ -180,7 +195,7 @@ export class WorldRenderer {
             entry.tag,
             // Only fair races have a known shared build. RR2 poses do not
             // encode a rival's garage or the player's live wing position.
-            entry.record.mode === "standard" ? undefined : {
+            entry.record.mode === "standard" || entry.record.mode === "chase" ? undefined : {
               upgrades: params.visual.upgrades, parts: params.visual.parts,
             },
           );

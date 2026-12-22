@@ -31,6 +31,7 @@ import { isMapEarned, MAP_ORDER, MAPS } from "../physics/maps";
 import { nitroCapacity, recommendedParts } from "../physics/parts";
 import { stageInfoAt } from "../physics/biomes";
 import { getTrial, type TrialDefinition } from "../trials";
+import { isWorkshopConfig, workshopMutators, type WorkshopConfig } from "../workshop";
 import type {
   EquippedParts,
   FrameFxState,
@@ -65,6 +66,7 @@ export interface RunConfig {
   dateKey?: string;
   modeLabel: string;
   trialId?: string;
+  workshop?: WorkshopConfig;
   mutators: RunMutators;
 }
 
@@ -92,6 +94,8 @@ export interface RunSession {
   rescueCount: number;
   cageUsed: boolean;
   careerSettled: boolean;
+  /** Applies to solo and rival events; survives switching menus until the next reset. */
+  workshop: boolean;
   /** Snapshotted at run launch so returning home never settles a mutated/trial run as standard. */
   countCareerDistance: boolean;
   /** Deterministic fractional coin carry for non-integer coinMult pickups (e.g. 1.3x). */
@@ -214,6 +218,7 @@ export function createRunSession(fuelCapacity: number): RunSession {
     rescueCount: 0,
     cageUsed: false,
     careerSettled: false,
+    workshop: false,
     countCareerDistance: true,
     coinFraction: 0,
     gliding: false,
@@ -262,6 +267,7 @@ export function resetRunSession(
   fuelCapacity: number,
   customTuned: boolean,
   activeGhosts: ActiveGhostEntry[],
+  config?: RunConfig,
 ): void {
   session.fuel = fuelCapacity;
   session.runCoins = 0;
@@ -275,7 +281,8 @@ export function resetRunSession(
   session.rescueCount = 0;
   session.cageUsed = false;
   session.careerSettled = false;
-  session.countCareerDistance = true;
+  session.workshop = config?.recordMode === "workshop";
+  session.countCareerDistance = !session.workshop;
   session.coinFraction = 0;
   session.gliding = false;
   session.takeoffAnnounced = false;
@@ -295,8 +302,11 @@ export function resetRunSession(
   session.gatesPassed = 0;
   session.crossedBridges.clear();
   session.trialCrashed = false;
-  session.mutators = createMutators();
-  resetChaseState(session.chase, false);
+  session.mutators = createMutators(config?.mutators);
+  if (session.mutators.startingFuel !== null) {
+    session.fuel = Math.min(fuelCapacity, session.mutators.startingFuel);
+  }
+  resetChaseState(session.chase, session.mutators.stormEnabled);
   session.rogueliteCards = [];
   session.rogueliteMilestone = 0;
   session.draftSlowTimer = 0;
@@ -313,6 +323,9 @@ export function resetRunSession(
   session.runCustomTuned = customTuned;
   session.activeGhosts = activeGhosts;
   resetJumpState(session.jump);
+  if (config && session.mutators.infiniteNitro) {
+    session.jump.nitroTime = nitroCapacity(config.parts.mod, session.mutators);
+  }
   resetFrameFx(session.frameFx);
 }
 
@@ -324,7 +337,7 @@ export function settleCareer(
   finishMs = 0,
   options: { countDistance?: boolean; countSprintFinish?: boolean } = {},
 ): boolean {
-  if (session.careerSettled) return false;
+  if (session.careerSettled || session.workshop) return false;
   session.careerSettled = true;
   const countDistance = options.countDistance ?? session.countCareerDistance;
   if (!countDistance) return false;
@@ -346,7 +359,30 @@ export function resolveRunConfig(
   mode: RunMode,
   rivals?: readonly GhostRecord[],
   trial?: TrialDefinition | null,
+  workshop?: WorkshopConfig,
 ): RunConfig {
+  const rival = mode === "challenge" ? rivals?.[0] : undefined;
+  if (mode === "workshop" || rival?.mode === "workshop") {
+    const rules = rival ?? workshop;
+    if (!isWorkshopConfig(rules)) throw new RangeError("Invalid workshop rules");
+    const { mapId, vehicleId, seed, mutatorMask, workshopSprint } = rules;
+    const ghosts = rival && rivals ? [...rivals] : [];
+    const event = ghosts.length > 1 ? `${ghosts.length}人混战` : rival ? "战书" : "";
+    return {
+      mapId, vehicleId, seed,
+      terrainVersion: CURRENT_TERRAIN_VERSION,
+      upgrades: fairUpgrades(),
+      parts: recommendedParts(mapId),
+      livery: save.equippedLivery[vehicleId] ?? "factory",
+      ghosts,
+      ghostKind: rival ? "rival" : "pb",
+      recordMode: "workshop",
+      sprintDistance: workshopSprint ? SPRINT_DISTANCE : 0,
+      modeLabel: `奇观工坊${event} · ${workshopSprint ? `${SPRINT_DISTANCE}m` : "无尽"} · ${MAPS[mapId].name}`,
+      workshop: { mapId, vehicleId, seed, mutatorMask, workshopSprint },
+      mutators: workshopMutators(mutatorMask),
+    };
+  }
   if (mode === "trial" && trial) {
     return {
       seed: trial.seed,
@@ -395,7 +431,7 @@ export function resolveRunConfig(
       livery: save.equippedLivery[save.selectedVehicle] ?? "factory",
       ghosts: [],
       ghostKind: "pb",
-      recordMode: "standard",
+      recordMode: "chase",
       sprintDistance: 0,
       modeLabel: `暴风雪追击 · ${MAPS[mapId].name}`,
       mutators: createMutators({ stormEnabled: true }),
@@ -473,8 +509,8 @@ export function resolveRunConfig(
       recordMode: primary.mode,
       sprintDistance: sprint ? SPRINT_DISTANCE : 0,
       dateKey: fair ? primary.dateKey : undefined,
-      modeLabel: `战书${packSuffix} · ${MAPS[primary.mapId].name} · #${config.number} · ${fair ? "公平Lv.5" : "自备车辆"} ${targetTag}`,
-      mutators: createMutators(),
+      modeLabel: `${primary.mode === "chase" ? "追击" : ""}战书${packSuffix} · ${MAPS[primary.mapId].name} · #${config.number} · ${fair ? "公平Lv.5" : "自备车辆"} ${targetTag}`,
+      mutators: createMutators({ stormEnabled: primary.mode === "chase" }),
     };
   }
   const mapId = save.selectedMap;
@@ -569,8 +605,10 @@ export function buildHudSnapshot(params: {
   } else if (runMode === "roguelite") {
     const nextDepot = STAGE_LENGTH - (Math.floor(session.distance) % STAGE_LENGTH);
     trialObjective = `词条 ×${session.rogueliteCards.length} · 距补给站 ${nextDepot}m`;
-  } else if (runMode === "chase") {
+  } else if (runConfig.recordMode === "chase") {
     trialObjective = `风暴距车 ${Math.max(0, Math.round(session.chase.gap))}m`;
+  } else if (runConfig.workshop) {
+    trialObjective = session.mutators.oneDropFuel ? "1 滴油 · 完美落地续油" : "工坊 · 不计收益";
   }
   if (params.crates !== undefined) {
     const cargo = `补给箱 ${params.crates}/${CARGO_CRATES}`;
@@ -581,14 +619,14 @@ export function buildHudSnapshot(params: {
       ? save.dailyBest
       : runMode === "roguelite"
         ? save.mapRogueliteBests[runConfig.mapId] ?? 0
-        : runMode === "chase"
+        : runConfig.recordMode === "chase"
           ? save.mapChaseBests[runConfig.mapId] ?? 0
           : runMode === "trial"
             ? runConfig.sprintDistance
             : save.mapBests[runConfig.mapId] ?? 0;
   return {
     distance: session.distance,
-    best,
+    best: runConfig.workshop ? 0 : best,
     coins: save.coins,
     runCoins: session.runCoins,
     fuel: session.fuel,
@@ -600,6 +638,7 @@ export function buildHudSnapshot(params: {
     stageName: stage.name,
     stageAccent: stage.accent,
     nitro: session.jump.nitroTime,
+    infiniteNitro: session.mutators.infiniteNitro,
     nitroCapacity: nitroCapacity(runConfig.parts.mod, session.mutators),
     hopCooldown: runConfig.vehicleId === "hopper" ? params.hopCooldown ?? 0 : undefined,
     magnet: session.jump.magnetTime,

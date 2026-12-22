@@ -1,9 +1,9 @@
-import { PERFECT_FUEL_COMBO } from "../constants";
+import { LUNAR_GRAVITY_SCALE, PERFECT_FUEL_COMBO } from "../constants";
 import { clamp } from "../utils";
 
 /**
  * Unified, clamped physics and rule modifiers shared by License Trials,
- * 500m Roguelite Expeditions, and future v6.3 Workshop presets.
+ * 500m Roguelite Expeditions, and Workshop presets.
  *
  * Every numeric multiplier defaults to 1 (neutral) and is clamped to a safe
  * envelope so stacked cards or custom presets can never trigger NaN, zero/
@@ -92,6 +92,17 @@ export interface RunMutators {
   stormEnabled: boolean;
   /** Multiplier on storm wall base speed. */
   stormSpeedMult: number;
+  /** Use lunar gravity once, even on the moon course. */
+  moonGravity: boolean;
+  giantSlopes: boolean;
+  infiniteNitro: boolean;
+  /** One-point tank; only perfect landings can refill it. */
+  oneDropFuel: boolean;
+  allIce: boolean;
+  headwind: boolean;
+  polarNight: boolean;
+  disableCage: boolean;
+  doubleFuel: boolean;
 }
 
 export const MUTATOR_BOUNDS = {
@@ -171,6 +182,15 @@ export const DEFAULT_MUTATORS: Readonly<RunMutators> = Object.freeze({
   bridgeSafeLoad: false,
   stormEnabled: false,
   stormSpeedMult: 1,
+  moonGravity: false,
+  giantSlopes: false,
+  infiniteNitro: false,
+  oneDropFuel: false,
+  allIce: false,
+  headwind: false,
+  polarNight: false,
+  disableCage: false,
+  doubleFuel: false,
 });
 
 function finiteOr(value: unknown, fallback: number): number {
@@ -233,6 +253,25 @@ export function clampMutators(raw: Partial<RunMutators>): RunMutators {
   out.disableRescue = raw.disableRescue === true;
   out.bridgeSafeLoad = raw.bridgeSafeLoad === true;
   out.stormEnabled = raw.stormEnabled === true;
+  out.moonGravity = raw.moonGravity === true;
+  out.giantSlopes = raw.giantSlopes === true;
+  out.infiniteNitro = raw.infiniteNitro === true;
+  out.oneDropFuel = raw.oneDropFuel === true;
+  out.allIce = raw.allIce === true;
+  out.headwind = raw.headwind === true;
+  out.polarNight = raw.polarNight === true;
+  out.disableCage = raw.disableCage === true;
+  out.doubleFuel = raw.doubleFuel === true;
+
+  // These two fixed presets sit outside the card/tuning envelope. Keep a
+  // second clamp idempotent without widening normal trial/expedition bounds.
+  if (out.moonGravity) out.gravityMult = LUNAR_GRAVITY_SCALE;
+  if (out.oneDropFuel) {
+    out.startingFuel = 1;
+    out.fuelBurnMult = 0.04; // allow a launch and first jump on a single point
+    out.perfectFuelMinCombo = 1;
+    out.disableFuelSpawns = true;
+  }
   return out;
 }
 

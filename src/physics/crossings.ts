@@ -3,7 +3,7 @@ import {
   BRIDGE_SLOW_SPEED, START_X, TERRAIN_SEGMENT_LENGTH, WIND_PEAK_ACCEL, WIND_WARNING_DISTANCE,
 } from "../constants";
 import { clamp, mulberry32, smoothstep, TAU } from "../utils";
-import { getLayoutSeed, getWorldMap, heightAt, onWorldSeedChange, segmentKindAt, slopeAt } from "./terrain";
+import { getLayoutSeed, getWorldMap, getWorldRules, heightAt, onWorldSeedChange, segmentKindAt, slopeAt } from "./terrain";
 
 export interface WindZone {
   index: number;
@@ -26,6 +26,7 @@ export interface Bridge {
 // Cache only immutable spans and weather. A menu preview, a rival, or a cache
 // eviction cannot transfer damage, bend the player's bridge or change a gust.
 const winds = new Map<number, WindZone>();
+const HEADWIND_ACCEL = WIND_PEAK_ACCEL * 1.35;
 const spans = new Map<number, Bridge | null>();
 onWorldSeedChange(() => { winds.clear(); spans.clear(); });
 
@@ -34,7 +35,8 @@ function segmentAt(x: number): number {
 }
 
 export function windZoneForSegment(index: number): WindZone | null {
-  if (getWorldMap() !== "fjord" || index < 1 || index % 2 !== 1) return null;
+  const headwind = getWorldRules().headwind;
+  if ((!headwind && getWorldMap() !== "fjord") || index < 1 || index % 2 !== 1) return null;
   const cached = winds.get(index);
   if (cached) return cached;
   const seed = getLayoutSeed();
@@ -45,6 +47,11 @@ export function windZoneForSegment(index: number): WindZone | null {
     direction: ((index >> 1) ^ seed) & 1 ? -1 : 1,
     strength: WIND_PEAK_ACCEL * (0.8 + 0.2 * random()), phase: TAU * random(),
   };
+  if (headwind) {
+    zone.direction = -1;
+    zone.strength = HEADWIND_ACCEL;
+    zone.phase = 0;
+  }
   if (winds.size >= 64) winds.clear();
   winds.set(index, zone);
   return zone;
@@ -53,11 +60,15 @@ export function windZoneForSegment(index: number): WindZone | null {
 /** Direction is fixed over one pass so a 40 m advance warning stays useful;
  * the strength pulses on the race clock, never the animation/audio clock. */
 export function gustAt(zone: WindZone, runTime: number): number {
-  const wave = 0.75 + 0.18 * Math.sin(1.7 * runTime + zone.phase) + 0.07 * Math.sin(3.3 * runTime + zone.phase);
-  return zone.direction * zone.strength * wave;
+  return zone.direction * zone.strength * gustWave(runTime, zone.phase);
 }
 
-export function windAt(x: number, runTime: number): number {
+function gustWave(runTime: number, phase: number): number {
+  return 0.75 + 0.18 * Math.sin(1.7 * runTime + phase) + 0.07 * Math.sin(3.3 * runTime + phase);
+}
+
+export function windAt(x: number, runTime: number, headwind = getWorldRules().headwind): number {
+  if (headwind) return -HEADWIND_ACCEL * gustWave(runTime, 0);
   const zone = windZoneForSegment(segmentAt(x));
   if (!zone || x <= zone.start || x >= zone.end) return 0;
   return gustAt(zone, runTime) * smoothstep(0, 6, Math.min(x - zone.start, zone.end - x));

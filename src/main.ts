@@ -1,6 +1,5 @@
 import { AudioController } from "./audio/AudioController";
 import {
-  resetChaseState,
   settleChaseBest,
   stepChase,
 } from "./chase";
@@ -75,7 +74,7 @@ import {
   settleCompletedMissions,
 } from "./missions";
 import { MAPS } from "./physics/maps";
-import { createMutators } from "./physics/mutators";
+import type { WorkshopConfig } from "./workshop";
 import { deriveBuildStats, nitroCapacity } from "./physics/parts";
 import {
   compileRogueliteMutators,
@@ -257,6 +256,7 @@ const trialsModal = new TrialsModal(save, audio, (trial) => {
 const actionHall = new ActionHallModal(save, audio, {
   onStartRoguelite: () => startRun("roguelite"),
   onStartChase: () => startRun("chase"),
+  onStartWorkshop: (rules) => startRun("workshop", rules),
   onOpenChallenge: () => challengeController.openChallengeModal(),
 });
 
@@ -280,9 +280,10 @@ function resolveRunConfig(
   mode: RunMode,
   rivals?: readonly GhostRecord[],
   trial?: TrialDefinition | null,
+  workshop?: WorkshopConfig,
 ): RunConfig {
   if (mode === "daily" || mode === "sprint") refreshDailyBoard();
-  return resolveRunConfigFor(save, mode, rivals, trial);
+  return resolveRunConfigFor(save, mode, rivals, trial, workshop);
 }
 
 let runMode: RunMode = "standard";
@@ -586,6 +587,7 @@ function updateHomeModes(): void {
 }
 
 function settleMissions(): void {
+  if (session.workshop) return;
   const nextCompleted = settleCompletedMissions(
     missionTracker,
     save.completedMissions,
@@ -620,10 +622,12 @@ function resetRun(): void {
   if (settleCareer(save, session, 0, { countSprintFinish: false })) {
     persistSave(save, true);
   }
+  settleMissions();
   const config = VEHICLES[runConfig.vehicleId];
   stats = deriveBuildStats(runConfig.upgrades, runConfig.parts);
+  if (runConfig.mutators.oneDropFuel) stats.fuelCapacity = 1;
   syncNitroUi();
-  setWorldSeed(runConfig.seed, runConfig.terrainVersion, runConfig.mapId);
+  setWorldSeed(runConfig.seed, runConfig.terrainVersion, runConfig.mapId, runConfig.mutators);
   freshRoute = true;
   physics.setVehicle(config);
   physics.reset();
@@ -634,25 +638,22 @@ function resetRun(): void {
     stats.fuelCapacity,
     isLiveTuningModified(),
     buildActiveGhosts(runConfig),
+    runConfig,
   );
-  session.countCareerDistance = runMode !== "roguelite" && runMode !== "trial";
-  session.mutators = createMutators(runConfig.mutators);
-  if (session.mutators.startingFuel !== null) {
-    session.fuel = Math.min(stats.fuelCapacity, session.mutators.startingFuel);
-  }
-  resetChaseState(session.chase, session.mutators.stormEnabled);
+  session.countCareerDistance = !session.workshop && runMode !== "roguelite" && runMode !== "trial";
   session.rogueliteSeed = ((Date.now() ^ Math.imul(save.totalDistance + 1, 0x9e3779b1)) >>> 0) || 1;
   hud.syncImpactFrame(session.frameFx);
 
   ghostRecorder.reset({
     mode: runConfig.recordMode,
+    mutatorMask: runConfig.workshop?.mutatorMask,
+    workshopSprint: runConfig.workshop?.workshopSprint,
     seed: runConfig.seed,
     mapId: runConfig.mapId,
     terrainVersion: runConfig.terrainVersion,
     dateKey: runConfig.dateKey,
     vehicleId: runConfig.vehicleId,
   });
-  settleMissions();
 
   worldRenderer.clearTransient();
   session.chunkCursor = ensureChunksAhead(car.x, 0, session.items, session.mutators);
@@ -665,7 +666,7 @@ function resetRun(): void {
   missionBoard.sync(save.missions, true);
 }
 
-function startRun(mode: RunMode = runMode): void {
+function startRun(mode: RunMode = runMode, workshop = runConfig.workshop): void {
   if (mapSelect.isOpen) return;
   if (state === "intro" && mode === "standard" && mapSelect.locked) {
     mapSelect.open();
@@ -685,7 +686,7 @@ function startRun(mode: RunMode = runMode): void {
     return;
   }
   const rival = loadedPack[0];
-  if (mode === "challenge" && rival?.mode === "standard" && !save.unlockedMaps.includes(rival.mapId)) {
+  if (mode === "challenge" && (rival?.mode === "standard" || rival?.mode === "chase") && !save.unlockedMaps.includes(rival.mapId)) {
     mapSelect.open(rival.mapId);
     return;
   }
@@ -693,7 +694,7 @@ function startRun(mode: RunMode = runMode): void {
   if (fromMenu) byId("previewStill").getAnimations?.().forEach(effect => effect.cancel());
   const previousDailyDate = save.dailyDate;
   runMode = mode;
-  runConfig = resolveRunConfig(mode, loadedPack, mode === "trial" ? activeTrial : null);
+  runConfig = resolveRunConfig(mode, loadedPack, mode === "trial" ? activeTrial : null, workshop);
   const dailyRolledOnStart =
     (mode === "daily" || mode === "sprint") &&
     previousDailyDate !== "" &&
@@ -734,6 +735,12 @@ function startRun(mode: RunMode = runMode): void {
       `驾照考核 · ${activeTrial.id} ${activeTrial.name}`,
       `${activeTrial.brief}（单按 R 无延迟重来）`,
     );
+  } else if (runConfig.workshop) {
+    const target = runConfig.ghosts[0];
+    const label = target
+      ? `目标 ${runConfig.workshop.workshopSprint && target.duration ? formatRaceTime(target.duration * 1000) : `${target.distance}m`}`
+      : runConfig.workshop.workshopSprint ? "800m 冲刺" : "无尽";
+    hud.showToast(`奇观工坊 · ${label}`, `#${config.number} ${config.name} · Lv.5 · 不计收益与纪录`);
   } else if (mode === "roguelite") {
     hud.showToast(
       `补给站远征 · ${mapName}`,
@@ -880,7 +887,6 @@ function endRun(reason: RunEndReason): void {
   const isTrialRun = mode === "trial";
   const isRogueliteRun = mode === "roguelite";
   const isChaseRun = mode === "chase";
-  const isSpecialMode = isTrialRun || isRogueliteRun || isChaseRun;
   const isSprintRun = !isTrialRun && runConfig.sprintDistance > 0;
   const finishedTarget = runConfig.sprintDistance > 0 && reason === "finish";
   const finishedSprint = isSprintRun && finishedTarget;
@@ -904,6 +910,7 @@ function endRun(reason: RunEndReason): void {
       ? evaluatePackRanking(
           {
             mode: runConfig.recordMode,
+            workshopSprint: runConfig.workshop?.workshopSprint,
             distance: finalDistance,
             finished: finishedSprint,
             finishMs,
@@ -919,7 +926,10 @@ function endRun(reason: RunEndReason): void {
 
   const beforeMaps = save.unlockedMaps;
   const customRun = session.runCustomTuned || isLiveTuningModified();
-  if (!customRun) {
+  if (!customRun && session.workshop) {
+    // Workshop victories are social only: no progress, rewards or saved ghosts.
+    challengeWin = packStanding?.beatAll ?? false;
+  } else if (!customRun) {
     settleCareer(save, session, finishedSprint ? finishMs : 0, {
       countDistance: !isTrialRun && !isRogueliteRun,
       countSprintFinish: finishedSprint,
@@ -970,7 +980,7 @@ function endRun(reason: RunEndReason): void {
     trialBestMedal = save.trialMedals[trialDef.id] ?? null;
   }
 
-  const canRecordGhost = !customRun && !isSpecialMode && (!isSprintRun || finishedSprint);
+  const canRecordGhost = !customRun && !isTrialRun && !isRogueliteRun && (!isSprintRun || finishedSprint);
   const finishedGhost = canRecordGhost
     ? ghostRecorder.finish(finalDistance, car.x, car.y, car.angle)
     : null;
@@ -995,7 +1005,7 @@ function endRun(reason: RunEndReason): void {
     stunts.grantCoins(endBounty);
     if (challengeWin || finishedSprint) audio.challengeWin();
     else audio.mission();
-  } else if (finishedSprint) {
+  } else if (finishedSprint || challengeWin) {
     audio.challengeWin();
   } else if (unlockedMaps.length > 0 || unlockedLiveries.length > 0) {
     audio.unlock();
@@ -1063,7 +1073,7 @@ function endRun(reason: RunEndReason): void {
       ? save.dailyBest
       : mode === "roguelite"
         ? save.mapRogueliteBests[runConfig.mapId] ?? 0
-        : mode === "chase"
+        : runConfig.recordMode === "chase"
           ? save.mapChaseBests[runConfig.mapId] ?? 0
           : save.mapBests[runConfig.mapId] ?? 0;
   const bountyTotal = session.missionEarnings + session.cargoEarnings + endBounty;
@@ -1074,6 +1084,8 @@ function endRun(reason: RunEndReason): void {
   const summary: RunSummary = {
     mode,
     recordMode: runConfig.recordMode,
+    mutatorMask: runConfig.workshop?.mutatorMask,
+    workshopSprint: runConfig.workshop?.workshopSprint,
     modeLabel: posterModeLabel,
     vehicleId: runConfig.vehicleId,
     distance: finalDistance,
@@ -1114,7 +1126,7 @@ function endRun(reason: RunEndReason): void {
     Boolean(runConfig.dateKey) &&
     runConfig.dateKey !== utcDateKey();
 
-  persistSave(save, true);
+  if (!session.workshop) persistSave(save, true);
 
   input.disarmRestart();
   overSettleTimer = 1.25;
@@ -1127,7 +1139,8 @@ function endRun(reason: RunEndReason): void {
   const result: RunResult = {
     distance: finalDistance,
     coins: session.runCoins,
-    best: resultBest,
+    best: session.workshop ? 0 : resultBest,
+    recordMode: runConfig.recordMode,
     record,
     reason,
     mode,
@@ -1143,7 +1156,7 @@ function endRun(reason: RunEndReason): void {
     maxRescues: 1 + session.mutators.extraRescues,
     rescueDisabled: session.mutators.disableRescue,
     finishMs: finishedTarget ? finishMs : undefined,
-    bestMs: mode === "sprint" ? save.sprintBestMs : save.mapSprintBests[runConfig.mapId],
+    bestMs: session.workshop ? undefined : mode === "sprint" ? save.sprintBestMs : save.mapSprintBests[runConfig.mapId],
     rivalMs: rivalMs > 0 ? rivalMs : undefined,
     sprintDistance: runConfig.sprintDistance > 0 ? runConfig.sprintDistance : undefined,
     sprintRecord,
@@ -1531,7 +1544,7 @@ function simulate(dt: number): void {
     stunts.updateWheelie(dt);
   }
 
-  if (events.crashed && runConfig.parts.mod === "cage" && !session.cageUsed) {
+  if (events.crashed && runConfig.parts.mod === "cage" && !session.cageUsed && !session.mutators.disableCage) {
     respawn("cage");
     respawned = true;
     particles.spawnShockwave(car.x, car.y, "#89d8c8", 4.2);
@@ -1616,7 +1629,7 @@ function simulate(dt: number): void {
 
   if (car.contactCount > 0 && !car.crashed && Math.abs(car.vx) > 2) {
     for (let i = 0; i < car.contact.length; i++) {
-      if (!car.contact[i] || (session.props.bridges.wheels & (1 << i))) continue;
+      if (!car.contact[i] || (!session.mutators.allIce && (session.props.bridges.wheels & (1 << i)))) continue;
       const wheel = car.wheelWorld[i]!;
       const surface = surfaceAt(wheel.x, stats.gripFactor);
       if (surface.kind === "mud" && Math.random() < dt * 20) {
@@ -1667,7 +1680,7 @@ function simulate(dt: number): void {
   }
 
   updateGhost();
-  if (runMode !== "trial" && runMode !== "roguelite") updateMissions(dt);
+  if (!session.workshop && runMode !== "trial" && runMode !== "roguelite") updateMissions(dt);
   stunts.updateItems(dt);
   session.chunkCursor = ensureChunksAhead(
     car.x,
@@ -1688,7 +1701,7 @@ function simulate(dt: number): void {
   const fuelRatio = session.fuel / stats.fuelCapacity;
   if (fuelRatio <= LOW_FUEL_RATIO && !session.lowFuelWarned && !car.crashed) {
     session.lowFuelWarned = true;
-    hud.showToast("燃油告急", "寻找下一个红色油桶", "high");
+    hud.showToast("燃油告急", session.mutators.oneDropFuel ? "完美落地可续油" : "寻找下一个红色油桶", "high");
   }
   if (session.fuel <= 0 && !car.crashed) {
     session.emptyTimer += dt;
@@ -1865,7 +1878,7 @@ function frame(now: number): void {
       ? {
           grounded: car.contactCount > 0,
           braking: input.readBrake() && !physics.isReversing,
-          surface: session.props.bridges.wheels ? "ground" : surfaceAt(car.x, stats.gripFactor).kind,
+          surface: session.props.bridges.wheels && !session.mutators.allIce ? "ground" : surfaceAt(car.x, stats.gripFactor).kind,
           biome: stageInfoAt(session.distance).id,
           gliding: session.gliding,
           thrusting: session.thrusting,
@@ -1916,6 +1929,7 @@ function openGarage(): void {
     state === "over" &&
     (runMode === "daily" ||
       runMode === "sprint" ||
+      session.workshop ||
       (runMode === "challenge" &&
         (runConfig.recordMode === "daily" || runConfig.recordMode === "sprint")));
   const trialLocked = state === "over" && runMode === "trial";

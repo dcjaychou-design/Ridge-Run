@@ -20,7 +20,7 @@ import type {
 } from "../types";
 import { clamp, lerp, mixHex, mulberry32, smoothstep, TAU } from "../utils";
 import { MAP_ORDER, MAPS, SEASONS, themeAtStage } from "./maps";
-import { getLayoutSeed, getWorldMap, heightAt, onWorldSeedChange, segmentKindAt } from "./terrain";
+import { getLayoutSeed, getWorldMap, getWorldRules, heightAt, onWorldSeedChange, segmentKindAt } from "./terrain";
 
 /* Screen-printed alpine sunrise. Warm lit planes sit against cool ink shadows. */
 const ALPINE: BiomePalette = {
@@ -575,6 +575,10 @@ function profileForStage(stage: number): StageProfile {
 
 /** Surface patches visible between two world-X bounds. */
 export function visiblePatches(x0: number, x1: number): SurfacePatch[] {
+  if (getWorldRules().allIce) {
+    // Keep the frost pattern anchored in world space as the camera moves.
+    return [{ kind: "ice", start: Math.floor(x0) - 1, end: Math.ceil(x1) + 1, stage: 0 }];
+  }
   const first = Math.max(0, Math.floor((x0 - START_X) / STAGE_LENGTH));
   const last = Math.max(0, Math.floor((x1 - START_X) / STAGE_LENGTH));
   const out: SurfacePatch[] = [];
@@ -607,7 +611,11 @@ export const GROUND_SURFACE: SurfaceState = {
 };
 
 /** Grip / drag at a world X, with tyre upgrades clawing back up to 55%. */
-export function surfaceAt(x: number, gripFactor: number): SurfaceState {
+export function surfaceAt(x: number, gripFactor: number, allIce = getWorldRules().allIce): SurfaceState {
+  if (allIce) {
+    const offset = clamp((gripFactor - 1) / 0.9, 0, 1) * TIRE_PENALTY_OFFSET;
+    return { kind: "ice", grip: ICE_GRIP + (1 - ICE_GRIP) * offset, rollingResistance: 0, dragMultiplier: 0.38 };
+  }
   const d = x - START_X;
   if (d < 0) return GROUND_SURFACE;
   const stage = Math.floor(d / STAGE_LENGTH);

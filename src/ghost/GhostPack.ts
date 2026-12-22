@@ -5,6 +5,7 @@ import {
   RIVAL_GHOST_COLORS,
 } from "../constants";
 import type { GhostMode, GhostRecord } from "../types";
+import { isSprintRecord } from "../workshop";
 import { decodeChallengeCode, encodeChallengeCode, ghostTerrainVersion } from "./GhostSystem";
 
 export function rivalColorAt(index: number): string {
@@ -39,13 +40,15 @@ export function extractAllChallengeCodes(input: string): string[] {
   return tokens;
 }
 
-/** Two rivals can race in the same pack only when they share map, mode, seed, and terrain. */
+/** Different vehicles may race together, but the route and scoring rules must match. */
 export function isPackCompatible(base: GhostRecord, candidate: GhostRecord): boolean {
   return (
     base.mapId === candidate.mapId &&
     base.mode === candidate.mode &&
     base.seed === candidate.seed &&
     base.dateKey === candidate.dateKey &&
+    (base.mutatorMask ?? 0) === (candidate.mutatorMask ?? 0) &&
+    isSprintRecord(base) === isSprintRecord(candidate) &&
     ghostTerrainVersion(base) === ghostTerrainVersion(candidate)
   );
 }
@@ -147,6 +150,7 @@ export interface PackStanding {
 export function evaluatePackRanking(
   player: {
     mode: GhostMode;
+    workshopSprint?: boolean;
     distance: number;
     finished: boolean;
     finishMs: number;
@@ -169,7 +173,7 @@ export function evaluatePackRanking(
   let leaderDistance = 0;
   let leaderMs = 0;
 
-  if (player.mode === "sprint") {
+  if (isSprintRecord(player)) {
     for (const rival of rivals) {
       const rMs = Math.round((rival.duration ?? 0) * 1000);
       if (rMs > 0 && (leaderMs === 0 || rMs < leaderMs)) leaderMs = rMs;
@@ -182,10 +186,11 @@ export function evaluatePackRanking(
       }
     }
   } else {
+    const metres = Math.floor(player.distance);
     for (const rival of rivals) {
       leaderDistance = Math.max(leaderDistance, rival.distance);
-      if (player.distance > rival.distance) beatenCount++;
-      else if (rival.distance > player.distance) aheadOfPlayer++;
+      if (metres > rival.distance) beatenCount++;
+      else if (rival.distance > metres) aheadOfPlayer++;
     }
   }
 

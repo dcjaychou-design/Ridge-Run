@@ -174,9 +174,8 @@ export class Overlays {
 
   showResult(result: RunResult): void {
     const isTrial = result.mode === "trial";
-    const isSprint =
-      result.mode === "sprint" ||
-      (result.mode === "challenge" && (result.sprintDistance ?? 0) > 0);
+    const workshop = result.recordMode === "workshop" || result.mode === "workshop";
+    const isSprint = !isTrial && (result.mode === "sprint" || (result.sprintDistance ?? 0) > 0);
     const sprintTarget = result.sprintDistance ?? 800;
 
     if (this.nextTrialBtn) {
@@ -210,7 +209,13 @@ export class Overlays {
         ? formatRaceTime(result.finishMs)
         : `${result.distance}<small>m</small>`;
     this.resultCoins.textContent = String(result.coins);
-    if (isTrial) {
+    if (workshop && result.mode !== "challenge") {
+      this.resultBestLabel.textContent = "奇观工坊";
+      this.resultBest.textContent = "不计榜";
+    } else if (workshop && !isSprint) {
+      this.resultBestLabel.textContent = "领跑距离";
+      this.resultBest.innerHTML = `${result.rivalDistance}<small>m</small>`;
+    } else if (isTrial) {
       this.resultBestLabel.textContent = "本关最佳";
       this.resultBest.textContent = result.trialBestMedal ? MEDAL_META[result.trialBestMedal].label : "未获牌";
     } else if (isSprint) {
@@ -235,7 +240,7 @@ export class Overlays {
           ? "今日最佳"
           : result.mode === "roguelite"
             ? "远征最佳"
-            : result.mode === "chase"
+            : result.mode === "chase" || result.recordMode === "chase"
               ? "追击最佳"
               : "本图最佳";
     }
@@ -261,7 +266,7 @@ export class Overlays {
       result.packTotal && result.packTotal > 2 && result.packRank
         ? ` · 混战第 ${result.packRank}/${result.packTotal} 名`
         : "";
-    this.resultRunStatus.textContent = `${cause} · ${rescue}${packSuffix}`;
+    this.resultRunStatus.textContent = `${workshop ? "工坊 · 不计收益 · " : ""}${cause} · ${rescue}${packSuffix}`;
 
     const achieved =
       result.mode !== "standard" &&
@@ -313,6 +318,9 @@ export class Overlays {
         this.overTitle.textContent = "考核未通过";
         this.overCopy.textContent = `${result.trialFailNote || "未达成铜牌条件"}。单按 R 立即重开本关。`;
       }
+    } else if (result.mode === "workshop") {
+      this.overTitle.textContent = isSprint ? result.reason === "finish" ? "工坊冲刺完赛" : "工坊冲刺未完赛" : "奇观工坊";
+      this.overCopy.textContent = "工坊不发放奖励，也不改变纪录。再来一次将沿用本程车型、种子和词条。";
     } else if (result.mode === "roguelite") {
       this.overTitle.textContent = result.record ? "远征新纪录" : "远征结束";
       const cards = result.rogueliteCardNames ?? [];

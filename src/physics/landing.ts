@@ -7,6 +7,12 @@ import { heightAt, slopeAt } from "./terrain";
 import { gravityScale } from "./trackProps";
 import { getLiveTuning } from "./tuning";
 
+/** Workshop moon gravity replaces the map scale; the two never compound. */
+export function effectiveGravityScale(mutators?: Readonly<RunMutators>): number {
+  const mapScale = mutators?.moonGravity ? 1 : gravityScale();
+  return (mutators?.gravityMult ?? 1) * mapScale;
+}
+
 export function pitchError(angle: number, target: number): number {
   return Math.atan2(Math.sin(angle - target), Math.cos(angle - target));
 }
@@ -28,12 +34,9 @@ export function landingCue(
   bridges?: BridgeState,
   mutators?: Readonly<RunMutators>,
 ) {
-  const scale = gravityScale() *
-    (mutators?.gravityMult ?? 1) *
-    (mutators?.airGravityMult ?? 1);
+  const scale = effectiveGravityScale(mutators) * (mutators?.airGravityMult ?? 1);
   const gravity = getLiveTuning().gravity * scale;
-  // Travel is compression *after* first contact, including on the rover.
-  // Keep the neutral wheel reach and extend the horizon for low-gravity arcs.
+  // Keep the warning horizon long enough for lunar and workshop jumps.
   const samples = Math.min(78, Math.ceil(26 / Math.min(1, Math.sqrt(scale))));
   const bottom = (t: number) => car.y + car.vy * t + gravity * t * t / 2 + rideHeight;
   let previous = 0;

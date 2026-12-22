@@ -90,7 +90,7 @@ export class StuntSystem {
   }
 
   grantCoins(amount: number): void {
-    if (amount <= 0) return;
+    if (amount <= 0 || this.deps.session.workshop) return;
     const { save, session, hud } = this.deps;
     session.runCoins += amount;
     save.coins += amount;
@@ -121,7 +121,8 @@ export class StuntSystem {
       particles.spawnShockwave(x, y, jump.flashColor, 4.6);
       particles.spawnShockwave(x, y, "#ffe6a4", 2.9);
       audio.aerialGate();
-      hud.showToast(`高空穿环 +${gateReward}`, `氮气充能 · ${jump.nitroTime.toFixed(1)}s`, "low");
+      hud.showToast(session.workshop ? "高空穿环" : `高空穿环 +${gateReward}`,
+        mut.infiniteNitro ? "无限氮气" : `氮气充能 · ${jump.nitroTime.toFixed(1)}s`, "low");
     } else if (prop.kind === "pad") {
       particles.spawnShockwave(x, y, "#92f6ed", 2.8);
       audio.boostPad();
@@ -141,12 +142,12 @@ export class StuntSystem {
       particles.spawnPickup(x, y, "#b0eeff");
       particles.spawnShockwave(x, y, "#a5edff", 3.2);
       audio.crystal();
-      hud.showToast("晶柱充能", `氮气储备 · ${jump.nitroTime.toFixed(1)}s`, "low");
+      hud.showToast("晶柱充能", mut.infiniteNitro ? "无限氮气" : `氮气储备 · ${jump.nitroTime.toFixed(1)}s`, "low");
     } else {
       const reward = Math.max(1, Math.round(BARRIER_COINS * mut.coinMult));
       this.grantCoins(reward);
       particles.spawnDebris(x, y - 0.6, prop.material === "ice" ? "#a5ebff" : "#efa763");
-      particles.spawnCoinReward(x, y - 1, reward);
+      if (!session.workshop) particles.spawnCoinReward(x, y - 1, reward);
       addShake(0.15);
       audio.breakBarrier(prop.material === "ice");
     }
@@ -159,7 +160,7 @@ export class StuntSystem {
     session.lastStageGlobal = stage.globalStage;
     const title = stage.cycle > 0 ? `第 ${stage.cycle + 1} 周目 · ${stage.name}` : `进入赛段 · ${stage.name}`;
     let detail = stage.cycle > 0 ? `${stage.hint} · 地势起伏加剧` : stage.hint;
-    if (car.trailer?.crates && !car.crashed) {
+    if (car.trailer?.crates && !car.crashed && !session.workshop) {
       const { coins, fuel, multiplier } = cargoDelivery(car.trailer.crates);
       const before = session.fuel;
       this.refuel(fuel, getStats().fuelCapacity);
@@ -367,6 +368,10 @@ export class StuntSystem {
           );
           recovered += nextFuel - session.fuel;
           session.fuel = nextFuel;
+          if (mut.oneDropFuel) {
+            session.emptyTimer = session.emptySlowTimer = 0;
+            session.emptyWarned = false;
+          }
           if (session.fuel / stats.fuelCapacity > LOW_FUEL_RATIO) {
             session.lowFuelWarned = false;
           }
@@ -390,7 +395,7 @@ export class StuntSystem {
     }
 
     jump.flashColor = flashColor;
-    jump.calloutReward = reward;
+    jump.calloutReward = session.workshop ? 0 : reward;
     this.setFrameFx(
       "impact",
       tier,
@@ -410,12 +415,16 @@ export class StuntSystem {
     audio.landing(tier, impactSpeed);
 
     if (reward > 0) {
-      this.grantCoins(reward);
-      particles.spawnCoinReward(car.x, car.y - 0.7, Math.min(20, reward));
-      audio.coinPickup(session.runCoins);
-      const bonus = [`+${reward} 金币`];
-      if (perfectLanded || flips) bonus.push("氮气充能");
-      if (recovered >= 0.05) bonus.push(`燃油 +${Number(recovered.toFixed(1))}`);
+      const bonus: string[] = [];
+      if (!session.workshop) {
+        this.grantCoins(reward);
+        particles.spawnCoinReward(car.x, car.y - 0.7, Math.min(20, reward));
+        audio.coinPickup(session.runCoins);
+        bonus.push(`+${reward} 金币`);
+      }
+      if ((perfectLanded || flips) && !mut.infiniteNitro) bonus.push("氮气充能");
+      if (perfectLanded && mut.oneDropFuel) bonus.push("燃油续满");
+      else if (recovered >= 0.05) bonus.push(`燃油 +${Number(recovered.toFixed(1))}`);
       jump.stuntSubtitle = bonus.join("  ·  ");
     }
 
@@ -432,28 +441,30 @@ export class StuntSystem {
     const { jump } = session;
     item.alive = false;
     if (item.type === "coin") {
+      if (session.workshop) {
+        particles.spawnPickup(item.x, item.y, "#f4c76d");
+        return;
+      }
       let value = 1;
       if (mut.coinMult !== 1) {
         const exact = mut.coinMult + session.coinFraction;
         value = Math.max(1, Math.floor(exact + 1e-9));
         session.coinFraction = Math.max(0, exact - value);
       }
-      session.runCoins += value;
+      this.grantCoins(value);
       session.coinsCollected++;
-      save.coins += value;
       if (mut.magnetCoinNitro > 0 && (jump.magnetTime > 0 || mut.passiveMagnetRadius > 0)) {
         jump.nitroTime = Math.min(
           nitroCapacity(stats.parts.mod, mut),
           jump.nitroTime + mut.magnetCoinNitro,
         );
       }
-      persistSave(save);
       audio.coinPickup(session.runCoins);
       particles.spawnPickup(item.x, item.y, "#f4c76d");
-      hud.bumpCoins();
       return;
     }
     if (item.type === "fuel") {
+      if (mut.oneDropFuel) return;
       const before = session.fuel;
       const amount = Math.max(10, FUEL_PICKUP_AMOUNT + mut.fuelPickupBonus);
       this.refuel(amount, stats.fuelCapacity);
@@ -475,7 +486,7 @@ export class StuntSystem {
       addShake(0.18);
       const hint = this.deps.getVehicleId() === "lunar" ? "空中按住推进键微调落点"
         : save.autoNitroAssist ? "接地踩油门自动释放" : "接地时按住油门和主动键";
-      hud.showToast("涡轮充能", `${hint} · ${jump.nitroTime.toFixed(1)}s`);
+      hud.showToast(mut.infiniteNitro ? "无限氮气" : "涡轮充能", mut.infiniteNitro ? hint : `${hint} · ${jump.nitroTime.toFixed(1)}s`);
       return;
     }
     jump.magnetTime = Math.min(
@@ -527,7 +538,7 @@ export class StuntSystem {
     this.grantCoins(WHEELIE_REWARD);
     const rear = car.wheelWorld[0]!;
     particles.spawnWheelieSpark(rear.x, contactY(rear.x, session.props.bridges));
-    audio.coinPickup(session.runCoins);
-    hud.showToast(`单轮平衡 +${WHEELIE_REWARD}`, "后轮着地摩擦火花", "low");
+    if (!session.workshop) audio.coinPickup(session.runCoins);
+    hud.showToast(session.workshop ? "单轮平衡" : `单轮平衡 +${WHEELIE_REWARD}`, "后轮着地摩擦火花", "low");
   }
 }

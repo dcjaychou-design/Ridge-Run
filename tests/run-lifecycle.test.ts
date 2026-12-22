@@ -812,6 +812,10 @@ test("game entry coalesces end and restart frames, keeps UTC entry dates and rou
       assert.deepEqual(afterChase.mapBests, beforeChase.mapBests);
       assert.equal(afterChase.best, beforeChase.best);
       assert.equal(afterChase.sprintFinishes, beforeChase.sprintFinishes);
+      h.node("homeBtn").click();
+      await t.test("workshop launch, restart, home, rival wins and DNFs leave progress untouched", async () => {
+        await checkWorkshopLifecycle(h);
+      });
 
       // Borrowed skills must remain available with automatic ground ignition.
       h.node("homeBtn").click();
@@ -1023,3 +1027,86 @@ test("poster generator forwards run visual builds and honor livery to hero vehic
   });
   assert.deepEqual(rendered, visual);
 });
+
+async function checkWorkshopLifecycle(h: ReturnType<typeof browserFixture>) {
+  const { encodeTargetChallengeCode } = await import("../src/ghost/GhostSystem.ts");
+  const { getWorldSeed, getWorldRules } = await import("../src/physics/terrain.ts");
+  let crash = false;
+  let rig = "";
+  const previous = VehiclePhysics.prototype.solve;
+  VehiclePhysics.prototype.solve = function (dt) {
+    rig = this.vehicle.id;
+    if (!this.car.crashed) this.car.x += 40 * dt;
+    this.car.y = -9;
+    this.car.vx = 40;
+    const crashed = crash && this.forceCrash();
+    return { nitroActive: false, gliding: false, wheelieAssist: false,
+      wasGrounded: false, grounded: false, wasWheelGrounded: false, wheelGrounded: false,
+      bodyContact: false, crashed, impacts: [] };
+  };
+  try {
+    // Force a settings write to observe any leaked in-memory changes, even when the
+    // workshop itself deliberately bypasses progress persistence.
+    const progress = () => {
+      h.node("settingsNitroBtn").click();
+      h.node("settingsNitroBtn").click();
+      return h.save();
+    };
+    const baseline = progress();
+    const drive = (frames: number) => { for (let i = 0; i < frames; i++) h.tick(50); };
+    const home = () => { h.node("pauseBtn").click(); h.node("pauseHomeBtn").click(); };
+    h.node("actionHallBtn").click();
+    h.node("workshopBtn").click();
+    h.node("workshopMap").value = "trestle";
+    h.node("workshopVehicle").value = "cargo";
+    h.node("workshopRule").value = "sprint";
+    h.node("workshopSeed").value = "9191";
+    for (const bit of [1, 2, 4, 8]) h.node("workshopGrid").children[bit]!.click();
+    h.node("workshopForm").dispatch("submit");
+    drive(270);
+    assert.equal(rig, "cargo");
+    assert.equal(getWorldMap(), "trestle");
+    assert.equal(getWorldSeed(), 9191);
+    assert.equal(getWorldRules().allIce, true);
+    assert.equal(h.node("nitroTime").textContent, "∞");
+    assert.match(h.node("modeChip").textContent, /奇观工坊/);
+    h.node("pauseBtn").click();
+    h.node("pauseRestartBtn").click();
+    assert.equal(getWorldSeed(), 9191);
+    drive(170);
+    home();
+    assert.equal(getWorldSeed(), 0);
+    assert.equal(getWorldMap(), baseline.selectedMap);
+    assert.equal(getWorldRules().allIce, false);
+    assert.deepEqual(progress(), baseline);
+    const target = encodeTargetChallengeCode({ mode: "workshop", mapId: "trestle", vehicleId: "cargo",
+      workshopSprint: true, mutatorMask: 1 << 8, seed: 9191, distance: 800, duration: 45 });
+    assert.match(target, /^RRQ\.w\./);
+    h.location.hash = "#challenge=" + target;
+    h.window.dispatch("hashchange");
+    h.node("challengeStartBtn").click();
+    drive(450);
+    assert.match(h.node("overTitle").textContent, /挑战成功/);
+    assert.equal(h.node("resultCoins").textContent, "0");
+    assert.equal(h.node("resultBounty").textContent, "+0");
+    const code = h.node("posterCodeOutput").value;
+    assert.match(code, /^RR2\./);
+    const run = decodeChallengeCode(code)!;
+    assert.equal(run.mode, "workshop");
+    assert.equal(run.workshopSprint, true);
+    assert.equal(run.mutatorMask, 1 << 8);
+    assert.equal(run.vehicleId, "cargo");
+    assert.equal(run.seed, 9191);
+    assert.deepEqual(progress(), baseline);
+    h.node("againBtn").click();
+    crash = true;
+    drive(40);
+    assert.match(h.node("overTitle").textContent, /未完赛/);
+    assert.equal(h.node("copyChallengeBtn").disabled, true);
+    assert.equal(h.node("posterCodeOutput").value, "");
+    h.node("homeBtn").click();
+    assert.deepEqual(progress(), baseline);
+  } finally {
+    VehiclePhysics.prototype.solve = previous;
+  }
+}

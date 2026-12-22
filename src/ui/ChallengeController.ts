@@ -1,5 +1,5 @@
 import type { AudioController } from "../audio/AudioController";
-import { MAX_RIVAL_GHOSTS, SPRINT_DISTANCE, VEHICLES } from "../constants";
+import { DAILY_FAIR_LEVEL, MAX_RIVAL_GHOSTS, SPRINT_DISTANCE, VEHICLES } from "../constants";
 import { MAPS } from "../physics/maps";
 import { dailyMapFor, dailySeedFor, dailyVehicleFor, seedHex, sprintSeedFor, utcDateKey } from "../daily";
 import {
@@ -17,6 +17,7 @@ import {
 } from "../ghost/GhostSystem";
 import type { GameSave, GhostMode, GhostRecord, MapId, RunMode, TerrainVersion, VehicleId } from "../types";
 import { formatRaceTime } from "../utils";
+import { isSprintRecord, workshopLabels } from "../workshop";
 import { byId } from "./dom";
 import type { HudController } from "./HudController";
 import type { Overlays } from "./Overlays";
@@ -27,6 +28,8 @@ export interface RunSummary {
   mapId: MapId;
   mode: RunMode;
   recordMode: GhostMode;
+  mutatorMask?: number;
+  workshopSprint?: boolean;
   modeLabel: string;
   vehicleId: VehicleId;
   distance: number;
@@ -103,7 +106,7 @@ function fallbackCopy(text: string): boolean {
 }
 
 function rivalTargetLabel(record: GhostRecord): string {
-  if (record.mode === "sprint" && record.duration) {
+  if (isSprintRecord(record) && record.duration) {
     return formatRaceTime(record.duration * 1000);
   }
   return `${record.distance}m`;
@@ -255,16 +258,20 @@ export class ChallengeController {
     const primary = this.loadedPack[0];
     if (primary) {
       const count = this.loadedPack.length;
-      const sprint = primary.mode === "sprint";
+      const sprint = isSprintRecord(primary);
       const daily = primary.mode === "daily";
-      const fair = daily || sprint;
+      const workshop = primary.mode === "workshop";
+      const fair = daily || sprint || workshop;
       const locked = !fair && !save.unlockedMaps.includes(primary.mapId);
       byId("challengeStartBtn").textContent = locked ? "解锁赛道" : "应战发车";
-      const ruleVehicle = fair
-        ? dailyVehicleFor(primary.seed, primary.dateKey)
-        : primary.vehicleId;
-      const config = VEHICLES[ruleVehicle];
-      const modeName = sprint ? "800m冲刺" : daily ? "每日" : "常规";
+      const config = VEHICLES[primary.vehicleId];
+      const modeName = workshop ? `奇观工坊 · ${sprint ? `${SPRINT_DISTANCE}m冲刺` : "无尽"}`
+        : sprint ? `${SPRINT_DISTANCE}m冲刺` : daily ? "每日" : primary.mode === "chase" ? "追击" : "常规";
+      const loan = `#${config.number} ${config.name} · Lv.${DAILY_FAIR_LEVEL}`;
+      const rules = workshop
+        ? `借用 ${loan} · 种子 ${primary.seed} · ${workshopLabels(primary.mutatorMask!).join("、") || "无词条"}`
+        : fair ? `官方同车 ${loan} 公平 · SEED ${seedHex(primary.seed)}`
+        : `同地形自备车库 · ${count > 1 ? `${count} 名对手` : `对手 #${config.number} ${config.name}`} · SEED ${seedHex(primary.seed)}`;
       this.challengeBanner.hidden = false;
       if (count > 1) {
         let leadLabel = "";
@@ -278,20 +285,17 @@ export class ChallengeController {
           leadLabel = `领跑 ${farthest}m`;
         }
         this.challengeBannerTarget.textContent = `${MAPS[primary.mapId].name} · ${count} 人混战 · ${leadLabel}`;
-        this.challengeBannerMeta.textContent = fair
-          ? `${modeName}战书团 · 官方同车 #${config.number} ${config.name} · Lv.5 公平 · SEED ${seedHex(primary.seed)}`
-          : `常规战书团 · 同地形自备车库 · ${count} 名幽灵同屏 · SEED ${seedHex(primary.seed)}`;
+        this.challengeBannerMeta.textContent = `${modeName}战书团 · ${rules}`;
         this.challengeBtnMeta.textContent = `已载入 ${count} 名${modeName}对手 · ${leadLabel}`;
       } else {
         const targetOnly = Boolean(primary.targetOnly || primary.frames.length < 3);
         const kindTag = targetOnly ? "扫码目标" : "幽灵战书";
         const targetStr = rivalTargetLabel(primary);
         this.challengeBannerTarget.textContent = `${MAPS[primary.mapId].name} · 目标 ${targetStr}`;
-        this.challengeBannerMeta.textContent = fair
-          ? `${modeName}${kindTag} · 官方同车 #${config.number} ${config.name} · Lv.5 公平 · SEED ${seedHex(primary.seed)}`
-          : `常规${kindTag} · 同地形自备车库 · 对手 #${config.number} ${config.name} · SEED ${seedHex(primary.seed)}`;
+        this.challengeBannerMeta.textContent = `${modeName}${kindTag} · ${rules}`;
         this.challengeBtnMeta.textContent = `已载入${modeName}${kindTag} · 目标 ${targetStr}`;
       }
+      this.challengeBannerMeta.title = this.challengeBannerMeta.textContent;
     } else {
       this.challengeBanner.hidden = true;
       this.challengeBtnMeta.textContent = "粘贴战书码 / 最多 4 人同屏混战";
@@ -336,7 +340,7 @@ export class ChallengeController {
       this.challengeStatus.dataset.tone = "error";
       if (merged.mismatched > 0) {
         this.challengeStatus.textContent =
-          "该战书与队列内对手的赛道或模式不同，无法同屏混战；请点「载入战书」替换队列。";
+          "地图、种子、模式和词条必须一致才能混战。请点「载入战书」替换队列。";
       } else if (merged.droppedFull > 0) {
         this.challengeStatus.textContent = `混战队列已满（最多 ${MAX_RIVAL_GHOSTS} 名好友幽灵）。`;
       } else {
@@ -350,7 +354,7 @@ export class ChallengeController {
     const count = merged.pack.length;
     const note =
       merged.mismatched > 0
-        ? `（已跳过 ${merged.mismatched} 条不同赛道战书）`
+        ? `（已跳过 ${merged.mismatched} 条赛道或规则不同的战书）`
         : merged.droppedFull > 0
           ? `（已达 ${MAX_RIVAL_GHOSTS} 人上限）`
           : "";
@@ -360,7 +364,7 @@ export class ChallengeController {
     if (!append) {
       overlays.hideChallenge();
       const first = merged.pack[0]!;
-      if (first.mode === "standard" && !this.deps.save.unlockedMaps.includes(first.mapId)) {
+      if ((first.mode === "standard" || first.mode === "chase") && !this.deps.save.unlockedMaps.includes(first.mapId)) {
         hud.showToast("战书已加载", `需先解锁${MAPS[first.mapId].name}，队列已保留`);
         return;
       }
@@ -448,6 +452,9 @@ export class ChallengeController {
       const qrCode = summary.challengeCode && encodeTargetChallengeCode({
         mapId: summary.mapId,
         mode: summary.recordMode,
+        seed: summary.seed,
+        mutatorMask: summary.mutatorMask,
+        workshopSprint: summary.workshopSprint,
         vehicleId: summary.vehicleId,
         distance: summary.distance,
         dateKey: summary.dateKey,
@@ -464,6 +471,8 @@ export class ChallengeController {
         vehicleId: summary.vehicleId,
         distance: summary.distance,
         mode: summary.mode,
+        mutatorMask: summary.recordMode === "workshop" ? summary.mutatorMask : undefined,
+        workshopSprint: summary.workshopSprint,
         modeLabel: summary.modeLabel,
         seed: summary.seed,
         terrainVersion: summary.terrainVersion,
@@ -502,7 +511,7 @@ export class ChallengeController {
     try {
       this.posterGenerator.download(this.summary.distance);
       hud.showToast(
-        "战报海报已保存（含扫码二维码）",
+        "战报海报已保存",
         `ridge-run-${this.summary.distance}m.png`,
       );
     } catch (_) {
@@ -538,7 +547,10 @@ export class ChallengeController {
       const text = document.createElement("span");
       text.className = "pack-meta";
       const targetOnly = record.targetOnly || record.frames.length < 3;
-      text.textContent = `${tag} · ${MAPS[record.mapId].name} · #${vehicle.number} ${vehicle.name} · ${rivalTargetLabel(record)}${targetOnly ? " (目标)" : ""}`;
+      const rules = record.mode === "workshop"
+        ? ` · 工坊${record.workshopSprint ? "冲刺" : "无尽"} · ${record.seed} · ${workshopLabels(record.mutatorMask!).join("、") || "无词条"}`
+        : record.mode === "chase" ? " · 追击" : "";
+      text.textContent = `${tag} · ${MAPS[record.mapId].name} · #${vehicle.number} ${vehicle.name} · ${rivalTargetLabel(record)}${targetOnly ? " (目标)" : ""}${rules}`;
       const removeBtn = document.createElement("button");
       removeBtn.type = "button";
       removeBtn.className = "pack-remove";

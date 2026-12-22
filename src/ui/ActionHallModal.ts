@@ -2,18 +2,21 @@ import type { AudioController } from "../audio/AudioController";
 import { stormThemeFor } from "../chase";
 import { MAPS, themeAtStage } from "../physics/maps";
 import type { GameSave } from "../types";
+import { MAX_WORKSHOP_MUTATORS, WORKSHOP_MODIFIERS, type WorkshopConfig } from "../workshop";
 import { byId } from "./dom";
 import { closeOverlay, isOverlayOpen, openOverlay } from "./Overlays";
+import { WorkshopModal } from "./WorkshopModal";
 
 export interface ActionHallCallbacks {
   onStartRoguelite: () => void;
   onStartChase: () => void;
+  onStartWorkshop: (config: WorkshopConfig) => void;
   onOpenChallenge: () => void;
 }
 
 /**
  * Secondary drawer grouping special operations (500m Roguelite Expedition,
- * Storm Chase, and Rival/Pack Challenge queue) so the home ridge stays uncluttered.
+ * Storm Chase, Workshop, and Rival/Pack Challenge queue).
  */
 export class ActionHallModal {
   private readonly root = byId("actionHallOverlay");
@@ -22,6 +25,7 @@ export class ActionHallModal {
   private readonly rogueliteMeta = byId("rogueliteBtnMeta");
   private readonly chaseMeta = byId("chaseBtnMeta");
   private readonly chaseTitle = byId("chaseCardTitle");
+  private readonly workshop: WorkshopModal;
 
   private readonly save: GameSave;
   private readonly audio: AudioController;
@@ -31,6 +35,8 @@ export class ActionHallModal {
     this.save = save;
     this.audio = audio;
     this.cb = cb;
+    this.workshop = new WorkshopModal(save, audio, cb.onStartWorkshop);
+    byId("workshopBtnMeta").textContent = `全赛区与车型任你选 · ${WORKSHOP_MODIFIERS.length} 条奇观词条任选 ${MAX_WORKSHOP_MUTATORS} 条以内`;
 
     byId("actionHallBtn").addEventListener("click", () => this.open());
     this.closeBtn.addEventListener("click", () => this.close());
@@ -45,6 +51,10 @@ export class ActionHallModal {
       this.close();
       this.cb.onStartChase();
     });
+    byId("workshopBtn").addEventListener("click", () => {
+      this.close();
+      this.workshop.open();
+    });
     byId("challengeBtn").addEventListener("click", () => {
       this.close();
       this.cb.onOpenChallenge();
@@ -52,7 +62,7 @@ export class ActionHallModal {
   }
 
   get isOpen(): boolean {
-    return isOverlayOpen(this.root);
+    return isOverlayOpen(this.root) || this.workshop.isOpen;
   }
 
   open(): void {
@@ -63,8 +73,8 @@ export class ActionHallModal {
   }
 
   close(): void {
-    if (!this.isOpen) return;
-    closeOverlay(this.root);
+    if (this.workshop.isOpen) this.workshop.close();
+    if (isOverlayOpen(this.root)) closeOverlay(this.root);
   }
 
   sync(): void {
@@ -74,7 +84,7 @@ export class ActionHallModal {
     const rogueBest = this.save.mapRogueliteBests[mapId] ?? 0;
     const chaseBest = this.save.mapChaseBests[mapId] ?? 0;
 
-    this.mapNote.textContent = `当前出征赛区：${map.name} · 特别行动独立记榜，不污染常规 PB 与每日/冲刺榜`;
+    this.mapNote.textContent = `远征和追击在${map.name}独立记榜。奇观工坊可另选赛区，不计入排行榜。`;
     this.rogueliteMeta.textContent = rogueBest > 0
       ? `${map.name}远征最佳 ${rogueBest}m · 每 500m 词条三选一`
       : `${map.name}尚未记录 · 24 张三档流派卡自由构筑`;

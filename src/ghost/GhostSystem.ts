@@ -18,6 +18,7 @@ import { dailyMapFor, dailySeedFor, dailyVehicleFor, isDateKey, sprintSeedFor } 
 import { isTerrainVersion } from "../physics/terrain";
 import type { GhostMode, GhostRecord, MapId, TerrainVersion, VehicleId } from "../types";
 import { clamp, lerp } from "../utils";
+import { isSprintRecord, isWorkshopConfig, isWorkshopMask } from "../workshop";
 
 export interface GhostFrame {
   x: number;
@@ -39,10 +40,15 @@ export interface GhostMeta {
   terrainVersion?: TerrainVersion;
   dateKey?: string;
   vehicleId: VehicleId;
+  mutatorMask?: number;
+  workshopSprint?: boolean;
 }
 
 const WIRE_VERSION = 5;
+const WIRE_MODES: readonly GhostMode[] = ["standard", "daily", "sprint", "chase", "workshop"];
 const HEADER_SIZE = 23;
+const DATE_BYTES = 10;
+const MAX_WORKSHOP_QR_LENGTH = 38;
 const MAX_PLAUSIBLE_STEP_X_COEFF = 120;
 const MAX_PLAUSIBLE_STEP_Y_COEFF = 80;
 const MIN_PLAUSIBLE_STEP_X = 60;
@@ -84,7 +90,7 @@ export class GhostRecorder {
   private elapsed = 0;
 
   reset(meta: GhostMeta): void {
-    this.meta = meta;
+    this.meta = { ...meta };
     this.samples = [];
     this.stride = 1;
     this.since = GHOST_SAMPLE_INTERVAL;
@@ -178,7 +184,11 @@ export class GhostRecorder {
       version: 1,
       mode: this.meta.mode,
       mapId: this.meta.mapId,
-      seed: this.meta.seed >>> 0,
+      seed: this.meta.seed,
+      ...(this.meta.mode === "workshop" ? {
+        mutatorMask: this.meta.mutatorMask,
+        workshopSprint: this.meta.workshopSprint,
+      } : {}),
       terrainVersion: this.meta.terrainVersion ?? CURRENT_TERRAIN_VERSION,
       dateKey:
         this.meta.mode === "daily" || this.meta.mode === "sprint"
@@ -437,11 +447,19 @@ export function compactGhost(record: GhostRecord): GhostRecord {
   };
 }
 
+/** A non-workshop code may never silently drop a workshop rule. */
+function hasWorkshopRules(record: { mutatorMask?: unknown; workshopSprint?: unknown }): boolean {
+  return (record.mutatorMask !== undefined && record.mutatorMask !== 0) ||
+    (record.workshopSprint !== undefined && record.workshopSprint !== false);
+}
+
 /** Encoding, decoding and hydration must agree on the board's dated roster. */
 function matchesRoster(record: GhostMeta): boolean {
   const { mode, mapId, vehicleId, seed, dateKey } = record;
+  if (mode === "workshop") return isWorkshopConfig(record) && dateKey === undefined;
+  if (hasWorkshopRules(record)) return false;
   if (!isMapId(mapId) || !VEHICLE_ORDER.includes(vehicleId)) return false;
-  if (mode === "standard") return seed === 0;
+  if (mode === "standard" || mode === "chase") return seed === 0;
   if ((mode !== "daily" && mode !== "sprint") || !isDateKey(dateKey)) return false;
   return seed === (mode === "daily" ? dailySeedFor(dateKey) : sprintSeedFor(dateKey)) &&
     mapId === dailyMapFor(seed, dateKey) && vehicleId === dailyVehicleFor(seed, dateKey);
@@ -449,7 +467,7 @@ function matchesRoster(record: GhostMeta): boolean {
 
 function encodeBinary(record: GhostRecord, maxFrames: number): string {
   const absolute = decodeGhostFrames(record);
-  if (!absolute.length || !matchesRoster(record) || !isTerrainVersion(ghostTerrainVersion(record))) return "";
+  if (!isTerrainVersion(ghostTerrainVersion(record)) || !isValidGhostPayload(record, absolute)) return "";
 
   const { kept, encodedStride } = thinReplay(record, absolute, maxFrames);
   const baseStride = record.stride ?? 1;
@@ -487,7 +505,7 @@ function encodeBinary(record: GhostRecord, maxFrames: number): string {
   };
 
   u8(WIRE_VERSION);
-  u8(record.mode === "sprint" ? 2 : record.mode === "daily" ? 1 : 0);
+  u8(WIRE_MODES.indexOf(record.mode));
   u32(record.seed);
   u8(VEHICLE_ORDER.indexOf(record.vehicleId));
   u16(encodedStride);
@@ -497,12 +515,15 @@ function encodeBinary(record: GhostRecord, maxFrames: number): string {
   u32(clamp(Math.round(duration * 1000), 0, 0xffffffff));
   u8(terrainVersion);
   u8(MAP_ORDER.indexOf(record.mapId));
-  u16(0); // Reserved wire flags. Garage parts do not alter the wire format.
+  u16(record.mutatorMask ?? 0);
 
   if (record.mode === "daily" || record.mode === "sprint") {
-    const date = record.dateKey ?? "";
-    const valid = isDateKey(date);
-    for (let i = 0; i < 10; i++) u8(valid ? date.charCodeAt(i) : 0);
+    for (let i = 0; i < DATE_BYTES; i++) u8(record.dateKey!.charCodeAt(i));
+  } else if (record.mode === "workshop") {
+    // Reuse the dated-event slot. Byte 0 is the rule (0 endless, 1 sprint),
+    // the other nine bytes must be zero. Legacy records stay byte-identical.
+    u8(record.workshopSprint ? 1 : 0);
+    for (let i = 1; i < DATE_BYTES; i++) u8(0);
   }
 
   const quant = kept.map(quantizeFrame);
@@ -544,11 +565,29 @@ export function encodeTargetChallengeCode(spec: {
   distance: number;
   dateKey?: string;
   duration?: number;
+  seed?: number;
+  mutatorMask?: number;
+  workshopSprint?: boolean;
 }): string {
   if (!isMapId(spec.mapId) || !VEHICLE_ORDER.includes(spec.vehicleId)) return "";
+  if (spec.mode === "workshop") {
+    if (!isWorkshopConfig(spec)) return "";
+    const score = spec.workshopSprint ? Math.round((spec.duration ?? 0) * 1000) : Math.floor(spec.distance);
+    if (!Number.isFinite(score) || (spec.workshopSprint
+      ? spec.distance !== SPRINT_DISTANCE || score < 100 || score > MAX_SPRINT_MS
+      : score < 1 || score > MAX_GHOST_DISTANCE)) return "";
+    const fields = [MAP_ORDER.indexOf(spec.mapId), VEHICLE_ORDER.indexOf(spec.vehicleId), spec.seed, spec.mutatorMask];
+    const rule = spec.workshopSprint ? "t" : "d";
+    const code = `${QR_CHALLENGE_PREFIX}w.${fields.map(n => n.toString(36)).join(".")}.${rule}${score.toString(36)}`;
+    return code.length <= MAX_WORKSHOP_QR_LENGTH ? code : "";
+  }
+  if (hasWorkshopRules(spec) || spec.mode === "chase") return "";
+  if (spec.mode === "standard" && spec.seed !== undefined && spec.seed !== 0) return "";
   if (spec.mode !== "standard") {
+    if (spec.mode !== "daily" && spec.mode !== "sprint") return "";
     if (!isDateKey(spec.dateKey)) return "";
     const seed = spec.mode === "sprint" ? sprintSeedFor(spec.dateKey) : dailySeedFor(spec.dateKey);
+    if (spec.seed !== undefined && spec.seed !== seed) return "";
     if (dailyMapFor(seed, spec.dateKey) !== spec.mapId || dailyVehicleFor(seed, spec.dateKey) !== spec.vehicleId) return "";
   }
   if (spec.mode === "sprint") {
@@ -580,12 +619,39 @@ export function extractTargetChallengeCode(input: string): string | null {
   return `${QR_CHALLENGE_PREFIX}${match[0]}`;
 }
 
+/** Canonical lowercase base36 only: no signs, whitespace, padding or partial parses. */
+function parseBase36(field: string): number {
+  return /^(?:0|[1-9a-z][0-9a-z]*)$/.test(field) ? Number.parseInt(field, 36) : NaN;
+}
+
+function decodeWorkshopTarget(parts: string[]): GhostRecord | null {
+  if (parts.length !== 6) return null;
+  const mapId = MAP_ORDER[parseBase36(parts[1]!)];
+  const vehicleId = VEHICLE_ORDER[parseBase36(parts[2]!)];
+  const seed = parseBase36(parts[3]!);
+  const mutatorMask = parseBase36(parts[4]!);
+  const marker = parts[5]![0];
+  if (marker !== "d" && marker !== "t") return null;
+  const workshopSprint = marker === "t";
+  const config = { mapId, vehicleId, seed, mutatorMask, workshopSprint };
+  if (!isWorkshopConfig(config)) return null;
+  const score = parseBase36(parts[5]!.slice(1));
+  if (!Number.isFinite(score) || (workshopSprint
+    ? score < 100 || score > MAX_SPRINT_MS
+    : score < 1 || score > MAX_GHOST_DISTANCE)) return null;
+  return {
+    ...config, version: 1, mode: "workshop", terrainVersion: CURRENT_TERRAIN_VERSION, targetOnly: true, frames: [],
+    ...(workshopSprint ? { distance: SPRINT_DISTANCE, duration: score / 1000 } : { distance: score }),
+  };
+}
+
 /** Decode a lightweight QR target challenge (`RRQ.`) into a target-only GhostRecord. */
 export function decodeTargetChallengeCode(input: string): GhostRecord | null {
   const token = extractTargetChallengeCode(input);
   if (!token) return null;
   const parts = token.slice(QR_CHALLENGE_PREFIX.length).split(".");
   const [kind, mapId, key, score] = parts;
+  if (kind === "w") return token.length <= MAX_WORKSHOP_QR_LENGTH ? decodeWorkshopTarget(parts) : null;
   if (parts.length !== 4 || !isMapId(mapId) || !/^\d+$/.test(score!)) return null;
   const value = Number(score);
   if (kind === "t" ? value < 100 || value > MAX_SPRINT_MS : value < 1 || value > MAX_GHOST_DISTANCE) return null;
@@ -610,9 +676,8 @@ export function decodeTargetChallengeCode(input: string): GhostRecord | null {
 
 /** Serialise a record into a shareable `RR2.` ghost code (or `RRQ.` if target-only). */
 export function encodeChallengeCode(record: GhostRecord): string {
-  if (record.targetOnly || record.frames.length < 3) {
-    return encodeTargetChallengeCode(record);
-  }
+  if (!Array.isArray(record.frames) || record.frames.length % 3 !== 0) return "";
+  if (record.targetOnly) return record.frames.length === 0 ? encodeTargetChallengeCode(record) : "";
   const payload = encodeBinary(record, GHOST_SHARE_MAX_FRAMES);
   return payload ? `${GHOST_CODE_PREFIX}${payload}` : "";
 }
@@ -658,12 +723,10 @@ function decodeChallengeCodeInner(input: string): GhostRecord | null {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const wireVersion = view.getUint8(0);
   if (wireVersion !== WIRE_VERSION) return null;
-  const modeByte = view.getUint8(1);
-  if (modeByte > 2) return null;
-  const mode: GhostMode = modeByte === 2 ? "sprint" : modeByte === 1 ? "daily" : "standard";
+  const mode = WIRE_MODES[view.getUint8(1)];
+  if (!mode) return null;
   const seed = view.getUint32(2, true);
-  if (mode === "standard" && seed !== 0) return null;
-  if ((mode === "daily" || mode === "sprint") && seed === 0) return null;
+  if ((mode === "standard" || mode === "chase") !== (seed === 0)) return null;
   const vehicleId = VEHICLE_ORDER[view.getUint8(6)];
   if (!vehicleId) return null;
 
@@ -678,24 +741,33 @@ function decodeChallengeCodeInner(input: string): GhostRecord | null {
   const duration = view.getUint32(15, true) / 1000;
   const terrainVersion = view.getUint8(19);
   const mapId = MAP_ORDER[view.getUint8(20)];
-  if (!mapId || view.getUint16(21, true) !== 0) return null;
+  const mutatorMask = view.getUint16(21, true);
+  if (!mapId || (mode === "workshop" ? !isWorkshopMask(mutatorMask) : mutatorMask !== 0)) return null;
   if (!isTerrainVersion(terrainVersion)) return null;
 
   // Validate the exact payload size before touching any frame/date bytes.
   const hasDate = mode === "daily" || mode === "sprint";
-  const headerLength = baseHeader + (hasDate ? 10 : 0);
+  const headerLength = baseHeader + (hasDate || mode === "workshop" ? DATE_BYTES : 0);
   const expectedLength = headerLength + 10 + (frameCount - 1) * 6 + 2;
   if (bytes.length !== expectedLength) return null;
 
   let dateKey: string | undefined;
+  let workshopSprint = false;
   if (hasDate) {
     let raw = "";
-    for (let i = baseHeader; i < baseHeader + 10; i++) {
+    for (let i = baseHeader; i < headerLength; i++) {
       const char = view.getUint8(i);
       if (char > 0) raw += String.fromCharCode(char);
     }
     if (!isDateKey(raw)) return null;
     dateKey = raw;
+  } else if (mode === "workshop") {
+    const marker = view.getUint8(baseHeader);
+    if (marker > 1) return null;
+    workshopSprint = marker === 1;
+    for (let i = baseHeader + 1; i < headerLength; i++) {
+      if (view.getUint8(i) !== 0) return null;
+    }
   }
 
   const storedChecksum = view.getUint16(expectedLength - 2, true);
@@ -733,6 +805,7 @@ function decodeChallengeCodeInner(input: string): GhostRecord | null {
     mode,
     mapId,
     seed,
+    ...(mode === "workshop" ? { mutatorMask, workshopSprint } : {}),
     dateKey,
     vehicleId,
     distance,
@@ -765,9 +838,9 @@ export function challengeFromHash(hash: string): GhostRecord | null {
  * Shared structural, bounds, velocity, and daily-fairness check used by both
  * challenge-code decoding and save hydration.
  */
-function isValidGhostPayload(record: GhostRecord): boolean {
+function isValidGhostPayload(record: GhostRecord, frames = decodeGhostFrames(record)): boolean {
   if (!matchesRoster(record)) return false;
-  if (record.mode === "sprint") {
+  if (isSprintRecord(record)) {
     if (record.distance !== SPRINT_DISTANCE) return false;
     if (record.duration === undefined || record.duration < 0.1 || record.duration * 1000 > MAX_SPRINT_MS) {
       return false;
@@ -785,7 +858,6 @@ function isValidGhostPayload(record: GhostRecord): boolean {
     return false;
   }
 
-  const frames = decodeGhostFrames(record);
   if (frames.length === 0 || frames.length > GHOST_MAX_FRAMES) return false;
 
   const first = frames[0]!;
@@ -846,6 +918,9 @@ export function sanitizeGhostRecord(raw: unknown): GhostRecord | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const source = raw as Record<string, unknown>;
   if (Number(source.version) !== 1 || source.targetOnly || !isMapId(source.mapId)) return null;
+  // Only PB boards own persisted replays. A challenge must not be relabelled
+  // as a standard run by stripping its workshop fields during hydration.
+  if (hasWorkshopRules(source)) return null;
   const mode: GhostMode | null =
     source.mode === "sprint"
       ? "sprint"

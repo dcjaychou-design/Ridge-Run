@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { drawQrCode, encodeQrMatrix, type QrMatrix } from "../src/ui/QrCode.ts";
+import { encodeTargetChallengeCode } from "../src/ghost/GhostSystem.ts";
+import { MAX_SPRINT_MS, SPRINT_DISTANCE } from "../src/constants.ts";
 
 // Independent ISO/IEC 18004 verifier: extracts format/version info, unmasks data
 // modules, de-interleaves blocks, verifies all GF(256) Reed-Solomon syndromes == 0,
@@ -239,6 +241,28 @@ test("encodeQrMatrix produces ISO/IEC 18004 valid QR codes across Versions 1 thr
 
   assert.equal(encodeQrMatrix(""), null);
   assert.equal(encodeQrMatrix("X".repeat(220)), null);
+});
+
+test("poster-sized workshop QR codes decode independently at Level M, offline and online", () => {
+  const code = encodeTargetChallengeCode({
+    mode: "workshop", mapId: "lunar", vehicleId: "lunar", seed: 0xffffffff, mutatorMask: 960,
+    workshopSprint: true, distance: SPRINT_DISTANCE, duration: MAX_SPRINT_MS / 1000,
+  });
+  assert.ok(code.startsWith("RRQ.w.") && code.length <= 38);
+  for (const payload of [code, `https://dcjaychou-design.github.io/Ridge-Run/#challenge=${code}`]) {
+    const qr = encodeQrMatrix(payload)!;
+    assert.ok(qr.version <= (payload === code ? 3 : 6));
+    assert.equal(decodeAndVerifyQr(qr), payload);
+    const ctx = {
+      save() {}, restore() {}, fillStyle: "",
+      fillRect(x: number, y: number, w: number, h: number) {
+        if (w === 166) return;
+        assert.ok([x, y, w, h].every(Number.isInteger));
+        assert.ok(Math.min(x, y, 166 - x - w, 166 - y - h) >= 4 * w);
+      },
+    };
+    drawQrCode(ctx as unknown as CanvasRenderingContext2D, qr, 0, 0, 166);
+  }
 });
 
 test("drawQrCode renders integer-aligned modules with quiet-zone margin", () => {

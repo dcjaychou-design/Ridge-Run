@@ -215,7 +215,7 @@ export class HudController {
     const nitro = live && snapshot.nitro > 0.03 ? snapshot.nitro : 0;
     const magnet = live && snapshot.magnet > 0.03 ? snapshot.magnet : 0;
     const combo = live ? Math.max(0, snapshot.combo) : 0;
-    const nitroKey = Math.round(nitro * 10) / 10;
+    const nitroKey = snapshot.infiniteNitro && nitro > 0 ? Infinity : Math.round(nitro * 10) / 10;
     const magnetKey = Math.round(magnet * 10) / 10;
 
     this.setHidden(this.nitroBuff, nitro <= 0);
@@ -245,7 +245,7 @@ export class HudController {
       this.last.magnetFill = magnetFill;
     }
     if (force || nitroKey !== this.last.nitro) {
-      this.nitroTime.textContent = `${nitroKey.toFixed(1)}s`;
+      this.nitroTime.textContent = nitroKey === Infinity ? "∞" : `${nitroKey.toFixed(1)}s`;
       this.last.nitro = nitroKey;
     }
     if (force || magnetKey !== this.last.magnet) {

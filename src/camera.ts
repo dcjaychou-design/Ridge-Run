@@ -10,7 +10,7 @@ import {
 } from "./constants";
 import type { RunMutators } from "./physics/mutators";
 import { heightAt } from "./physics/terrain";
-import { gravityScale } from "./physics/trackProps";
+import { effectiveGravityScale } from "./physics/landing";
 import type { CameraState, CarState, GameState, ViewState } from "./types";
 import { clamp, lerp, smoothstep } from "./utils";
 
@@ -83,7 +83,7 @@ export function computeTargetCamera(
   const ground = heightAt(renderCar.x);
   // A long low-gravity arc can hide the entire track. Ease the lens back as
   // the car rises, keeping the normal ground-level framing on every map.
-  const gravity = gravityScale() * (mutators?.gravityMult ?? 1) * (mutators?.airGravityMult ?? 1);
+  const gravity = effectiveGravityScale(mutators) * (mutators?.airGravityMult ?? 1);
   const flight = renderCar.contactCount ? 0 : smoothstep(1, 8, ground - renderCar.y);
   const pullback = flight * clamp(1 - Math.sqrt(gravity), 0, 0.4);
   const zoom = computeZoomMultiplier(renderCar.vx, boosting) * (1 - pullback);

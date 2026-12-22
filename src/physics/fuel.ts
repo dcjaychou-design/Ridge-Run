@@ -37,7 +37,7 @@ export function fuelBurnRate(load: FuelLoad, efficiency: number, mutators?: Read
   return burn * Math.max(0.25, efficiency) * getLiveTuning().fuelBurnMult * (mutators?.fuelBurnMult ?? 1);
 }
 
-/** A streak rewards precision, but a dry engine still needs a real fuel can. */
+/** Only the one-drop challenge can restart a dry engine on a perfect landing. */
 export function fuelAfterLanding(
   fuel: number,
   capacity: number,
@@ -45,6 +45,7 @@ export function fuelAfterLanding(
   mutators?: Readonly<RunMutators>,
 ): number {
   const minCombo = mutators?.perfectFuelMinCombo ?? PERFECT_FUEL_COMBO;
+  if (mutators?.oneDropFuel && combo >= minCombo) return Math.min(capacity, 1);
   const rebate = PERFECT_FUEL_REBATE + (mutators?.perfectFuelBonus ?? 0);
   return fuel > 0 && combo >= minCombo
     ? Math.min(capacity, fuel + rebate)
@@ -63,6 +64,7 @@ export function remainingNitro(
   dt: number,
   mutators?: Readonly<RunMutators>,
 ): number {
+  if (mutators?.infiniteNitro) return seconds;
   const burnRate = mutators?.nitroBurnMult ?? 1;
   return active && dt > 0 ? Math.max(0, seconds - dt * burnRate) : seconds;
 }

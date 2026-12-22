@@ -24,6 +24,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&family=Noto+Sans+SC:wght@500;700;900&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
 <link rel="stylesheet" href="/src/style.css">
 <link rel="stylesheet" href="/src/polish.css">
+<link rel="stylesheet" href="/src/workshop.css">
 </head>
 <body>
 <div id="app">
@@ -245,7 +246,8 @@
         <div class="drive-row"><span class="keys"><kbd>[</kbd><kbd>]</kbd></span>拉近 / 拉远镜头</div>
         <div class="drive-row"><span class="keys"><kbd>R</kbd>× 2</span>比赛中连按两次重开；驾照考核内单按 R 立即无延迟重来</div>
         <div class="drive-row"><span class="keys"><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd></span>补给站远征每 500m 弹出词条卡时一键秒选</div>
-        <p class="drive-note">停车后松开再按刹车即可倒车。滑行省油。手机可拖动氮气圆键，驾驶设置可开启自动氮气。腾空后会显示预计落点，车身与坡面平行时指示线变绿。完美落地攒氮气，连续完美还能回油。底部「特别行动」收纳补给站远征、暴风雪追击与战书混战；所有特别行动与驾照考核均独立记榜，不污染常规 PB。</p>
+        <p class="drive-note">停车后松开再按刹车即可倒车。滑行省油。手机可拖动氮气圆键，驾驶设置可开启自动氮气。腾空后会显示预计落点，车身与坡面平行时指示线变绿。完美落地攒氮气，连续完美还能回油。</p>
+        <p class="drive-note">在「特别行动」开启远征、追击或好友混战。进入奇观工坊，可临时借用全部图车，任选最多 4 条词条。工坊战报可以分享，不发金币、不计悬赏与生涯纪录。</p>
       </section>
       <section id="missionsPanel" hidden>
         <p class="modal-copy">在一局内完成目标，金币即时入账。已完成的悬赏在下一程轮换。</p>
@@ -391,6 +393,11 @@
           <strong id="chaseCardTitle">暴风雪追击</strong>
           <small id="chaseBtnMeta">动态风暴墙紧追身后 · 吞没 0.8s 判失联</small>
         </button>
+        <button class="action-op action-op--workshop" id="workshopBtn" type="button" aria-haspopup="dialog" aria-controls="workshopOverlay">
+          <span class="action-op-kicker">WONDER WORKSHOP</span>
+          <strong>奇观工坊</strong>
+          <small id="workshopBtnMeta">自选地图、车型与种子，搭配最多 4 条词条</small>
+        </button>
         <button class="action-op action-op--challenge" id="challengeBtn" type="button" aria-describedby="challengeBtnMeta">
           <span class="action-op-kicker">RIVAL &amp; PACK QUEUE</span>
           <strong>战书挑战 · 4 人混战队列</strong>
@@ -398,6 +405,27 @@
         </button>
       </div>
     </div>
+  </section>
+
+  <section class="screen is-hidden" id="workshopOverlay" role="dialog" aria-modal="true" aria-labelledby="workshopTitle" aria-hidden="true" inert>
+    <form class="modal workshop-modal" id="workshopForm" novalidate>
+      <header class="workshop-head">
+        <div><p class="eyebrow">WONDER WORKSHOP</p><h2 id="workshopTitle">奇观工坊</h2></div>
+        <button class="icon-btn" id="workshopCloseBtn" type="button" aria-label="关闭奇观工坊"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
+      </header>
+      <div class="workshop-body">
+        <p id="workshopNote"></p>
+        <div class="workshop-setup">
+          <label>赛区<select id="workshopMap"></select></label>
+          <label>车型<select id="workshopVehicle"></select></label>
+          <label>规则<select id="workshopRule"><option value="endless">无尽 · 比距离</option><option value="sprint">800m 冲刺 · 比用时</option></select></label>
+          <div><label for="workshopSeed">种子</label><span class="workshop-seed"><input id="workshopSeed" inputmode="numeric" autocomplete="off" spellcheck="false" aria-describedby="workshopStatus" required><button id="workshopRandomBtn" type="button">随机</button></span></div>
+        </div>
+        <div class="workshop-caption"><strong id="workshopCount"></strong><button id="workshopClearBtn" type="button">清空词条</button></div>
+        <div class="workshop-grid" id="workshopGrid" role="group" aria-labelledby="workshopCount"></div>
+      </div>
+      <footer class="workshop-foot"><p id="workshopStatus" role="status"></p><button class="btn-primary" id="workshopStartBtn" type="submit">工坊发车</button></footer>
+    </form>
   </section>
 
   <section class="screen screen--trials is-hidden" id="trialsOverlay" role="dialog" aria-modal="true" aria-labelledby="trialsTitle" aria-hidden="true" inert>
@@ -438,7 +466,7 @@
     <div class="modal challenge-modal">
       <p class="eyebrow">Rival challenge</p>
       <h2 id="challengeTitle">山脊战书</h2>
-      <p class="modal-copy">粘贴好友发来的 <code>RR2.</code> 完整幽灵战书、<code>RRQ.</code> 扫码目标码，或直接扫描战报海报上的二维码进入同地形挑战。支持同时载入最多 4 名同赛道好友幽灵同屏混战！常规应战需先解锁对应地图。每日试炼与 800m 冲刺统一使用官方 Lv.5 车辆与赛区推荐配件，未解锁也能借用。</p>
+      <p class="modal-copy">粘贴 <code>RR2.</code> 幽灵战书或 <code>RRQ.</code> 扫码目标，最多载入 4 名同图、同规则、同种子的对手。常规与追击需先解锁地图；每日、冲刺和奇观工坊可借用指定地图、Lv.5 车辆与推荐配件。工坊战书会还原全部词条。</p>
       <div class="pack-list" id="challengePackList" hidden aria-label="已载入的对手队列"></div>
       <label class="field-label" for="challengeInput">挑战码 / 战书链接（可一次粘贴多条换行）</label>
       <textarea id="challengeInput" rows="3" spellcheck="false" placeholder="RR2.… 或 RRQ.…"></textarea>

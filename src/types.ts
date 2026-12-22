@@ -28,9 +28,9 @@ export interface UpgradeLevels {
   fuel: number;
 }
 
-export type RunMode = "standard" | "daily" | "sprint" | "challenge" | "trial" | "roguelite" | "chase";
+export type RunMode = GhostMode | "challenge" | "trial" | "roguelite";
 
-export type GhostMode = "standard" | "daily" | "sprint";
+export type GhostMode = "standard" | "daily" | "sprint" | "chase" | "workshop";
 
 export type GhostKind = "pb" | "rival";
 
@@ -58,6 +58,8 @@ export type TerrainSegmentKind =
 export interface GhostRecord {
   version: 1;
   mode: GhostMode;
+  mutatorMask?: number;
+  workshopSprint?: boolean;
   mapId: MapId;
   seed: number;
   terrainVersion?: TerrainVersion;
@@ -506,6 +508,7 @@ export interface HudSnapshot {
   stageAccent: string;
   nitro: number;
   nitroCapacity: number;
+  infiniteNitro?: boolean;
   /** Remaining seconds on the hydraulic jump; other rigs show nitro on the button. */
   hopCooldown?: number;
   magnet: number;
@@ -559,6 +562,7 @@ export interface RunResult {
   record: boolean;
   reason: RunEndReason;
   mode: RunMode;
+  recordMode?: GhostMode;
   challengeWin: boolean;
   rivalDistance: number;
   dailyRecord: boolean;

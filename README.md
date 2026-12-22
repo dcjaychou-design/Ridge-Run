@@ -366,6 +366,7 @@ npm run offline   # 可选：生成 .artifacts/Ridge-Run.html，双击即可离�
 │   ├── storage.ts                     # v2 持久化、规则集迁移备份与损坏容错
 │   ├── trials.ts                      # 24 关驾照考核定义、目标校验与四档奖牌结算
 │   ├── utils.ts                       # 数学工具、秒表格式化、色彩量化与颜色缓存
+│   ├── workshop.ts / workshop.css     # 奇观词条、配置校验与工坊界面样式
 │   ├── style.css / polish.css         # 基础控件、破晓拉力首页、安全视口与响应式样式
 │   ├── audio/AudioController.ts       # 八车引擎、技能与环境声场和后台挂起
 │   ├── game/
@@ -409,7 +410,8 @@ npm run offline   # 可选：生成 .artifacts/Ridge-Run.html，双击即可离�
 │   └── ui/
 │       ├── TitleScreen.ts             # 驾驶手册、悬赏与设置面板
 │       ├── MapSelectModal.ts          # 实景选图、地图卡片和解锁确认
-│       ├── ActionHallModal.ts         # 特别行动抽屉（补给站远征、暴风雪追击、战书队列）
+│       ├── ActionHallModal.ts         # 特别行动抽屉（远征、追击、工坊、战书队列）
+│       ├── WorkshopModal.ts           # 奇观工坊借用图车、种子与组合词条选择
 │       ├── TrialsModal.ts             # 24 关驾照考核大厅（C/B/A/S 分级与四档奖牌展示）
 │       ├── DraftModal.ts              # 补给站远征 500m 三选一词条卡弹窗（支持 1/2/3 秒选）
 │       ├── HudController.ts           # HUD 脏检查更新、冲刺秒表与 Toast 优先级
@@ -437,6 +439,8 @@ npm run offline   # 可选：生成 .artifacts/Ridge-Run.html，双击即可离�
     ├── ghost.test.ts                  # 幽灵录制、长途压缩、Wire v5 与带地图的 RRQ 校验
     ├── qrcode.test.ts                 # ISO/IEC 18004 V1–V10 BCH/RS 校验与像素解码回归
     ├── sprint-pack.test.ts            # 800m 冲刺种子/结算/双码与 4 人混战队列排名测试
+    ├── workshop-qr.test.ts            # 词条位、战书兼容、目标短码与二维码验证
+    ├── workshop-runtime.test.ts       # 工坊物理效果、临时借用及生涯隔离
     ├── daily-missions.test.ts         # UTC 每日试炼与三档悬赏缩放回归
     ├── items-biomes.test.ts           # 道具防重叠、模块山脊 C1 连续性与生态特征回归
     ├── storage.test.ts                # 存档迁移、规则集备份、写入竞争与字段修复回归

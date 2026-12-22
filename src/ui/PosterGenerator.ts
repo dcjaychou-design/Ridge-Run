@@ -10,6 +10,7 @@ import { pine } from "../render/scenery";
 import { VehicleRenderer, type VehicleVisual } from "../render/VehicleRenderer";
 import type { BiomePalette, MapId, RunMode, StageInfo, TerrainVersion, VehicleId } from "../types";
 import { clamp, formatRaceTime, hash, mixHex, roundRect, withAlpha } from "../utils";
+import { workshopLabels, workshopMutators } from "../workshop";
 import { byId } from "./dom";
 import { drawQrCode, encodeQrMatrix } from "./QrCode";
 
@@ -30,6 +31,8 @@ export interface PosterData {
   mode: RunMode;
   modeLabel: string;
   seed: number;
+  mutatorMask?: number;
+  workshopSprint?: boolean;
   terrainVersion: TerrainVersion;
   dateKey: string;
   record: boolean;
@@ -120,7 +123,8 @@ export class PosterGenerator {
     const palette = biomePaletteAt(data.distance, data.mapId);
     const stage = stageInfoAt(data.distance, data.mapId);
     const finalX = START_X + data.distance;
-    const terrain = createTerrainSampler(data.seed, data.terrainVersion, data.mapId);
+    const rules = data.mutatorMask === undefined ? undefined : workshopMutators(data.mutatorMask);
+    const terrain = createTerrainSampler(data.seed, data.terrainVersion, data.mapId, rules);
     const groundY = 505;
 
     ctx.save();
@@ -136,6 +140,14 @@ export class PosterGenerator {
     this.drawDistance(ctx, data);
     this.drawStats(ctx, data);
     this.drawStages(ctx, data, stage);
+    if (data.mutatorMask !== undefined) {
+      const rules = workshopLabels(data.mutatorMask).join(" · ") || "无词条";
+      const title = `奇观工坊 / ${data.workshopSprint ? "冲刺" : "无尽"} · 种子 ${data.seed} · ${rules}`;
+      ctx.fillStyle = "rgba(8,19,37,.88)";
+      roundRect(ctx, 62, 510, 578, 28, 3);
+      ctx.fill();
+      this.text(ctx, title, 72, 529, `600 12px ${SANS}`, ICE);
+    }
     this.drawFooter(ctx, data);
     this.drawFilm(ctx);
     // Draw QR card last so vignette & film grain never speckle the quiet zone.
@@ -521,7 +533,8 @@ export class PosterGenerator {
     );
     this.text(
       ctx,
-      data.qrCode ? "扫码挑战同图目标 · 复制战书链接可同屏竞速幽灵" : "本程仅供留念 · 未生成战书",
+      data.qrCode ? "扫码挑战同图目标 · 复制战书链接可同屏竞速幽灵"
+        : data.challengeCode ? "复制战书链接可同屏竞速幽灵" : "本程仅供留念 · 未生成战书",
       600,
       602,
       `500 11px ${MONO}, ${SANS}`,

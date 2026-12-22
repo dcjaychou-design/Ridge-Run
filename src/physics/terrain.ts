@@ -15,6 +15,7 @@ import { DEFAULT_MAP, MAPS, TERRAIN_THEMES, isMapId, themeAtStage } from "./maps
 import type { MapId, TerrainSegmentKind, TerrainVersion } from "../types";
 import { mulberry32, smoothstep, TAU } from "../utils";
 import { getLiveTuning, onLiveTuningChange } from "./tuning";
+import type { RunMutators } from "./mutators";
 
 /**
  * Modular C1-smooth set-piece ridge generator (v6).
@@ -47,16 +48,23 @@ export interface TerrainSegmentInfo {
   endX: number;
 }
 
-interface Route {
+type RouteRules = Pick<RunMutators, "giantSlopes" | "allIce" | "headwind">;
+
+interface Route extends RouteRules {
   mapId: MapId;
   seed: number;
   layoutSeed: number;
 }
 
-function routeFor(seed: number, mapId: MapId): Route {
+function routeFor(seed: number, mapId: MapId, rules?: Partial<RouteRules>): Route {
   if (!isMapId(mapId)) throw new RangeError(`Unsupported map: ${mapId}`);
   const normalized = normalizeSeed(seed);
-  return { mapId, seed: normalized, layoutSeed: (normalized ^ MAPS[mapId].salt) >>> 0 };
+  return {
+    mapId, seed: normalized, layoutSeed: (normalized ^ MAPS[mapId].salt) >>> 0,
+    giantSlopes: rules?.giantSlopes === true,
+    allIce: rules?.allIce === true,
+    headwind: rules?.headwind === true,
+  };
 }
 
 let current = routeFor(0, DEFAULT_MAP);
@@ -223,7 +231,7 @@ function heightFor(x: number, route: Route, scale = getLiveTuning().terrainScale
   const kind = segmentKindFor(seg, route);
   const featureScale = seg === 0 ? 0.87 : 0.88 + segRandom(route.layoutSeed, seg, 3) * 0.24;
   const base = spine + featureProfile(kind, u) * featureScale;
-  return base * ramp * difficultyFor(d) * scale;
+  return base * ramp * difficultyFor(d) * scale * (route.giantSlopes ? 2 : 1);
 }
 
 /** World Y grows downward. Open sky is -Infinity, never a collidable sentinel. */
@@ -256,15 +264,16 @@ function slopeFor(x: number, route: Route, scale = getLiveTuning().terrainScale)
 
 /**
  * Create an isolated terrain reader for replay/poster work without mutating
- * active world seed, caches, or seed listeners. A replay always uses stock relief.
+ * active world seed, caches, or seed listeners. Ignore developer sliders.
  */
 export function createTerrainSampler(
   seed: number,
   terrainVersion: TerrainVersion = CURRENT_TERRAIN_VERSION,
   mapId: MapId = DEFAULT_MAP,
+  rules?: Pick<RouteRules, "giantSlopes">,
 ): TerrainSampler {
   assertTerrainVersion(terrainVersion);
-  const route = routeFor(seed, mapId);
+  const route = routeFor(seed, mapId, rules);
   return {
     heightAt: (x) => heightFor(x, route, 1),
     ceilingAt: (x) => ceilingFor(x, route, 1),
@@ -282,10 +291,12 @@ export function setWorldSeed(
   seed: number,
   terrainVersion: TerrainVersion = CURRENT_TERRAIN_VERSION,
   mapId: MapId = DEFAULT_MAP,
+  rules?: Partial<RouteRules>,
 ): void {
   assertTerrainVersion(terrainVersion);
-  const next = routeFor(seed, mapId);
-  if (next.seed === current.seed && next.mapId === current.mapId && terrainVersion === currentVersion) return;
+  const next = routeFor(seed, mapId, rules);
+  if (next.seed === current.seed && next.mapId === current.mapId && terrainVersion === currentVersion &&
+      next.giantSlopes === current.giantSlopes && next.allIce === current.allIce && next.headwind === current.headwind) return;
   current = next;
   currentVersion = terrainVersion;
   for (const listener of seedListeners) listener();
@@ -297,6 +308,10 @@ export function getWorldSeed(): number {
 
 export function getWorldMap(): MapId {
   return current.mapId;
+}
+
+export function getWorldRules(): Readonly<RouteRules> {
+  return current;
 }
 
 /** For deterministic item and hazard layouts only; wire seeds never contain the map salt. */
