@@ -381,7 +381,12 @@ export class StuntSystem {
     const { jump } = session;
     item.alive = false;
     if (item.type === "coin") {
-      const value = Math.max(1, Math.round(mut.coinMult));
+      let value = 1;
+      if (mut.coinMult !== 1) {
+        const exact = mut.coinMult + session.coinFraction;
+        value = Math.max(1, Math.floor(exact + 1e-9));
+        session.coinFraction = Math.max(0, exact - value);
+      }
       session.runCoins += value;
       session.coinsCollected++;
       save.coins += value;

@@ -242,7 +242,13 @@ export class Overlays {
     this.resultStunt.textContent = result.highlightStunt || "—";
     this.resultGhost.textContent = result.ghostOutcome || "—";
     this.resultBounty.textContent = result.bounty > 0 ? `+${result.bounty}` : "+0";
-    const rescue = result.rescueUsed ? "救援已用 1/1" : "救援未用 0/1";
+    const maxRescues = result.maxRescues ?? 1;
+    const usedRescues = result.rescueCount ?? (result.rescueUsed ? 1 : 0);
+    const rescue = result.rescueDisabled
+      ? "禁止救援"
+      : usedRescues > 0
+        ? `救援已用 ${usedRescues}/${maxRescues}`
+        : `救援未用 0/${maxRescues}`;
     const cause =
       result.reason === "finish"
         ? "冲线完赛"

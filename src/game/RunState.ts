@@ -90,6 +90,10 @@ export interface RunSession {
   rescueCount: number;
   cageUsed: boolean;
   careerSettled: boolean;
+  /** Snapshotted at run launch so returning home never settles a mutated/trial run as standard. */
+  countCareerDistance: boolean;
+  /** Deterministic fractional coin carry for non-integer coinMult pickups (e.g. 1.3x). */
+  coinFraction: number;
   gliding: boolean;
   takeoffAnnounced: boolean;
   stuckTimer: number;
@@ -206,6 +210,8 @@ export function createRunSession(fuelCapacity: number): RunSession {
     rescueCount: 0,
     cageUsed: false,
     careerSettled: false,
+    countCareerDistance: true,
+    coinFraction: 0,
     gliding: false,
     takeoffAnnounced: false,
     stuckTimer: 0,
@@ -263,6 +269,8 @@ export function resetRunSession(
   session.rescueCount = 0;
   session.cageUsed = false;
   session.careerSettled = false;
+  session.countCareerDistance = true;
+  session.coinFraction = 0;
   session.gliding = false;
   session.takeoffAnnounced = false;
   session.stuckTimer = 0;
@@ -310,7 +318,8 @@ export function settleCareer(
 ): boolean {
   if (session.careerSettled) return false;
   session.careerSettled = true;
-  if (options.countDistance === false) return false;
+  const countDistance = options.countDistance ?? session.countCareerDistance;
+  if (!countDistance) return false;
   if (session.runCustomTuned || !Number.isFinite(session.distance) || session.distance < 1) return false;
   const finish =
     options.countSprintFinish !== false &&

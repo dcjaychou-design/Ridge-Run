@@ -106,12 +106,12 @@ export const TRIALS: readonly TrialDefinition[] = [
   {
     id: "C-02", tier: "C", index: 2,
     name: "惯性之舞", english: "COASTING RHYTHM",
-    brief: "仅给 32 点燃油且全程无油桶！下坡松油门滑行、连续完美落地回油冲过 450m。",
+    brief: "仅给 56 点燃油且全程无油桶！下坡松油门滑行、连续完美落地回油冲过 450m。",
     mapId: "alpine", seed: 0x620102, vehicleId: "rally",
     upgrades: levelSpec(4), parts: { tire: "stock", mod: "standard" },
     targetDistance: 450, objective: "fuel",
-    medals: { bronze: 1, silver: 6, gold: 11, ace: 16 },
-    mutators: { startingFuel: 32, disableFuelSpawns: true },
+    medals: { bronze: 2, silver: 7, gold: 11, ace: 14 },
+    mutators: { startingFuel: 56, disableFuelSpawns: true },
   },
   {
     id: "C-03", tier: "C", index: 3,
@@ -272,12 +272,12 @@ export const TRIALS: readonly TrialDefinition[] = [
   {
     id: "S-01", tier: "S", index: 19,
     name: "极限省油", english: "VAPOR RUN",
-    brief: "高寒冰川 600m 仅给 36 点燃油且无油桶！单轮省油、空挡滑坡与完美回油缺一不可。",
+    brief: "高寒冰川 600m 仅给 58 点燃油且无油桶！单轮省油、下坡松油滑行与完美回油缺一不可。",
     mapId: "glacier", seed: 0x620401, vehicleId: "moto",
     upgrades: levelSpec(6), parts: { tire: "studs", mod: "standard" },
     targetDistance: 600, objective: "fuel",
-    medals: { bronze: 2, silver: 7, gold: 12, ace: 18 },
-    mutators: { startingFuel: 36, disableFuelSpawns: true },
+    medals: { bronze: 3, silver: 8, gold: 13, ace: 17 },
+    mutators: { startingFuel: 58, disableFuelSpawns: true },
   },
   {
     id: "S-02", tier: "S", index: 20,

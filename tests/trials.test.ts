@@ -2,16 +2,22 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   CURRENT_TERRAIN_VERSION,
+  GOAL_STEP,
   START_X,
   TERRAIN_SEGMENT_LENGTH,
   VEHICLE_ORDER,
+  VEHICLES,
 } from "../src/constants.ts";
 import { countTrialMedals } from "../src/liveries.ts";
+import { VehiclePhysics } from "../src/physics/VehiclePhysics.ts";
 import { bridgeForSegment, windZoneForSegment } from "../src/physics/crossings.ts";
+import { fuelAfterLanding, fuelBurnRate } from "../src/physics/fuel.ts";
+import { pitchError } from "../src/physics/landing.ts";
 import { MAP_ORDER } from "../src/physics/maps.ts";
-import { equipPart, partCost } from "../src/physics/parts.ts";
-import { ceilingAt, setWorldSeed } from "../src/physics/terrain.ts";
-import { propsForSegment } from "../src/physics/trackProps.ts";
+import { createMutators } from "../src/physics/mutators.ts";
+import { deriveBuildStats, equipPart, partCost, perfectAngleFor, perfectImpulseFor } from "../src/physics/parts.ts";
+import { ceilingAt, setWorldSeed, slopeAt } from "../src/physics/terrain.ts";
+import { newPropState, propsForSegment, stepTrackProps } from "../src/physics/trackProps.ts";
 import { defaultSave } from "../src/storage.ts";
 import {
   MEDAL_META,
@@ -179,4 +185,77 @@ test("trial evaluation enforces constraints, 4 medal tiers, incremental bounties
   assert.equal(save.sprintBestMs, 0);
   assert.deepEqual(save.mapSprintBests, {});
   assert.equal(save.sprintFinishes, 0);
+});
+
+test("fuel trials C-02 and S-01 are physically passable up to Ace under eco-coasting with live VehiclePhysics", () => {
+  for (const id of ["C-02", "S-01"] as const) {
+    const trial = getTrial(id)!;
+    setWorldSeed(trial.seed, CURRENT_TERRAIN_VERSION, trial.mapId);
+    const rig = new VehiclePhysics(VEHICLES[trial.vehicleId]);
+    rig.reset();
+    const stats = deriveBuildStats(trial.upgrades, trial.parts);
+    const mut = createMutators(trial.mutators);
+    const props = newPropState();
+    let fuel = mut.startingFuel!;
+    let t = 0;
+    let air = 0;
+    let combo = 0;
+    let crashed = false;
+    while (t < 80 && rig.car.x - START_X < trial.targetDistance && fuel > 0) {
+      const prev = { x: rig.car.x, y: rig.car.y };
+      const grounded = rig.car.contactCount > 0;
+      const slope = slopeAt(rig.car.x);
+      const err = pitchError(rig.car.angle, Math.atan(slope));
+      let gasHeld = false;
+      let brakeHeld = false;
+      if (grounded) {
+        gasHeld = slope <= 0 || rig.car.vx < 13.5;
+      } else if (err > 0.09 || rig.car.omega > 0.7) {
+        gasHeld = true;
+      } else if (err < -0.09 || rig.car.omega < -0.7) {
+        brakeHeld = true;
+      }
+      const throttle = gasHeld && !brakeHeld;
+      const ev = rig.solve(
+        GOAL_STEP,
+        { throttle, gasHeld, brake: brakeHeld && !gasHeld, brakeHeld, canDrive: fuel > 0 },
+        stats,
+        { nitro: false, runTime: t, bridges: props.bridges, mutators: mut },
+      );
+      if (!ev.grounded) air += GOAL_STEP;
+      else if (air >= 0.45) {
+        const s = slopeAt(rig.car.x);
+        if (Math.abs(pitchError(rig.car.angle, Math.atan(s))) < perfectAngleFor(trial.vehicleId, mut)) {
+          combo = Math.min(5, combo + 1);
+          fuel = fuelAfterLanding(fuel, stats.fuelCapacity, combo, mut);
+          if (fuel > 0) {
+            const imp = perfectImpulseFor(trial.vehicleId, mut) / Math.hypot(1, s);
+            rig.car.vx += imp;
+            rig.car.vy += imp * s;
+          }
+        } else combo = 0;
+        air = 0;
+      } else air = 0;
+      stepTrackProps(props, rig.car, rig.vehicle, prev, t, GOAL_STEP, () => {}, mut);
+      if (ev.crashed) { crashed = true; break; }
+      const burn = fuelBurnRate({ throttle, wheelieAssist: ev.wheelieAssist }, stats.fuelEfficiency, mut);
+      fuel = Math.max(0, fuel - GOAL_STEP * burn);
+      t += GOAL_STEP;
+    }
+    assert.equal(crashed, false, `${id} should finish cleanly`);
+    assert.ok(rig.car.x - START_X >= trial.targetDistance, `${id} reached ${rig.car.x - START_X}m < ${trial.targetDistance}m`);
+    const evaluation = evaluateTrial(trial, {
+      finished: true,
+      crashed: false,
+      stormLost: false,
+      elapsedSec: t,
+      remainingFuel: fuel,
+      flips: 0,
+      gates: 0,
+      perfectLandings: 0,
+      wheelieSec: 0,
+      bridgesCrossed: 0,
+    });
+    assert.equal(evaluation.medal, "ace", `${id} eco-coasting left ${fuel.toFixed(2)} fuel (Ace >= ${trial.medals.ace})`);
+  }
 });

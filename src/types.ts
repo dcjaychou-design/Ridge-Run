@@ -538,6 +538,10 @@ export interface RunResult {
   bounty: number;
   /** True when the run already spent its single ridge-rescue on a rollover. */
   rescueUsed: boolean;
+  /** Actual rescues consumed / total rescue capacity (supports roguelite extra rescues & disabled rescue). */
+  rescueCount?: number;
+  maxRescues?: number;
+  rescueDisabled?: boolean;
   /** Sprint finish time in ms (only set when reason === "finish"). */
   finishMs?: number;
   /** Today's best sprint finish time in ms (0 when none). */

@@ -623,12 +623,9 @@ function snapshot(): HudSnapshot {
 
 function resetRun(): void {
   // Cover restart and home as well as normal settlement, without paying twice.
-  if (
-    settleCareer(save, session, 0, {
-      countDistance: runMode !== "roguelite" && runMode !== "trial",
-      countSprintFinish: false,
-    })
-  ) {
+  // Settle using the *prior* session's own countCareerDistance flag so switching
+  // runMode (e.g. goHome() -> "standard") can never leak trial/roguelite metres.
+  if (settleCareer(save, session, 0, { countSprintFinish: false })) {
     persistSave(save, true);
   }
   const config = VEHICLES[runConfig.vehicleId];
@@ -646,6 +643,7 @@ function resetRun(): void {
     isLiveTuningModified(),
     buildActiveGhosts(runConfig),
   );
+  session.countCareerDistance = runMode !== "roguelite" && runMode !== "trial";
   session.mutators = createMutators(runConfig.mutators);
   if (session.mutators.startingFuel !== null) {
     session.fuel = Math.min(stats.fuelCapacity, session.mutators.startingFuel);
@@ -1146,6 +1144,9 @@ function endRun(reason: RunEndReason): void {
     ghostOutcome,
     bounty: bountyTotal,
     rescueUsed: session.rescueUsed,
+    rescueCount: session.rescueCount,
+    maxRescues: 1 + session.mutators.extraRescues,
+    rescueDisabled: session.mutators.disableRescue,
     finishMs: finishedTarget ? finishMs : undefined,
     bestMs: mode === "sprint" ? save.sprintBestMs : save.mapSprintBests[runConfig.mapId],
     rivalMs: rivalMs > 0 ? rivalMs : undefined,
@@ -1377,10 +1378,11 @@ function simulate(dt: number): void {
     bridges,
     mutators: session.mutators,
   });
-  if (bridges.active !== null && bridges.wheels !== 0) {
+  if (bridges.active !== null && bridges.wheels !== 0 && !bridges.broken.has(bridges.active)) {
     session.crossedBridges.add(bridges.active);
   }
   if (bridges.broken.size !== brokenBefore) {
+    for (const brokenId of bridges.broken) session.crossedBridges.delete(brokenId);
     audio.bridgeCreak(1, true);
     worldRenderer.particles.spawnDebris(car.x, car.y + physics.vehicle.wheelLocalY, "#dfa065");
     addShake(0.46);
@@ -1733,6 +1735,7 @@ function render(time: number): void {
     activeGhosts: session.activeGhosts,
     jump: session.jump,
     chase: session.chase,
+    mutators: session.mutators,
     reducedMotion: Boolean(reducedMotionQuery?.matches),
     nitroActive: nitroDriving(),
   });

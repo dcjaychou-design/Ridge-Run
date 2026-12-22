@@ -1,6 +1,7 @@
 import type { ChaseState } from "../chase";
 import { GHOST_RADAR_RANGE, START_X, VEHICLES } from "../constants";
 import { biomePaletteAt, stageInfoAt } from "../physics/biomes";
+import type { RunMutators } from "../physics/mutators";
 import { AtmosphereRenderer } from "../render/AtmosphereRenderer";
 import { HomeShowcase } from "../render/HomeShowcase";
 import { ItemRenderer } from "../render/ItemRenderer";
@@ -49,6 +50,7 @@ export interface WorldRenderParams {
   activeGhosts: readonly ActiveGhostEntry[];
   jump: JumpState;
   chase?: ChaseState;
+  mutators?: Readonly<RunMutators>;
   reducedMotion: boolean;
   nitroActive: boolean;
 }
@@ -200,7 +202,7 @@ export class WorldRenderer {
     this.particles.draw(rc, false);
     if (state === "playing" || state === "paused") {
       if (!reducedMotion) this.track.drawWake(rc);
-      this.jumpFx.drawLandingLine(rc, renderCar, jump, vehicle, params.props.bridges);
+      this.jumpFx.drawLandingLine(rc, renderCar, jump, vehicle, params.props.bridges, params.mutators);
       this.jumpFx.drawMagnetAura(rc, renderCar, jump);
     }
     this.vehicleRenderer.draw(rc, displayedCar, vehicle, params.visual);

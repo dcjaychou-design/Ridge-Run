@@ -1,8 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { GOAL_STEP, VEHICLES } from "../src/constants.ts";
+import { GOAL_STEP, START_X, VEHICLES } from "../src/constants.ts";
+import { createRunSession } from "../src/game/RunState.ts";
+import { StuntSystem } from "../src/game/StuntSystem.ts";
+import { landingCue } from "../src/physics/landing.ts";
 import { MUTATOR_BOUNDS } from "../src/physics/mutators.ts";
 import { deriveBuildStats } from "../src/physics/parts.ts";
+import { setWorldSeed } from "../src/physics/terrain.ts";
 import { VehiclePhysics } from "../src/physics/VehiclePhysics.ts";
 import {
   ROGUELITE_CARDS,
@@ -97,4 +101,45 @@ test("roguelite records update only mapRogueliteBests and remain strictly isolat
   assert.equal(save.sprintBestMs, 0);
   assert.deepEqual(save.mapSprintBests, {});
   assert.equal(save.sprintFinishes, 0);
+});
+
+test("landingCue honors low-gravity & perfect-angle mutators and coinMult 1.3x awards exact 30% bonus", () => {
+  setWorldSeed(0, undefined, "alpine");
+  const airborneCar = { x: START_X + 20, y: -2.5, vx: 16, vy: -1.2, angle: 0.18 };
+  const baseCue = landingCue(airborneCar, 0.8, "moto")!;
+  const lowGMut = compileRogueliteMutators(["zero-g-membrane"]);
+  const lowGCue = landingCue(airborneCar, 0.8, "moto", undefined, lowGMut)!;
+  assert.ok(lowGCue.seconds > baseCue.seconds, "low-gravity card extends predicted flight time");
+  assert.ok(lowGCue.x > baseCue.x, "low-gravity card shifts predicted touchdown forward");
+
+  const flatCar = { x: START_X, y: -2, vx: 0, vy: 0, angle: 0.18 };
+  const stockAlign = landingCue(flatCar, 0.8, "moto")!;
+  const wideAlign = landingCue(flatCar, 0.8, "moto", undefined, compileRogueliteMutators(["feather-touch"]))!;
+  assert.equal(stockAlign.aligned, false);
+  assert.equal(wideAlign.aligned, true);
+
+  // One stack of flip-mint (1.3x) over 10 single-coin pickups must earn exactly 13 coins.
+  const save = defaultSave();
+  const stats = deriveBuildStats({ engine: 1, suspension: 1, tires: 1, fuel: 1 }, { tire: "stock", mod: "standard" });
+  const session = createRunSession(stats.fuelCapacity);
+  session.mutators = compileRogueliteMutators(["flip-mint"]);
+  const rig = new VehiclePhysics(VEHICLES.rally);
+  const noop = () => {};
+  const stunts = new StuntSystem({
+    save,
+    session,
+    car: rig.car,
+    getVehicleId: () => "rally",
+    getStats: () => stats,
+    getMutators: () => session.mutators,
+    hud: { bumpCoins: noop, showToast: noop, syncImpactFrame: noop },
+    particles: { spawnPickup: noop, spawnShockwave: noop, spawnCoinReward: noop, spawnLandingBurst: noop },
+    audio: { coinPickup: noop, fuelPickup: noop, nitro: noop, magnet: noop },
+    addShake: noop,
+  } as unknown as ConstructorParameters<typeof StuntSystem>[0]);
+  for (let i = 0; i < 10; i++) {
+    stunts.collectItem({ type: "coin", x: 10 + i, y: 0, vx: 0, vy: 0, phase: 0, alive: true });
+  }
+  assert.equal(session.runCoins, 13);
+  assert.equal(save.coins, 13);
 });

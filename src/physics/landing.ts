@@ -1,6 +1,7 @@
 import { WHEELIE_ANGLE, WHEELIE_MIN_SPEED } from "../constants";
 import type { CarState, VehicleId } from "../types";
 import { bridgeAt, bridgeSlope, bridgeY, type BridgeState } from "./crossings";
+import type { RunMutators } from "./mutators";
 import { perfectAngleFor } from "./parts";
 import { heightAt, slopeAt } from "./terrain";
 import { getLiveTuning } from "./tuning";
@@ -24,8 +25,12 @@ export function landingCue(
   rideHeight: number,
   vehicleId?: VehicleId,
   bridges?: BridgeState,
+  mutators?: Readonly<RunMutators>,
 ) {
-  const gravity = getLiveTuning().gravity;
+  const gravity =
+    getLiveTuning().gravity *
+    (mutators?.gravityMult ?? 1) *
+    (mutators?.airGravityMult ?? 1);
   const bottom = (t: number) => car.y + car.vy * t + gravity * t * t / 2 + rideHeight;
   let previous = 0;
   for (let step = 1; step <= 26; step++) {
@@ -50,7 +55,7 @@ export function landingCue(
     const angle = Math.atan(deck ? bridgeSlope(bridge, x, sag) : slopeAt(x));
     const y = deck ? bridgeY(bridge, x, sag) : heightAt(x);
     const error = pitchError(car.angle, angle);
-    return { x, y, angle, error, aligned: Math.abs(error) < perfectAngleFor(vehicleId), seconds: t };
+    return { x, y, angle, error, aligned: Math.abs(error) < perfectAngleFor(vehicleId, mutators), seconds: t };
   }
   return null;
 }

@@ -745,16 +745,31 @@ test("game entry coalesces end and restart frames, keeps UTC entry dates and rou
       assert.equal(h.node("nextTrialBtn").hidden, false);
       h.node("nextTrialBtn").click();
       assert.match(h.node("modeChip").textContent, /C-02/);
-
-      // --- v6.2.0 Roguelite Expedition: Action Hall -> 500m draft -> Digit1 quick pick -> isolated best ---
+      // Drive C-02 mid-run then return home via pause: trial distance must NEVER leak into totalDistance.
+      const totalBeforeTrialAbort = h.save().totalDistance;
+      driveLimit = 180;
+      for (let i = 0; i < 60; i++) h.tick(50);
+      assert.ok(Number(h.node("distanceValue").textContent) >= 100);
       h.node("pauseBtn").click();
       h.node("pauseHomeBtn").click();
+      assert.equal(h.save().totalDistance, totalBeforeTrialAbort, "pausing home from a trial must not leak totalDistance");
+
+      // --- v6.2.0 Roguelite Expedition: Action Hall -> pause-home isolation + 500m draft -> Digit1 quick pick ---
       const beforeRogue = structuredClone(h.save());
       h.node("actionHallBtn").click();
       assert.equal(h.node("actionHallOverlay").classList.contains("is-hidden"), false);
       h.node("rogueliteStartBtn").click();
       assert.equal(h.node("actionHallOverlay").classList.contains("is-hidden"), true);
       assert.match(h.node("modeChip").textContent, /补给站远征/);
+      driveLimit = 220;
+      for (let i = 0; i < 100; i++) h.tick(50);
+      assert.ok(Number(h.node("distanceValue").textContent) >= 150);
+      h.node("pauseBtn").click();
+      h.node("pauseHomeBtn").click();
+      assert.equal(h.save().totalDistance, beforeRogue.totalDistance, "pausing home from roguelite must not leak totalDistance");
+
+      h.node("actionHallBtn").click();
+      h.node("rogueliteStartBtn").click();
       driveLimit = 520;
       for (let i = 0; i < 400 && h.node("draftOverlay").classList.contains("is-hidden"); i++) h.tick(50);
       assert.equal(h.node("draftOverlay").classList.contains("is-hidden"), false, "crossing 500m pops 3-of-N draft");
