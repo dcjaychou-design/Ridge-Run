@@ -7,12 +7,15 @@ import {
   DAILY_RECORD_BOUNTY,
   GOAL_STEP,
   HOP_COOLDOWN,
+  LUNAR_THRUST_COST,
   MAX_LINEAR_SPEED,
+  NITRO_PICKUP_TIME,
   RESCUE_FUEL_COST,
   SAVE_KEY,
   START_X,
   deriveVehicleStats,
 } from "../src/constants.ts";
+import { StuntSystem } from "../src/game/StuntSystem.ts";
 import { decodeChallengeCode, GhostRecorder, encodeGhostCode, ghostTerrainVersion } from "../src/ghost/GhostSystem.ts";
 import { resetLiveTuning, setLiveTuningField } from "../src/physics/tuning.ts";
 import { PosterGenerator, type PosterData } from "../src/ui/PosterGenerator.ts";
@@ -843,6 +846,32 @@ test("game entry coalesces end and restart frames, keeps UTC entry dates and rou
       assert.equal(boost.hidden, false);
       assert.equal(boost.querySelector("small").textContent, "THRUST");
       assert.equal(boost.styleProps.get("--charge"), "0turn");
+      // Give the live loop one bottle and enough clearance to test the real
+      // solver, empty-tank guard and nitro meter independently of the terrain.
+      const pickup = t.mock.method(StuntSystem.prototype, "updateItems", function (this: StuntSystem) {
+        this.collectItem({ type: "nitro", x: START_X, y: 0, alive: true, vx: 0, vy: 0, phase: 0 });
+      });
+      const rover = t.mock.method(VehiclePhysics.prototype, "solve", function (this: VehiclePhysics, ...args: Parameters<typeof originalSolve>) {
+        this.car.y = -8;
+        return originalSolve.apply(this, args);
+      });
+      h.key("ShiftRight", h.body);
+      h.tick(tickMs);
+      pickup.mock.restore();
+      assert.equal(rover.mock.calls[0]!.arguments[3].thrustAvailable, false);
+      assert.equal(rover.mock.calls[0]!.result!.thrustActive, false);
+      const jets = t.mock.method(VehicleRenderer.prototype, "draw");
+      for (let i = 0; i < 0.5 / GOAL_STEP; i++) h.tick(tickMs);
+      assert.equal(rover.mock.calls.at(-1)!.arguments[3].thrustAvailable, true);
+      assert.equal(jets.mock.calls.at(-1)!.arguments[3]?.thrusting, true);
+      const remaining = `${(NITRO_PICKUP_TIME - 0.5 * LUNAR_THRUST_COST).toFixed(1)}s`;
+      assert.equal(h.node("nitroTime").textContent, remaining);
+      h.keyUp("ShiftRight");
+      for (let i = 0; i < 0.25 / GOAL_STEP; i++) h.tick(tickMs);
+      assert.equal(jets.mock.calls.at(-1)!.arguments[3]?.thrusting, false);
+      assert.equal(h.node("nitroTime").textContent, remaining);
+      jets.mock.restore();
+      rover.mock.restore();
       leave();
       VehiclePhysics.prototype.solve = stub;
       borrow("summit", "2026-12-29");

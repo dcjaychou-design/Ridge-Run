@@ -34,7 +34,7 @@ export function landingCue(
   const gravity = getLiveTuning().gravity * scale;
   // Travel is compression *after* first contact, including on the rover.
   // Keep the neutral wheel reach and extend the horizon for low-gravity arcs.
-  const samples = Math.ceil(26 / Math.min(1, Math.sqrt(scale)));
+  const samples = Math.min(78, Math.ceil(26 / Math.min(1, Math.sqrt(scale))));
   const bottom = (t: number) => car.y + car.vy * t + gravity * t * t / 2 + rideHeight;
   let previous = 0;
   for (let step = 1; step <= samples; step++) {
