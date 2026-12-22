@@ -1,11 +1,18 @@
 import {
+  CARGO_CRATES,
   GHOST_ALPHA,
   GHOST_FINISHED_ALPHA,
+  HOP_COOLDOWN,
   START_X,
+  TRAILER_HALF_WIDTH,
+  TRAILER_HITCH,
+  TRAILER_LENGTH,
+  TRAILER_WHEEL_RADIUS,
+  TRAILER_WHEEL_Y,
 } from "../constants";
 import { ghostProgress } from "../ghost/GhostSystem";
 import type { GhostPose } from "../ghost/GhostSystem";
-import { LIVERIES, liveryHalo } from "../liveries";
+import { LIVERIES, liveryFlames, liveryHalo } from "../liveries";
 import { heightAt, slopeAt } from "../physics/terrain";
 import type {
   CarState,
@@ -32,10 +39,19 @@ export interface VehicleVisual {
   parts: EquippedParts;
   livery?: LiveryId;
   gliding?: boolean;
+  thrusting?: boolean;
+  hopCooldown?: number;
 }
 
 // One player, four different rivals and a spare slot for a recent garage preview.
 const BODY_SPRITE_LIMIT = 6;
+
+// The tractor's displayLength describes the rigid chassis only. Replays and
+// stills have no trailer pose; park the drawbar straight behind the hitch.
+const BED_X = TRAILER_HITCH.x - TRAILER_LENGTH;
+function rearExtension(config: VehicleConfig): number {
+  return config.id === "cargo" ? TRAILER_HALF_WIDTH - BED_X - config.displayLength / 2 : 0;
+}
 
 /** Attachment points on the painted panels in centimetres. The deck takes
  * either a wing or a fuel rack. Each machine keeps its own engine location. */
@@ -47,6 +63,9 @@ const MOUNTS: Record<VehicleConfig["id"], {
   truck:   { deck: [-174, -94], engine: [25, -50], size: 1.2 },
   glider:  { deck: [-132, -39], engine: [115, -25], size: 0.94 },
   crawler: { deck: [-126, -60], engine: [-78, -41], size: 1.1 },
+  hopper:  { deck: [-114, -40], engine: [103, -32], size: 0.88 },
+  cargo:   { deck: [-111, -49], engine: [118, -38], size: 1 },
+  lunar:   { deck: [-117, -51], engine: [-82, -34], size: 0.92 },
 };
 
 /**
@@ -102,7 +121,7 @@ export class VehicleRenderer {
     if (night > 0.05 && !car.crashed) {
       this.drawHeadlightCone(ctx, config, night, time);
     }
-    this.drawMachine(ctx, config, car.wheelSpin, time, visual, car.wheelCompression, rc.quality?.tier === "lite");
+    this.drawMachine(ctx, config, car.wheelSpin, time, visual, car, rc.quality?.tier === "lite");
     if (!car.crashed && config.id === "rally") this.runningLights(ctx, time, night);
     ctx.restore();
   }
@@ -221,8 +240,10 @@ export class VehicleRenderer {
     visual?: VehicleVisual,
   ): void {
     const openWing = visual?.gliding && config.id === "glider";
+    const extension = rearExtension(config);
+    const length = config.displayLength + extension;
     const scale = Math.min(
-      width / (config.displayLength + (openWing ? 1.5 : 1.1)),
+      width / (length + (openWing ? 1.5 : 1.1)),
       height / (config.displayHeight + (openWing ? 1.15 : 0.55)),
     );
     const bob = Math.sin(time * 1.7) * 0.025;
@@ -245,7 +266,7 @@ export class VehicleRenderer {
 
     // turntable shadow
     const platformY = scale * (config.wheelRadius + config.wheelLocalY) + scale * 0.06;
-    const platformWidth = scale * config.displayLength * 0.5;
+    const platformWidth = scale * length * 0.5;
     ctx.fillStyle = "#0a2025";
     ctx.beginPath(); ctx.ellipse(0, platformY + scale * 0.055, platformWidth, scale * 0.2, 0, 0, TAU); ctx.fill();
     const platform = ctx.createLinearGradient(0, platformY - scale * 0.14, 0, platformY + scale * 0.15);
@@ -257,7 +278,7 @@ export class VehicleRenderer {
     ctx.ellipse(
       0,
       scale * (config.wheelRadius + config.wheelLocalY) + scale * 0.08,
-      scale * config.displayLength * 0.4,
+      scale * length * 0.4,
       scale * 0.14,
       0,
       0,
@@ -266,7 +287,7 @@ export class VehicleRenderer {
     ctx.fill();
 
     ctx.scale(scale, scale);
-    ctx.translate(0, bob);
+    ctx.translate(extension * 0.5, bob);
     ctx.rotate(Math.sin(time * 0.7) * 0.015);
     this.drawMachine(
       ctx,
@@ -303,13 +324,27 @@ export class VehicleRenderer {
       : GHOST_ALPHA;
     const cullX = Math.max(160, s * config.displayLength * 0.72 + 40);
     const cullY = Math.max(140, s * config.displayHeight * 1.1 + 40);
-    const offscreen =
+    let offscreen =
       sx < -s * config.displayLength * 0.35 ||
       sx > W + s * config.displayLength * 0.35 ||
       sy < -s * config.displayHeight * 0.55 ||
       sy > H + s * config.displayHeight * 0.7;
 
-    if (sx < -cullX || sx > W + cullX || sy < -cullY || sy > H + cullY) {
+    // A visible trailer still belongs to the same hologram and nameplate.
+    // Hand it to the radar only once the entire convoy leaves the screen.
+    const extension = rearExtension(config);
+    if (extension && offscreen) {
+      const c = Math.cos(pose.angle), sn = Math.sin(pose.angle);
+      const tx = sx + s * (BED_X * c - TRAILER_HITCH.y * sn);
+      const ty = sy + s * (BED_X * sn + TRAILER_HITCH.y * c);
+      const margin = s * TRAILER_HALF_WIDTH;
+      if (tx < -margin || tx > W + margin || ty < -margin || ty > H + margin) {
+        return { sx, sy, offscreen: true };
+      }
+      offscreen = false;
+    }
+
+    if (offscreen && (sx < -cullX || sx > W + cullX || sy < -cullY || sy > H + cullY)) {
       return { sx, sy, offscreen: true };
     }
 
@@ -383,9 +418,9 @@ export class VehicleRenderer {
     ctx.stroke();
     ctx.shadowBlur = 0;
 
-    const frameX = -config.displayLength * 0.56;
+    const frameX = -config.displayLength * 0.56 - extension;
     const frameY = -config.displayHeight * 0.86;
-    const frameW = config.displayLength * 1.12;
+    const frameW = config.displayLength * 1.12 + extension;
     const frameH = config.displayHeight * 0.98;
     ctx.save();
     roundRect(ctx, frameX, frameY, frameW, frameH, 0.14);
@@ -558,7 +593,11 @@ export class VehicleRenderer {
     ctx.save();
     ctx.translate(x, y);
     ctx.rotate(angle);
-    ctx.scale(scale, scale);
+    const extension = rearExtension(config);
+    // Fit the complete convoy into the poster slot, keeping tyres on its baseline.
+    const heroScale = scale * config.displayLength / (config.displayLength + extension);
+    ctx.translate(extension * heroScale / 2, (scale - heroScale) * (config.wheelRadius + config.wheelLocalY));
+    ctx.scale(heroScale, heroScale);
     this.drawMachine(
       ctx,
       config,
@@ -575,16 +614,22 @@ export class VehicleRenderer {
     wheelSpin: number[],
     time: number,
     visual?: VehicleVisual,
-    compression?: number[],
+    car?: CarState,
     lite = false,
   ): void {
+    const compression = car?.wheelCompression;
     const tire = visual?.parts.tire ?? "stock";
     const coils = (visual?.upgrades.suspension ?? 1) >= 5;
     const livery: LiveryId = visual?.livery ?? "factory";
     if (config.id === "glider" && visual?.gliding) this.drawSail(ctx, time, lite, livery);
+    if (config.id === "cargo") this.drawTrailer(ctx, config, car, wheelSpin[0] ?? 0, tire, livery, lite);
+    if (config.id === "lunar" && visual?.thrusting && !car?.crashed) this.drawJet(ctx, config, time, livery, lite);
     this.drawRunningGear(ctx, config, wheelSpin, compression, tire, lite);
     this.drawBodySprite(ctx, config, visual, coils, tire, livery);
     if (config.id === "moto") this.drawMotoAntenna(ctx, time);
+    if (config.id === "hopper" || config.id === "lunar") {
+      this.drawStruts(ctx, config, compression, visual?.hopCooldown ?? car?.hopCooldown ?? 0, lite);
+    }
     if (coils) this.drawCoils(ctx, config, compression);
     const tracked = config.id === "crawler";
     if (tracked) this.drawBelt(ctx, config, wheelSpin[0]!, compression, tire, lite);
@@ -639,6 +684,9 @@ export class VehicleRenderer {
         case "truck": this.drawTruck(c, livery); break;
         case "glider": this.drawGlider(c, livery); break;
         case "crawler": this.drawCrawler(c, livery); break;
+        case "hopper": this.drawHopper(c, config, livery); break;
+        case "cargo": this.drawCargo(c, config, livery); break;
+        case "lunar": this.drawLunar(c, config, livery); break;
       }
       this.drawHardware(c, config, stage, mod, tire, coils);
       c.restore();
@@ -811,6 +859,7 @@ export class VehicleRenderer {
       const { x, y } = config.exhaustPoint;
       ctx.save(); ctx.translate(x * 100, y * 100);
       if (config.id === "truck") ctx.rotate(Math.PI / 2);
+      if (config.id === "lunar") ctx.rotate(Math.atan2(-config.exhaustDir.y, -config.exhaustDir.x));
       if (config.id === "moto") ctx.translate(-15, -24);
       ctx.scale(size, size);
       for (const offset of [-7, 4]) {
@@ -873,6 +922,9 @@ export class VehicleRenderer {
         truck: [34,-34,35,-99,120,-99,165,-45],
         glider: [-98,-26,-58,-76,28,-76,90,-31],
         crawler: [-36,-41,-28,-105,93,-105,146,-52],
+        hopper: [-98,-42,-54,-74,25,-74,87,-39],
+        cargo: [-48,-33,-35,-90,71,-90,124,-43],
+        lunar: [-89,-36,-59,-84,44,-84,95,-51],
       }[config.id];
       rule(ink, 9, ...cage); rule(gold, 5, ...cage); rule(pearl, 1.4, ...cage);
       const [x,y,topX,topY] = cage;
@@ -1301,6 +1353,225 @@ export class VehicleRenderer {
       ctx.strokeStyle = tire === "studs" ? "#e1faff" : "#879095";
       ctx.lineWidth = tire === "studs" ? 0.12 : 0.035; ctx.stroke();
     }
+    ctx.restore();
+  }
+
+  /** The two specialty suspensions have visible actuators even before the
+   * coil upgrade. Telescope the ram to the solver hub, never offset the tyre. */
+  private drawStruts(
+    ctx: CanvasRenderingContext2D, config: VehicleConfig, compression: number[] | undefined,
+    cooldown: number, lite: boolean,
+  ): void {
+    const hopper = config.id === "hopper";
+    const pulse = hopper && cooldown > HOP_COOLDOWN - 0.24;
+    const accent = hopper ? (pulse ? "#fff8a7" : "#ff6237") : "#b5a3ff";
+    ctx.save(); ctx.lineCap = "round";
+    for (let i = 0; i < config.wheelPositions.length; i++) {
+      const wx = config.wheelPositions[i]!, wy = config.wheelLocalY - (compression?.[i] ?? 0);
+      const x = Math.sign(wx) * (hopper ? 0.46 : 0.58), y = hopper ? -0.21 : -0.08;
+      const length = Math.hypot(wx - x, wy - y);
+      ctx.save(); ctx.translate(x, y); ctx.rotate(Math.atan2(wy - y, wx - x));
+      ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(length, 0);
+      ctx.lineWidth = 0.13; ctx.strokeStyle = "#101c2a"; ctx.stroke();
+      ctx.lineWidth = 0.066; ctx.strokeStyle = "#d4e3e6"; ctx.stroke();
+      const sleeve = length * (pulse ? 0.32 : 0.55);
+      ctx.fillStyle = "#132536"; ctx.fillRect(-0.05, -0.1, sleeve + 0.05, 0.2);
+      ctx.fillStyle = accent; ctx.fillRect(-0.025, -0.071, sleeve, 0.142);
+      if (!lite) {
+        ctx.fillStyle = "#ffffff91"; ctx.fillRect(0, -0.055, sleeve - 0.04, 0.028);
+        ctx.fillStyle = "#42526c"; ctx.fillRect(sleeve - 0.08, -0.09, 0.05, 0.18);
+      }
+      ctx.restore();
+    }
+    if (hopper) {
+      ctx.fillStyle = "#101c2a"; ctx.fillRect(-0.32, 0.16, 0.64, 0.1);
+      ctx.fillStyle = cooldown > 0 ? accent : "#67ffca";
+      ctx.fillRect(-0.29, 0.18, 0.58 * clamp(1 - cooldown / HOP_COOLDOWN, 0, 1), 0.06);
+    }
+    ctx.restore();
+  }
+
+  /** A live, livery-coloured plume exits the same angled bell used by the
+   * particle system. Scene time freezes its shape along with the vehicle. */
+  private drawJet(ctx: CanvasRenderingContext2D, config: VehicleConfig, time: number, livery: LiveryId, lite: boolean): void {
+    const [core, plume, tip] = liveryFlames(livery);
+    const length = 1.08 + 0.13 * Math.sin(time * 35) + 0.07 * Math.sin(time * 57);
+    ctx.save(); ctx.translate(config.exhaustPoint.x, config.exhaustPoint.y);
+    ctx.rotate(Math.atan2(config.exhaustDir.y, config.exhaustDir.x));
+    ctx.globalCompositeOperation = "lighter";
+    if (!lite) {
+      ctx.fillStyle = withAlpha(tip, 0.36);
+      ctx.beginPath(); ctx.ellipse(length * 0.64, 0, length * 0.74, 0.2, 0, 0, TAU); ctx.fill();
+    }
+    ctx.fillStyle = plume;
+    ctx.beginPath(); ctx.moveTo(0, -0.08); ctx.lineTo(0.34, -0.14); ctx.lineTo(length, 0);
+    ctx.lineTo(0.34, 0.14); ctx.lineTo(0, 0.08); ctx.fill();
+    ctx.fillStyle = core;
+    ctx.beginPath(); ctx.moveTo(0, -0.06); ctx.lineTo(length * 0.71, 0); ctx.lineTo(0, 0.06); ctx.fill();
+    ctx.restore();
+  }
+
+  /** Live bed, cargo and axle. RR2 only stores the tractor, so the garage,
+   * posters and replays use the same fully loaded, straight resting pose. */
+  private drawTrailer(
+    ctx: CanvasRenderingContext2D, config: VehicleConfig, car: CarState | undefined,
+    spin: number, tire: TireId, livery: LiveryId, lite: boolean,
+  ): void {
+    const trailer = car?.trailer, half = TRAILER_HALF_WIDTH;
+    const pal = LIVERIES[livery].palette;
+    const color = livery === "factory" ? config.accent : pal.accent;
+    const wy = TRAILER_WHEEL_Y - (trailer?.wheelCompression ?? 0);
+    const ink = "#101c2a";
+    ctx.save();
+    if (car && trailer) {
+      // Undo the tractor rotation before translating by a world-space vector.
+      ctx.rotate(-car.angle); ctx.translate(trailer.x - car.x, trailer.y - car.y); ctx.rotate(trailer.angle);
+    } else ctx.translate(BED_X, TRAILER_HITCH.y);
+
+    ctx.fillStyle = ink; ctx.fillRect(half - 0.1, -0.066, TRAILER_LENGTH - half + 0.1, 0.132);
+    ctx.fillStyle = "#8fa7b4"; ctx.fillRect(half, -0.035, TRAILER_LENGTH - half, 0.05);
+    ctx.fillStyle = ink; ctx.beginPath(); ctx.arc(TRAILER_LENGTH, 0, 0.097, 0, TAU); ctx.fill();
+    ctx.fillStyle = color; ctx.beginPath(); ctx.arc(TRAILER_LENGTH, 0, 0.046, 0, TAU); ctx.fill();
+
+    // Each remaining package has its own lid, straps and bright supply cross.
+    const slot = (2 * half - 0.12) / CARGO_CRATES;
+    const crates = trailer?.crates ?? CARGO_CRATES;
+    for (let i = 0; i < crates; i++) {
+      ctx.save(); ctx.translate(half - 0.06 - (i + 0.5) * slot, -0.1);
+      ctx.fillStyle = ink; ctx.fillRect(-0.48 * slot, -0.58, 0.96 * slot, 0.58);
+      ctx.fillStyle = "#c37739"; ctx.fillRect(-0.42 * slot, -0.53, 0.84 * slot, 0.52);
+      ctx.fillStyle = "#ffcd76"; ctx.fillRect(-0.43 * slot, -0.52, 0.86 * slot, 0.09);
+      if (!lite) {
+        ctx.fillStyle = "#713a29";
+        ctx.fillRect(-0.33 * slot, -0.56, 0.045, 0.54); ctx.fillRect(0.26 * slot, -0.56, 0.045, 0.54);
+        ctx.fillStyle = "#893e22"; ctx.fillRect(-0.12, -0.39, 0.24, 0.24);
+      }
+      ctx.fillStyle = "#fff8da";
+      ctx.fillRect(-0.036, -0.37, 0.072, 0.2); ctx.fillRect(-0.1, -0.306, 0.2, 0.072);
+      ctx.restore();
+    }
+    ctx.beginPath(); ctx.moveTo(-0.57, 0.05); ctx.lineTo(0, wy); ctx.lineTo(0.53, 0.05);
+    ctx.strokeStyle = ink; ctx.lineWidth = 0.09; ctx.stroke();
+    ctx.strokeStyle = "#83949c"; ctx.lineWidth = 0.044; ctx.stroke();
+    ctx.fillStyle = ink; ctx.fillRect(-half, -0.1, half * 2, 0.23);
+    ctx.fillStyle = color; ctx.fillRect(-half + 0.03, -0.068, half * 2 - 0.06, 0.082);
+    ctx.fillStyle = "#ff4828"; ctx.fillRect(-half, -0.04, 0.1, 0.13);
+    if (!lite) {
+      ctx.fillStyle = "#ffc775";
+      for (let i = 0; i < 6; i++) ctx.fillRect(-0.95 + i * 0.35, 0.05, 0.13, 0.04);
+    }
+    this.drawTire(ctx, config, 0, wy, TRAILER_WHEEL_RADIUS,
+      trailer?.wheelSpin ?? spin * config.wheelRadius / TRAILER_WHEEL_RADIUS, false, tire, lite);
+    ctx.restore();
+  }
+
+  /** Common enamel and race plate. These only run on cache misses. */
+  private specialtyKit(ctx: CanvasRenderingContext2D, config: VehicleConfig, livery: LiveryId, mid: string, dark: string) {
+    const kit = this.paintKit(ctx);
+    const pal = LIVERIES[livery].palette, custom = livery !== "factory";
+    const enamel = ctx.createLinearGradient(0, -86, 0, 23);
+    enamel.addColorStop(0, custom ? pal.bodyTop : config.accent);
+    enamel.addColorStop(0.6, custom ? pal.bodyMid : mid);
+    enamel.addColorStop(1, custom ? pal.bodyDark : dark);
+    const plate = (x: number, y: number) => {
+      kit.box(kit.ink, x - 31, y - 21, 62, 42, 3); kit.box(kit.pearl, x - 28, y - 18, 56, 36, 2);
+      ctx.fillStyle = kit.ink; ctx.font = "italic 1000 32px Arial,sans-serif";
+      ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(config.number, x - 1, y + 1);
+    };
+    return { ...kit, enamel, plate, stripe: custom ? pal.accent : config.accent, trim: pal.secondary };
+  }
+
+  private drawHopper(ctx: CanvasRenderingContext2D, config: VehicleConfig, livery: LiveryId): void {
+    ctx.save(); ctx.scale(0.01, 0.01);
+    const { ink, pearl, panel, box, rule, enamel, stripe, trim, plate } = this.specialtyKit(ctx, config, livery, "#ef452e", "#832548");
+    // Open-tub buggy: wedge nose, stepped rear deck and exposed hydraulic tanks.
+    panel(ink, [-139,20,0,30,143,17,137,0,-132,0], 3);
+    panel(enamel, [-139,8,-137,-32,-99,-44,-54,-75,25,-75,87,-40,130,-29,143,-16,143,10,42,20,-94,17], 4);
+    panel(ink, [-99,-39,-53,-71,24,-71,79,-39,58,-28,-91,-28], 2);
+    panel("#27516b", [-86,-35,-51,-66,21,-66,66,-37,40,-31,-80,-31]);
+    panel("#9cdce377", [-35,-65,-8,-65,-29,-32,-59,-32]);
+    rule(trim, 4, -98,-43,-53,-73,24,-73,83,-40);
+    rule(ink, 6, -65,-31,-42,-68,-12,-29); rule(stripe, 3, -65,-31,-42,-68,-12,-29);
+    box(pearl, -8,-60,25,25,10); box(ink,0,-55,20,11,4); box("#79f2eb",2,-53,15,3);
+    rule(ink, 6, 13,-30,34,-37,38,-29); rule("#ff8249", 4, -6,-32,17,-39,31,-35);
+    panel(trim, [-132,-28,-64,-29,-31,-4,-43,10,-86,-12,-138,-16]);
+    panel(ink, [22,10,60,-27,111,-31,82,-13,54,15]);
+    panel(stripe, [33,10,65,-24,90,-26,55,8]);
+    for (const x of [-122,-106]) {
+      box(ink,x,-38,14,29,5); box("#91d8dd",x+3,-35,8,23,3); box(pearl,x+4,-34,3,15);
+      rule(ink,3,x+7,-11,x+7,-5,-69,-5,-53,-18);
+    }
+    for (const x of [-103,103]) {
+      panel(ink, [x-41,14,x-36,-3,x-21,-13,x+22,-13,x+39,-1,x+42,15]);
+      rule(trim, 3, x-36,-4,x-22,-14,x+20,-14,x+38,-3);
+    }
+    box(ink,121,-22,21,16,3); box("#fffabe",128,-18,13,10,2);
+    box(ink,-144,-5,15,16,2); box("#98a9ba",-143,1,11,7,1);
+    box("#ff604a",-139,-22,6,12,1); plate(0,-7);
+    ctx.restore();
+  }
+
+  private drawCargo(ctx: CanvasRenderingContext2D, config: VehicleConfig, livery: LiveryId): void {
+    ctx.save(); ctx.scale(0.01, 0.01);
+    const { ink, pearl, panel, box, rule, enamel, stripe, trim, plate } = this.specialtyKit(ctx, config, livery, "#317975", "#163946");
+    // Short-wheelbase tractor with a split windscreen and ribbed recovery lockers.
+    panel(ink, [-153,25,0,31,159,22,155,0,-151,-2], 3);
+    panel(enamel, [-153,12,-150,-38,-120,-49,-47,-49,-35,-91,71,-91,125,-44,152,-36,159,-24,159,13,-48,19], 4);
+    box(ink,-145,-44,93,39,3); box(stripe,-141,-41,86,30,2);
+    for (let x = -133; x < -61; x += 14) rule("#482c3466", 4, x,-36,x,-15);
+    box(ink,-109,-31,17,8,2); box(pearl,-106,-30,11,3,1);
+    panel(trim, [-44,-46,-34,-90,70,-90,126,-43,145,-38,-45,-33]);
+    panel(ink, [-39,-44,-29,-84,66,-84,114,-45], 2);
+    panel("#345a6a", [-33,-49,-24,-79,36,-79,39,-49]);
+    panel("#7aafba", [44,-79,64,-79,102,-49,48,-49]);
+    panel("#c0f6ef66", [-18,-79,5,-79,-16,-49,-31,-49]);
+    rule(ink, 4, 82,-68,102,-68,104,-54); box(ink,98,-67,15,17,2); box("#81a8ae",102,-64,8,9,1);
+    rule(stripe, 6, -41,-32,143,-32); rule(trim, 2, -42,-26,140,-26);
+    box(ink,-35,-91,105,9,2);
+    for (let x = -27; x < 64; x += 20) box("#ffbd43",x,-90,12,5,1);
+    box(ink,131,-30,26,41,2); box("#ffc043",137,-23,19,19,2); box("#fffbe5",146,-20,10,13,1);
+    box(ink,-156,-29,12,19,2); box("#fa5538",-155,-27,8,12,1);
+    rule(ink, 10, -143,14,TRAILER_HITCH.x*100,TRAILER_HITCH.y*100);
+    rule("#92a6b7", 4, -142,14,TRAILER_HITCH.x*100,TRAILER_HITCH.y*100);
+    for (const x of [-110,110]) {
+      panel(ink, [x-46,19,x-42,-8,x-24,-20,x+24,-20,x+42,-8,x+46,19]);
+      rule(stripe, 3, x-43,-6,x-24,-20,x+24,-20,x+43,-6);
+      for (let i = -1; i <= 1; i++) box(pearl,x+i*21,-16,3,3,1);
+    }
+    box("#909cac",-53,16,110,8,2); box(ink,-39,-23,12,5,1); plate(8,-7);
+    ctx.restore();
+  }
+
+  private drawLunar(ctx: CanvasRenderingContext2D, config: VehicleConfig, livery: LiveryId): void {
+    ctx.save(); ctx.scale(0.01, 0.01);
+    const { ink, pearl, panel, box, rule, enamel, stripe, trim, plate } = this.specialtyKit(ctx, config, livery, "#ede8fa", "#726697");
+    // Pressurised cabin, gold visor, photovoltaic deck and angled thruster bell.
+    panel(ink, [-145,20,0,29,148,17,131,-12,-135,-8], 3);
+    panel(enamel, [-145,9,-141,-33,-124,-52,-82,-52,-59,-86,44,-86,94,-53,133,-39,148,-14,145,11,15,22,-113,16], 4);
+    panel(ink, [-76,-48,-55,-80,40,-80,88,-50,75,-34,-45,-34], 2);
+    const glass = ctx.createLinearGradient(0,-78,0,-36);
+    glass.addColorStop(0,"#192040"); glass.addColorStop(0.65,"#544797"); glass.addColorStop(1,"#94e0ee");
+    panel(glass, [-67,-49,-51,-76,39,-76,80,-49,71,-40,-42,-40]);
+    panel("#fff8e84d", [-38,-76,-17,-76,-43,-40,-59,-47]);
+    rule(ink, 5, 33,-78,53,-37); rule(trim, 2, 34,-78,54,-37);
+    box("#f4f2ff",-9,-70,31,31,12); box(ink,-3,-66,27,20,8); box("#ffb54a",0,-63,22,13,6);
+    rule(pearl, 2, 6,-60,18,-60); rule(ink, 5, -2,-37,20,-41,32,-39);
+    panel(ink, [-141,-33,-124,-51,-82,-51,-67,-31,-77,-17,-133,-17]);
+    for (let i = 0; i < 5; i++) {
+      const x = -127 + i*11;
+      panel("#685eaa", [x,-45,x+8,-45,x+4,-23,x-4,-23]);
+    }
+    rule("#c6c9ff", 1.5, -131,-34,-78,-34);
+    panel(stripe, [-130,-9,-43,-24,47,-24,104,-40,132,-34,72,-4,-102,8]);
+    panel(ink, [68,-19,106,-35,128,-31,88,-13]);
+    for (const x of [-120,120]) {
+      rule(ink, 8, x-35,5,x-23,-7,x+20,-7,x+33,4);
+      rule(trim, 3, x-35,4,x-23,-8,x+20,-8,x+33,3);
+    }
+    box(ink,124,-23,19,18,4); box("#d2fbff",130,-20,12,13,3);
+    panel(ink, [-143,6,-134,-4,-110,0,-126,22]); rule("#8adcf9", 4, -141,6,-127,19);
+    box(ink,-40,14,80,10,3); rule("#7ae4fe", 2, -34,18,34,18);
+    plate(0,-9);
     ctx.restore();
   }
 

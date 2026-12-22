@@ -1,10 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { STAGE_LENGTH } from "../src/constants.ts";
+import {
+  CARGO_CRATES, GEOTHERMAL_PERIOD, HOP_COOLDOWN, ROCK_FALL_TIME, STAGE_LENGTH,
+  TRAILER_HALF_WIDTH, TRAILER_HITCH, TRAILER_LENGTH, TRAILER_WHEEL_Y, VEHICLES, VEHICLE_ORDER,
+} from "../src/constants.ts";
 import { biomePaletteAt, stageInfoAt } from "../src/physics/biomes.ts";
 import { setWorldSeed } from "../src/physics/terrain.ts";
 import { bridgeForSegment, bridgeY, newBridgeState, windZoneForSegment } from "../src/physics/crossings.ts";
-import { newPropState } from "../src/physics/trackProps.ts";
+import { geothermalPhase, geothermalVentForSegment, newPropState, propsForSegment, rockPosition } from "../src/physics/trackProps.ts";
 import { drawTrackProps } from "../src/render/PropRenderer.ts";
 import { AtmosphereRenderer } from "../src/render/AtmosphereRenderer.ts";
 import { MountainRenderer } from "../src/render/MountainRenderer.ts";
@@ -20,7 +23,6 @@ import { SkyRenderer } from "../src/render/SkyRenderer.ts";
 import { TerrainRenderer } from "../src/render/TerrainRenderer.ts";
 import { VehicleRenderer, type VehicleVisual } from "../src/render/VehicleRenderer.ts";
 import { readViewportMetrics } from "../src/ui/ViewportController.ts";
-import { VEHICLES, VEHICLE_ORDER } from "../src/constants.ts";
 import { VehiclePhysics } from "../src/physics/VehiclePhysics.ts";
 import type { GhostRecord, RenderContext, VehicleId } from "../src/types.ts";
 
@@ -626,24 +628,188 @@ test("body cache follows visible upgrades and both slots; old canvases are recyc
   assert.ok(h.live.some(s => s.startsWith("fillText:RIDGE,")));
 });
 
-test("five numbered silhouettes share previews and posters, while rival ghosts default to factory trim", t => {
+test("all numbered silhouettes share previews and posters, while rival ghosts default to factory trim", t => {
   const h = vehicleHarness(t);
   h.visual.parts = { tire: "slick", mod: "tank" };
   for (const id of VEHICLE_ORDER) {
     h.preview(id);
     const config = VEHICLES[id];
-    const body = h.bodies.at(-1)!;
-    assert.ok(body.some(s => s.startsWith(`fillText:${config.number},`)), id);
+    const body = h.bodies.find(log => log.some(s => s.startsWith(`fillText:${config.number},`)));
+    assert.ok(body, id);
+    const baked = h.bodies.length + h.clears;
     h.renderer.drawHero(h.rc.ctx, config, 100, 200, 60, 0, 1, 2, h.visual);
+    assert.equal(h.bodies.length + h.clears, baked, `${id} poster reused its preview`);
   }
-  assert.equal(h.bodies.length, 5);
+  assert.equal(h.bodies.length, 6);
+  assert.equal(h.clears, VEHICLE_ORDER.length - 6);
   h.live.length = 0;
   const record: GhostRecord = { version: 1, mode: "standard", mapId: "medley", seed: 0,
     vehicleId: "glider", distance: 300, frames: [] };
   h.renderer.drawGhost(h.rc, VEHICLES.glider, { x: 6, y: 0, angle: 0, finished: false }, record, "rival", 0);
   assert.equal(h.bodies.length, 6);
   assert.ok(!h.live.some(s => s.startsWith("fillText:RIDGE,")));
-  assert.ok(!h.bodies.at(-1)!.includes("fillStyle:#ce4424"));
+  assert.ok(h.bodies.some(body => body.some(s => s.startsWith("fillText:24,")) && !body.includes("fillStyle:#ce4424")));
+});
+
+test("specialty rigs draw each collision probe and all installed parts across livery changes", t => {
+  const h = vehicleHarness(t);
+  h.visual.upgrades.engine = 9;
+  h.visual.upgrades.suspension = 5;
+  h.visual.parts.tire = "mud";
+  for (const id of ["hopper", "cargo", "lunar"] as const) {
+    const config = VEHICLES[id];
+    const art = new Set<string>();
+    for (const livery of LIVERY_ORDER) {
+      h.visual.livery = livery;
+      for (const mod of ["standard", "cage", "wing", "tank", "turbo"] as const) {
+        h.visual.parts.mod = mod;
+        const index = (h.bodies.length + h.clears) % 6;
+        h.preview(id);
+        const body = h.bodies[index]!;
+        for (const p of [...config.roofPoints, ...config.chassisPoints]) {
+          const vertex = `${Math.round(p.x * 100)},${Math.round(p.y * 100)}`;
+          assert.ok(body.includes(`lineTo:${vertex}`) || body.includes(`moveTo:${vertex}`), `${id} missing ${vertex}`);
+        }
+        art.add(body.join(";"));
+        assert.ok(h.live.includes("fillStyle:#80634e"));
+      }
+    }
+    assert.equal(art.size, LIVERY_ORDER.length * 5, `${id} must paint every combination distinctly`);
+  }
+  assert.equal(h.bodies.length, 6);
+});
+
+test("the supply bed pivots independently, loses its cargo live and has a clean ghost fallback", t => {
+  const h = vehicleHarness(t), config = VEHICLES.cargo;
+  const car = new VehiclePhysics(config).car;
+  const bed = car.trailer = {
+    x: car.x - 3, y: car.y + 0.5, angle: -0.25, vx: 0, vy: 0, omega: 0,
+    wheelCompression: 0.12, wheelSpin: 2.31, wheelWorld: { x: 0, y: 0 }, contact: true, crates: CARGO_CRATES,
+  };
+  car.angle = 0.18;
+  const draw = () => {
+    h.live.length = 0;
+    h.renderer.draw(h.rc, car, config, h.visual);
+    return [...h.live];
+  };
+  const boxes = () => h.live.filter(s => s === "fillStyle:#fff8da").length;
+  const loaded = draw();
+  assert.equal(boxes(), CARGO_CRATES);
+  assert.ok(loaded.includes("translate:-3,0.5") && loaded.includes("rotate:-0.25"));
+  assert.ok(loaded.includes(`translate:0,${TRAILER_WHEEL_Y - bed.wheelCompression}`) && loaded.includes("rotate:2.31"));
+  assert.deepEqual(draw(), loaded, "a paused bed must stay in its given pose");
+  bed.angle = 0.37; bed.wheelSpin = 3.19; bed.wheelCompression = 0;
+  h.rc.quality = QUALITY_PROFILES.lite;
+  for (let remaining = CARGO_CRATES; remaining >= 0; remaining--) {
+    bed.crates = remaining;
+    const lite = draw();
+    assert.equal(boxes(), remaining);
+    assert.ok(lite.includes("rotate:0.37") && lite.includes("rotate:3.19") && lite.length < loaded.length);
+  }
+  h.preview("cargo");
+  const rear = TRAILER_HITCH.x - TRAILER_LENGTH - TRAILER_HALF_WIDTH;
+  const shift = -(rear + config.displayLength / 2) / 2;
+  assert.ok(h.live.includes(`translate:${shift},0`), "centre the complete convoy on its turntable");
+  assert.equal(boxes(), CARGO_CRATES);
+  const record: GhostRecord = { version: 1, mode: "standard", mapId: "medley", seed: 0,
+    vehicleId: "cargo", distance: 300, frames: [] };
+  h.live.length = 0;
+  const ghost = (x: number) => h.renderer.drawGhost(h.rc, config, { x, y: 0, angle: 0, finished: false }, record, "rival", 0);
+  const edge = h.rc.view.x + h.rc.width / (2 * h.rc.view.scale);
+  assert.equal(ghost(edge + 3).offscreen, false, "trailer still on screen");
+  assert.equal(boxes(), CARGO_CRATES);
+  assert.ok(h.live.includes(`translate:${TRAILER_HITCH.x - TRAILER_LENGTH},${TRAILER_HITCH.y}`));
+  h.live.length = 0;
+  assert.equal(ghost(edge + 6).offscreen, true);
+  assert.equal(h.live.length, 0, "no hologram or nameplate under the edge radar");
+  assert.equal(h.bodies.length, 1);
+});
+
+test("hydraulic pressure, long-travel hubs and livery jets update without new body sprites", t => {
+  const h = vehicleHarness(t);
+  h.visual.livery = "carbon";
+  for (const id of ["hopper", "lunar"] as const) {
+    const config = VEHICLES[id];
+    const car = new VehiclePhysics(config).car;
+    const draw = () => {
+      h.live.length = 0;
+      h.renderer.draw(h.rc, car, config, h.visual);
+      return [...h.live];
+    };
+    const rest = draw();
+    car.wheelCompression[0] = config.suspensionTravel ?? 0.15;
+    assert.notDeepEqual(draw(), rest);
+    assert.ok(h.live.includes(`translate:${config.wheelPositions[0]},${config.wheelLocalY - car.wheelCompression[0]}`));
+    car.wheelCompression[0] = 0;
+    if (id === "hopper") {
+      h.visual.hopCooldown = HOP_COOLDOWN;
+      const pulse = draw();
+      assert.notDeepEqual(pulse, rest);
+      h.visual.hopCooldown = HOP_COOLDOWN / 2;
+      assert.notDeepEqual(draw(), pulse);
+      h.visual.hopCooldown = 0;
+      assert.deepEqual(draw(), rest);
+    } else {
+      h.visual.thrusting = true;
+      const flame = `fillStyle:${liveryFlames("carbon")[1]}`;
+      const jets = draw();
+      assert.ok(!rest.includes(flame) && jets.includes(flame));
+      assert.deepEqual(draw(), jets);
+      h.rc.time = 0.02;
+      assert.notDeepEqual(draw(), jets);
+      h.rc.quality = QUALITY_PROFILES.lite;
+      const lite = draw();
+      assert.ok(lite.includes(flame) && lite.length < jets.length);
+      car.crashed = true;
+      assert.ok(!draw().includes(flame));
+    }
+  }
+  assert.equal(h.bodies.length, 2);
+});
+
+test("geothermal phases, live falling rocks and spent lunar crystals match gameplay even in reduced motion", t => {
+  const h = vehicleHarness(t), state = newPropState();
+  const paint = (x: number, time: number, tier: "high" | "lite" = "lite") => {
+    h.rc.view.x = x;
+    h.rc.stage = stageInfoAt(x);
+    h.rc.palette = biomePaletteAt(x);
+    h.rc.quality = QUALITY_PROFILES[tier];
+    h.live.length = 0;
+    drawTrackProps(h.rc, state, time, true);
+    return [...h.live];
+  };
+  setWorldSeed(0, undefined, "volcano");
+  const vent = geothermalVentForSegment(1)!;
+  const colors = { idle: "#d54b27", warning: "#ff9e3d", eruption: "#fff69b" };
+  const seen = new Set<string>();
+  for (let i = 0; i < 60; i++) {
+    const time = i * GEOTHERMAL_PERIOD / 60;
+    const phase = geothermalPhase(vent, time);
+    if (seen.has(phase)) continue;
+    seen.add(phase);
+    const lite = paint(vent.x, time);
+    assert.ok(lite.includes(`strokeStyle:${colors[phase]}`), phase);
+    assert.deepEqual(paint(vent.x, time), lite);
+    assert.ok(paint(vent.x, time, "high").length > lite.length);
+  }
+  assert.equal(seen.size, 3);
+  const target = propsForSegment(2).find(p => p.kind === "rock")!;
+  const rock = { target, startTime: 0 };
+  state.rocks.set(target.id, rock);
+  for (const time of [0.4, ROCK_FALL_TIME - 0.1]) {
+    const { x, y } = rockPosition(rock, time);
+    const lite = paint(target.x, time);
+    assert.ok(lite.includes(`translate:${x},${y}`) && lite.includes("strokeStyle:#ff4b39"));
+    assert.ok(paint(target.x, time, "high").length > lite.length);
+  }
+  assert.ok(!paint(target.x, ROCK_FALL_TIME + 0.01).includes("strokeStyle:#ff4b39"));
+  setWorldSeed(0, undefined, "lunar");
+  const crystal = propsForSegment(1).find(p => p.kind === "crystal")!;
+  const lite = paint(crystal.x, 0);
+  assert.ok(lite.includes(`translate:${crystal.x},${crystal.y}`) && lite.includes("strokeStyle:#c4ffff"));
+  assert.ok(paint(crystal.x, 0, "high").length > lite.length);
+  state.spent.add(crystal.id);
+  assert.ok(!paint(crystal.x, 0).includes("strokeStyle:#c4ffff"));
 });
 
 test("glider fabric moves only on the live layer and remains visible at lite quality", t => {

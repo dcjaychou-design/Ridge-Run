@@ -81,7 +81,7 @@ test("continuous 0.8s engulfment triggers storm loss while escaping decays the t
 });
 
 test("every biome has a tailored storm skin and StormRenderer honors lite quality, reducedMotion and pause freeze", () => {
-  const biomes: BiomeId[] = ["alpine", "glacier", "canyon", "summit", "cavern", "fjord", "trestle"];
+  const biomes: BiomeId[] = ["alpine", "glacier", "canyon", "summit", "cavern", "fjord", "trestle", "volcano", "lunar"];
   const names = new Set<string>();
   for (const id of biomes) {
     const theme = stormThemeFor(id);

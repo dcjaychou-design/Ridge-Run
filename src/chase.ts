@@ -69,6 +69,16 @@ export const STORM_THEMES: Record<BiomeId, StormTheme> = {
     wallDeep: "#18282b", wallMid: "#67857f", crest: "#f2e1c4",
     edgeFrost: "#c7d4c4", particle: "#f5e6cc", accent: "#f5c387", kind: "mist",
   },
+  volcano: {
+    name: "火山熔岩巨浪", english: "LAVA SURGE",
+    wallDeep: "#350d1c", wallMid: "#d93716", crest: "#ffdc63",
+    edgeFrost: "#ff622e", particle: "#fff5a7", accent: "#ff8956", kind: "sand",
+  },
+  lunar: {
+    name: "月尘冲击波", english: "LUNAR SHOCKWAVE",
+    wallDeep: "#191637", wallMid: "#655ea3", crest: "#def8ff",
+    edgeFrost: "#9baffc", particle: "#e7e1ff", accent: "#a4e8ff", kind: "dust",
+  },
 };
 
 export function stormThemeFor(biomeId: BiomeId): StormTheme {

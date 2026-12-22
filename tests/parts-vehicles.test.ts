@@ -187,6 +187,10 @@ test("tire tradeoffs and passive reductions apply only to the remaining local su
   }
   near(rollingFactor("mud", "truck", "mud"), 0.65 * 0.45);
   near(rollingFactor("mud", "truck", "studs"), 0.65 * 1.06);
+  near(rollingFactor("gravel", "truck", "mud"), 0.45);
+  near(rollingFactor("gravel", "rally", "mud"), 0.45);
+  near(rollingFactor("gravel", "truck", "stock"), 1);
+  near(contactGrip(0.81, "gravel", "crawler", "slick"), 0.81);
   near(rollingFactor("ground", "truck", "studs"), 1.06);
   near(rollingFactor("ice", "truck", "studs"), 1);
 });
@@ -384,7 +388,7 @@ test("bridge spans keep both banks fixed, sag only inside the valley and occur r
   }
 });
 
-test("all five rigs can take the first trestle at speed or the valley pad at low speed from spawn", () => {
+test("all rigs can take the first trestle at speed or the valley pad at low speed from spawn", () => {
   setWorldSeed(0, undefined, "trestle");
   const span = bridgeForSegment(1)!;
   const mid = (span.start + span.end) / 2;

@@ -26,6 +26,7 @@ import {
   GOAL_STEP,
   JUMP_STAGES,
   LOW_FUEL_RATIO,
+  LUNAR_THRUST_COST,
   RESCUE_FUEL_COST,
   RESPAWN_FUEL_COST,
   SAVE_KEY,
@@ -52,6 +53,7 @@ import {
   resetRunSession,
   settleCareer,
   settleMapBest,
+  syncEarnedMaps,
   resolveRunConfig as resolveRunConfigFor,
   type ActiveGhostEntry,
   type RunConfig,
@@ -97,7 +99,7 @@ import { bridgeAt, bridgeY, contactSlope, windAt } from "./physics/crossings";
 import { fuelBurnRate, remainingNitro, requestNitro } from "./physics/fuel";
 import { canRescue, recoveryPosition } from "./physics/recovery";
 import { getWorldMap, segmentKindAt, setWorldSeed } from "./physics/terrain";
-import { stepTrackProps } from "./physics/trackProps";
+import { geothermalLiftAt, stepTrackProps } from "./physics/trackProps";
 import { isLiveTuningModified, onLiveTuningChange } from "./physics/tuning";
 import {
   AdaptiveQualityMonitor,
@@ -295,23 +297,9 @@ onLiveTuningChange(() => {
   if ((state === "playing" || state === "paused") && isLiveTuningModified()) session.runCustomTuned = true;
 });
 
-const renderCar: CarState = {
-  x: car.x,
-  y: car.y,
-  angle: car.angle,
-  vx: car.vx,
-  vy: car.vy,
-  omega: car.omega,
-  crashed: car.crashed,
-  crashTimer: car.crashTimer,
-  contactCount: car.contactCount,
-  maxX: car.maxX,
-  wheelSpin: car.wheelSpin,
-  wheelCompression: car.wheelCompression,
-  contact: car.contact,
-  wheelWorld: car.wheelWorld,
-};
+const renderCar: CarState = { ...car, trailer: undefined };
 const previousCar = { x: car.x, y: car.y, angle: car.angle, vx: car.vx };
+const previousTrailer = { x: 0, y: 0, angle: 0 };
 
 const stunts = new StuntSystem({
   save,
@@ -385,6 +373,7 @@ function targetCamera(): CameraState {
     baseScale,
     renderCar,
     nitroDriving(),
+    session.mutators,
   );
 }
 
@@ -394,12 +383,19 @@ function syncNitroUi(): void {
   button.textContent = `自动氮气辅助：${assist ? "开" : "关"}`;
   button.setAttribute("aria-pressed", String(assist));
   const boost = byId("boostBtn");
-  const glide = runConfig.vehicleId === "glider";
-  boost.hidden = assist && !glide;
-  boost.querySelector("span")!.textContent = glide && assist ? "滑翔" : "氮气";
-  boost.querySelector("small")!.textContent = glide ? "GLIDE" : "SHIFT";
-  boost.setAttribute("aria-label", glide ? "空中按住滑翔，地面配合油门喷氮气" : "氮气，接地时配合油门按住");
-  boost.title = `${glide ? "氮气 / 空中滑翔" : "氮气"} · Shift / W / ↑ · 可拖动`;
+  const { vehicleId } = runConfig;
+  const skill = vehicleId === "glider" ? { key: "GLIDE", label: "滑翔", hint: "空中按住滑翔" }
+    : vehicleId === "hopper" ? { key: "HOP", label: "弹跳", hint: "接地点按弹跳，外圈显示冷却进度" }
+    : vehicleId === "lunar" ? { key: "THRUST", label: "推进", hint: "空中按住消耗氮气微推" }
+    : null;
+  boost.hidden = assist && !skill;
+  if (skill) boost.dataset.skill = skill.key;
+  else delete boost.dataset.skill;
+  boost.querySelector("span")!.textContent = skill?.label ?? "氮气";
+  boost.querySelector("small")!.textContent = skill?.key ?? "SHIFT";
+  const hint = [skill?.hint, assist ? "接地踩油门自动喷氮气" : "接地配合油门按住喷氮气"].filter(Boolean).join("，");
+  boost.setAttribute("aria-label", hint);
+  boost.title = `${hint} · Shift / W / ↑ · 可拖动`;
   if (save.boostPos) {
     boost.style.setProperty("--boost-inset", `${save.boostPos.inset}px`);
     boost.style.setProperty("--boost-lift", `${save.boostPos.lift}px`);
@@ -540,47 +536,41 @@ function addShake(value: number): void {
   shake = Math.min(2.6, shake + value);
 }
 
-function snapVisualCar(): void {
+function rememberPose(): void {
   previousCar.x = car.x;
   previousCar.y = car.y;
   previousCar.angle = car.angle;
   previousCar.vx = car.vx;
-  renderCar.x = car.x;
-  renderCar.y = car.y;
-  renderCar.angle = car.angle;
-  renderCar.vx = car.vx;
-  renderCar.vy = car.vy;
-  renderCar.omega = car.omega;
-  renderCar.crashed = car.crashed;
-  renderCar.crashTimer = car.crashTimer;
-  renderCar.contactCount = car.contactCount;
-  renderCar.maxX = car.maxX;
-  renderCar.wheelSpin = car.wheelSpin;
-  renderCar.wheelCompression = car.wheelCompression;
-  renderCar.contact = car.contact;
-  renderCar.wheelWorld = car.wheelWorld;
+  if (car.trailer) {
+    previousTrailer.x = car.trailer.x;
+    previousTrailer.y = car.trailer.y;
+    previousTrailer.angle = car.trailer.angle;
+  }
+}
+
+function snapVisualCar(): void {
+  rememberPose();
+  syncRenderCar();
 }
 
 function syncRenderCar(): void {
-  if (state !== "playing") {
-    snapVisualCar();
-    return;
+  const alpha = state === "playing" ? clamp(accumulator / GOAL_STEP, 0, 1) : 1;
+  // Keep the articulated pose separate: interpolation must never write into the solver.
+  const trailer = renderCar.trailer;
+  Object.assign(renderCar, car);
+  renderCar.trailer = undefined;
+  if (car.trailer) {
+    const t = Object.assign(trailer ?? {}, car.trailer);
+    t.x = lerp(previousTrailer.x, car.trailer.x, alpha);
+    t.y = lerp(previousTrailer.y, car.trailer.y, alpha);
+    t.angle = lerp(previousTrailer.angle, car.trailer.angle, alpha);
+    renderCar.trailer = t;
   }
-  const alpha = clamp(accumulator / GOAL_STEP, 0, 1);
+  renderCar.hopCooldown = car.hopCooldown;
   renderCar.x = lerp(previousCar.x, car.x, alpha);
   renderCar.y = lerp(previousCar.y, car.y, alpha);
   renderCar.angle = lerp(previousCar.angle, car.angle, alpha);
   renderCar.vx = lerp(previousCar.vx, car.vx, alpha);
-  renderCar.vy = car.vy;
-  renderCar.omega = car.omega;
-  renderCar.crashed = car.crashed;
-  renderCar.crashTimer = car.crashTimer;
-  renderCar.contactCount = car.contactCount;
-  renderCar.maxX = car.maxX;
-  renderCar.wheelSpin = car.wheelSpin;
-  renderCar.wheelCompression = car.wheelCompression;
-  renderCar.contact = car.contact;
-  renderCar.wheelWorld = car.wheelWorld;
 }
 
 /* ---------- run lifecycle ---------- */
@@ -616,6 +606,8 @@ function snapshot(): HudSnapshot {
     speed: car.vx,
     state,
     crashed: car.crashed,
+    hopCooldown: car.hopCooldown,
+    crates: car.trailer?.crates,
     viewportWidth: W,
     cameraScale: camera.scale,
   });
@@ -801,6 +793,7 @@ function pauseGame(): void {
   input.disarmRestart();
   state = "paused";
   session.nitroActive = false;
+  session.thrusting = false;
   input.clearPressed();
   audio.updateEngine(false, false, 0, false);
   hud.hideToast();
@@ -840,6 +833,7 @@ function openRogueliteDraft(): void {
   session.draftSlowTimer = 0;
   state = "paused";
   session.nitroActive = false;
+  session.thrusting = false;
   input.clearPressed();
   audio.updateEngine(false, false, 0, false);
   audio.draftOpen();
@@ -923,6 +917,7 @@ function endRun(reason: RunEndReason): void {
   let trialBestMedal: ReturnType<typeof settleTrialResult>["bestMedal"] = null;
   let trialImproved = false;
 
+  const beforeMaps = save.unlockedMaps;
   const customRun = session.runCustomTuned || isLiveTuningModified();
   if (!customRun) {
     settleCareer(save, session, finishedSprint ? finishMs : 0, {
@@ -943,6 +938,7 @@ function endRun(reason: RunEndReason): void {
         bridgesCrossed: session.crossedBridges.size,
       });
       const settled = settleTrialResult(save, trialDef.id, trialEval.medal);
+      if (settled.improved) syncEarnedMaps(save);
       trialImproved = settled.improved;
       trialBestMedal = settled.bestMedal;
       endBounty += settled.bounty;
@@ -981,7 +977,6 @@ function endRun(reason: RunEndReason): void {
   if (finishedGhost && finishedSprint) {
     finishedGhost.duration = finishMs / 1000;
   }
-  const beforeMaps = save.unlockedMaps;
   if (!customRun && (mode === "standard" || standardChallenge)) {
     record = settleMapBest(save, runConfig.mapId, finalDistance, finishedGhost);
     const newlyEarned = syncUnlockedLiveries(save);
@@ -1071,7 +1066,7 @@ function endRun(reason: RunEndReason): void {
         : mode === "chase"
           ? save.mapChaseBests[runConfig.mapId] ?? 0
           : save.mapBests[runConfig.mapId] ?? 0;
-  const bountyTotal = session.missionEarnings + endBounty;
+  const bountyTotal = session.missionEarnings + session.cargoEarnings + endBounty;
   const posterModeLabel =
     isTrialRun && trialDef
       ? `${runConfig.modeLabel}${trialEval?.medal ? ` · ${MEDAL_META[trialEval.medal].label}` : ""}`
@@ -1219,6 +1214,7 @@ function respawn(kind: "stall" | "rescue" | "cage"): void {
         : RESCUE_FUEL_COST
       : RESPAWN_FUEL_COST;
   session.nitroActive = false;
+  session.thrusting = false;
   session.gliding = false;
   const bridges = session.props.bridges;
   const span = cage ? bridgeAt(car.x, bridges) : null;
@@ -1364,16 +1360,13 @@ function simulate(dt: number): void {
   const active = input.readBoost();
   const nitro = requestNitro(drive, jump.nitroTime, active, save.autoNitroAssist);
 
-  previousCar.x = car.x;
-  previousCar.y = car.y;
-  previousCar.angle = car.angle;
-  previousCar.vx = car.vx;
-
+  rememberPose();
   const bridges = session.props.bridges;
   const brokenBefore = bridges.broken.size;
   const events = physics.solve(dt, drive, stats, {
     nitro,
     active,
+    thrustAvailable: jump.nitroTime > 0,
     runTime: session.runTime,
     bridges,
     mutators: session.mutators,
@@ -1392,7 +1385,11 @@ function simulate(dt: number): void {
   const { nitroActive } = events;
   session.gliding = events.gliding;
   session.nitroActive = nitroActive;
-  jump.nitroTime = remainingNitro(jump.nitroTime, nitroActive, dt, session.mutators);
+  session.thrusting = events.thrustActive === true;
+  jump.nitroTime = remainingNitro(
+    jump.nitroTime, nitroActive || session.thrusting,
+    session.thrusting ? dt * LUNAR_THRUST_COST : dt, session.mutators,
+  );
   if (!car.crashed && session.fuel > 0) {
     const reverseActive =
       canDrive && brake && physics.isReversing && events.wheelGrounded;
@@ -1411,6 +1408,19 @@ function simulate(dt: number): void {
   }
 
   const particles = worldRenderer.particles;
+  if (events.hopped) {
+    audio.hop();
+    particles.spawnShockwave(car.x, car.y + physics.vehicle.wheelLocalY, physics.vehicle.accent, 3.2);
+    addShake(0.32);
+  }
+  if (car.trailer && (events.cargoLost || events.cargoBump)) {
+    audio.cargoBump(Boolean(events.cargoLost));
+    if (events.cargoLost) {
+      particles.spawnDebris(car.trailer.x, car.trailer.y - 0.4, physics.vehicle.accent);
+      addShake(0.38);
+      hud.showToast("补给箱掉落", `还剩 ${car.trailer.crates} 箱 · 放慢速度，稳住拖斗`);
+    }
+  }
   if (events.ceiling && (events.crashed || session.runTime >= session.nextRockEcho)) {
     session.nextRockEcho = session.runTime + 0.55;
     particles.spawnDebris(events.ceiling.x, events.ceiling.y, "#ffd493", true);
@@ -1635,17 +1645,7 @@ function simulate(dt: number): void {
     }
   }
 
-  const stage = stageInfoAt(session.distance);
-  if (stage.globalStage > session.lastStageGlobal) {
-    session.lastStageGlobal = stage.globalStage;
-    hud.showToast(
-      stage.cycle > 0
-        ? `第 ${stage.cycle + 1} 周目 · ${stage.name}`
-        : `进入赛段 · ${stage.name}`,
-      stage.cycle > 0 ? `${stage.hint} · 地势起伏加剧` : stage.hint,
-      "high",
-    );
-  }
+  stunts.enterStage(stageInfoAt(session.distance));
 
   if (
     runMode === "roguelite" &&
@@ -1726,7 +1726,11 @@ function render(time: number): void {
     mapSheet: mapSelect.isOpen,
     quality: activeQuality,
     vehicle: physics.vehicle,
-    visual: { upgrades: runConfig.upgrades, parts: runConfig.parts, livery: runConfig.livery, gliding: session.gliding },
+    visual: {
+      upgrades: runConfig.upgrades, parts: runConfig.parts, livery: runConfig.livery,
+      gliding: session.gliding, hopCooldown: renderCar.hopCooldown,
+      thrusting: state === "playing" && !car.crashed && session.thrusting,
+    },
     renderCar,
     items: session.items,
     props: session.props,
@@ -1864,6 +1868,8 @@ function frame(now: number): void {
           surface: session.props.bridges.wheels ? "ground" : surfaceAt(car.x, stats.gripFactor).kind,
           biome: stageInfoAt(session.distance).id,
           gliding: session.gliding,
+          thrusting: session.thrusting,
+          eruption: geothermalLiftAt(car.x, session.runTime) < 0 ? 1 : 0,
           wind: windAt(car.x, session.runTime),
           stormThreat: session.chase.active ? session.chase.threat : 0,
         }

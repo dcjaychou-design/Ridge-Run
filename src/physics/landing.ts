@@ -4,6 +4,7 @@ import { bridgeAt, bridgeSlope, bridgeY, type BridgeState } from "./crossings";
 import type { RunMutators } from "./mutators";
 import { perfectAngleFor } from "./parts";
 import { heightAt, slopeAt } from "./terrain";
+import { gravityScale } from "./trackProps";
 import { getLiveTuning } from "./tuning";
 
 export function pitchError(angle: number, target: number): number {
@@ -27,13 +28,16 @@ export function landingCue(
   bridges?: BridgeState,
   mutators?: Readonly<RunMutators>,
 ) {
-  const gravity =
-    getLiveTuning().gravity *
+  const scale = gravityScale() *
     (mutators?.gravityMult ?? 1) *
     (mutators?.airGravityMult ?? 1);
+  const gravity = getLiveTuning().gravity * scale;
+  // Travel is compression *after* first contact, including on the rover.
+  // Keep the neutral wheel reach and extend the horizon for low-gravity arcs.
+  const samples = Math.ceil(26 / Math.min(1, Math.sqrt(scale)));
   const bottom = (t: number) => car.y + car.vy * t + gravity * t * t / 2 + rideHeight;
   let previous = 0;
-  for (let step = 1; step <= 26; step++) {
+  for (let step = 1; step <= samples; step++) {
     let t = step * 0.06;
     const nextX = car.x + car.vx * t;
     const bridge = bridges && bridgeAt(nextX, bridges);

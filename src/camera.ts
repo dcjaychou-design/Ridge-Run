@@ -8,7 +8,9 @@ import {
   MAX_LINEAR_SPEED,
   MIN_CAMERA_WIDTH,
 } from "./constants";
+import type { RunMutators } from "./physics/mutators";
 import { heightAt } from "./physics/terrain";
+import { gravityScale } from "./physics/trackProps";
 import type { CameraState, CarState, GameState, ViewState } from "./types";
 import { clamp, lerp, smoothstep } from "./utils";
 
@@ -63,8 +65,9 @@ export function computeTargetCamera(
   viewportHeight: number,
   currentScale: number,
   baseScale: number,
-  renderCar: Pick<CarState, "x" | "y" | "vx"> & Partial<Pick<CarState, "vy">>,
+  renderCar: Pick<CarState, "x" | "y" | "vx"> & Partial<Pick<CarState, "vy" | "contactCount">>,
   boosting: boolean,
+  mutators?: Readonly<RunMutators>,
 ): CameraState {
   const safeScale = currentScale > 0 ? currentScale : baseScale;
   const visW = viewportWidth / safeScale;
@@ -77,14 +80,20 @@ export function computeTargetCamera(
     };
   }
   const portrait = 1 - smoothstep(0.53, 0.88, viewportWidth / viewportHeight);
-  const zoom = computeZoomMultiplier(renderCar.vx, boosting);
+  const ground = heightAt(renderCar.x);
+  // A long low-gravity arc can hide the entire track. Ease the lens back as
+  // the car rises, keeping the normal ground-level framing on every map.
+  const gravity = gravityScale() * (mutators?.gravityMult ?? 1) * (mutators?.airGravityMult ?? 1);
+  const flight = renderCar.contactCount ? 0 : smoothstep(1, 8, ground - renderCar.y);
+  const pullback = flight * clamp(1 - Math.sqrt(gravity), 0, 0.4);
+  const zoom = computeZoomMultiplier(renderCar.vx, boosting) * (1 - pullback);
   const scale = baseScale * lerp(1, CAMERA_PORTRAIT_MAGNIFICATION, portrait) * zoom;
   // Limit the lead against both lenses during a resize or a zoom change.
   // Anticipate the slope beyond a lip before the car starts descending.
   const width = Math.min(visW, viewportWidth / scale);
   const look = clamp(renderCar.vx * 0.64, -width * 0.18, width * lerp(0.3, 0.27, portrait));
-  const grade = heightAt(renderCar.x + look) - heightAt(renderCar.x);
-  const rise = grade * 0.32 + (renderCar.vy ?? 0) * 0.085;
+  const grade = heightAt(renderCar.x + look) - ground;
+  const rise = grade * 0.32 + (renderCar.vy ?? 0) * 0.085 + visH * pullback * 0.4;
   return {
     x: renderCar.x + look + portrait * width * 0.03,
     y: renderCar.y - visH * 0.12 + clamp(rise, -visH * 0.09, visH * 0.14),

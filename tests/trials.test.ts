@@ -5,20 +5,21 @@ import {
   GOAL_STEP,
   START_X,
   TERRAIN_SEGMENT_LENGTH,
-  VEHICLE_ORDER,
   VEHICLES,
 } from "../src/constants.ts";
-import { countTrialMedals } from "../src/liveries.ts";
+import { dailyRosterForDate } from "../src/daily.ts";
+import { countTrialMedals, equipLivery, syncUnlockedLiveries } from "../src/liveries.ts";
 import { VehiclePhysics } from "../src/physics/VehiclePhysics.ts";
 import { bridgeForSegment, windZoneForSegment } from "../src/physics/crossings.ts";
 import { fuelAfterLanding, fuelBurnRate } from "../src/physics/fuel.ts";
 import { pitchError } from "../src/physics/landing.ts";
-import { MAP_ORDER } from "../src/physics/maps.ts";
 import { createMutators } from "../src/physics/mutators.ts";
 import { deriveBuildStats, equipPart, partCost, perfectAngleFor, perfectImpulseFor } from "../src/physics/parts.ts";
 import { ceilingAt, setWorldSeed, slopeAt } from "../src/physics/terrain.ts";
 import { newPropState, propsForSegment, stepTrackProps } from "../src/physics/trackProps.ts";
 import { defaultSave } from "../src/storage.ts";
+import { unlockVehicle } from "../src/ui/GarageModal.ts";
+import { selectMap } from "../src/ui/MapSelectModal.ts";
 import {
   MEDAL_META,
   TRIALS,
@@ -33,7 +34,7 @@ import {
 
 test.afterEach(() => setWorldSeed(0));
 
-test("24 license trials cover all 4 classes, 8 maps, 5 vehicles and monotonic 4-tier thresholds", () => {
+test("24 license trials retain all 4 classes, the v6.2 roster and monotonic 4-tier thresholds", () => {
   assert.equal(TRIALS.length, 24);
   const ids = new Set<string>();
   const mapsCovered = new Set<string>();
@@ -68,8 +69,62 @@ test("24 license trials cover all 4 classes, 8 maps, 5 vehicles and monotonic 4-
 
   assert.equal(nextTrialId("C-01"), "C-02");
   assert.equal(nextTrialId("S-06"), null);
-  for (const mapId of MAP_ORDER) assert.ok(mapsCovered.has(mapId), `Missing map coverage: ${mapId}`);
-  for (const vehId of VEHICLE_ORDER) assert.ok(vehiclesCovered.has(vehId), `Missing vehicle coverage: ${vehId}`);
+  const trialRoster = dailyRosterForDate("2026-12-21");
+  assert.deepEqual(mapsCovered, new Set(trialRoster.maps));
+  assert.deepEqual(vehiclesCovered, new Set(trialRoster.vehicles));
+});
+
+test("new vehicles and maps use distinct medal, global PB and local PB requirements", () => {
+  const save = defaultSave();
+  save.best = save.mapBests.alpine = 1399;
+  save.mapChaseBests.lunar = save.mapRogueliteBests.lunar = 2200;
+  assert.equal(unlockVehicle(save, "cargo"), false);
+  assert.equal(selectMap(save, "volcano"), false);
+  save.best = save.mapBests.alpine = 1400;
+  assert.equal(unlockVehicle(save, "cargo"), true);
+  assert.equal(selectMap(save, "volcano"), true);
+  for (const trial of TRIALS.slice(0, 11)) settleTrialResult(save, trial.id, "bronze");
+  settleTrialResult(save, "C-01", "ace"); // Improving the same trial isn't a second medal.
+  assert.equal(selectMap(save, "lunar"), false);
+  settleTrialResult(save, "B-06", "bronze");
+  assert.equal(selectMap(save, "lunar"), true);
+  assert.equal(unlockVehicle(save, "lunar"), false);
+  save.mapBests.lunar = 999;
+  assert.equal(unlockVehicle(save, "lunar"), false);
+  save.mapBests.lunar = 1000;
+  assert.equal(unlockVehicle(save, "lunar"), true);
+  for (const trial of TRIALS.slice(12, 14)) settleTrialResult(save, trial.id, "bronze");
+  assert.equal(unlockVehicle(save, "hopper"), false);
+  settleTrialResult(save, "A-03", "bronze");
+  save.coins = 2000;
+  assert.equal(unlockVehicle(save, "hopper"), true);
+  assert.equal(save.coins, 2000);
+  for (const id of ["hopper", "cargo", "lunar"] as const) {
+    assert.deepEqual(save.unlockedLiveries[id], ["factory", "rescue", "carbon"]);
+  }
+  settleTrialResult(save, "A-04", "bronze");
+  for (const id of ["hopper", "cargo", "lunar"] as const) assert.equal(equipLivery(save, id, "ace"), true);
+  assert.equal(save.coins, 2000);
+});
+
+test("garage charges once and new map mastery awards the corresponding honor liveries", () => {
+  const save = defaultSave();
+  save.mapBests = { trestle: 1100, volcano: 1100, lunar: 1100 };
+  syncUnlockedLiveries(save);
+  for (const id of ["hopper", "cargo", "lunar"] as const) {
+    assert.ok(save.unlockedLiveries[id].includes("ace"));
+    assert.equal(equipLivery(save, id, "ace"), false, "livery awards never grant ownership");
+  }
+  for (const [id, cost] of [["hopper", 1100], ["cargo", 1300], ["lunar", 1600]] as const) {
+    const fresh = defaultSave();
+    fresh.coins = cost - 1;
+    assert.equal(unlockVehicle(fresh, id), false);
+    assert.equal(fresh.coins, cost - 1);
+    fresh.coins = cost * 2;
+    assert.equal(unlockVehicle(fresh, id), true);
+    assert.equal(unlockVehicle(fresh, id), false);
+    assert.equal(fresh.coins, cost);
+  }
 });
 
 test("every trial seed physically provides its required gates, bridges, tunnels and fjord winds before finish", () => {

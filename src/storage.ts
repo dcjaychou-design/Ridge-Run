@@ -16,10 +16,10 @@ import {
   VEHICLES,
   VEHICLE_ORDER,
 } from "./constants";
-import { DAILY_ROSTER_ERAS, dailyMapFor, dailySeedFor, dailyVehicleFor, isDateKey, sprintSeedFor } from "./daily";
-import { LIVERY_ORDER, isLiveryId, isMedalTier, syncUnlockedLiveries } from "./liveries";
+import { DAILY_ROSTER_ERAS, dailyMapFor, dailySeedFor, dailyVehicleFor, isDateKey, sprintSeedFor, type DailyRosterEra } from "./daily";
+import { LIVERY_ORDER, countTrialMedals, isLiveryId, isMedalTier, syncUnlockedLiveries } from "./liveries";
 import { FACTORY_PARTS, isPartId, isTire } from "./physics/parts";
-import { DEFAULT_MAP, MAP_ORDER, MAPS, isMapId } from "./physics/maps";
+import { DEFAULT_MAP, MAP_ORDER, isMapEarned, isMapId } from "./physics/maps";
 import { compactGhost, sanitizeGhostRecord } from "./ghost/GhostSystem";
 import {
   defaultMissions,
@@ -74,13 +74,14 @@ export function defaultSave(): GameSave {
     totalDistance: 0,
     sprintFinishes: 0,
     selectedMap: DEFAULT_MAP,
-    unlockedMaps: MAP_ORDER.filter(id => MAPS[id].unlockBest === 0),
+    unlockedMaps: MAP_ORDER.filter(id => isMapEarned(id, 0, 0)),
     mapBests: {},
     mapGhosts: {},
     mapSprintBests: {},
     mapRogueliteBests: {},
     mapChaseBests: {},
     autoNitroAssist: false,
+    rosterEra: DAILY_ROSTER_ERAS.at(-1)!.effectiveFrom,
     dailyDate: "",
     dailyBest: 0,
     dailyFirstClaimed: false,
@@ -281,7 +282,8 @@ function normalizeMaps(save: GameSave, source: Record<string, unknown>, repaired
     }
   }
   save.best = Math.max(0, ...Object.values(save.mapBests));
-  save.unlockedMaps = MAP_ORDER.filter(id => owned.has(id) || save.best >= MAPS[id].unlockBest);
+  const medals = countTrialMedals(save.trialMedals);
+  save.unlockedMaps = MAP_ORDER.filter(id => owned.has(id) || isMapEarned(id, save.best, medals));
   if (isMapId(source.selectedMap) && save.unlockedMaps.includes(source.selectedMap)) {
     save.selectedMap = source.selectedMap;
   } else if (source.selectedMap !== undefined) repaired.push("selectedMap");
@@ -345,7 +347,7 @@ function normalizeParts(save: GameSave, source: Record<string, unknown>, repaire
 
 const TRIAL_ID_PATTERN = /^[CBAS]-0[1-6]$/;
 
-function normalizeTrialsAndLiveries(save: GameSave, source: Record<string, unknown>, repaired: string[]): void {
+function normalizeTrials(save: GameSave, source: Record<string, unknown>, repaired: string[]): void {
   if (source.trialMedals !== undefined) {
     if (!isPlainObject(source.trialMedals)) {
       repaired.push("trialMedals");
@@ -359,7 +361,9 @@ function normalizeTrialsAndLiveries(save: GameSave, source: Record<string, unkno
       }
     }
   }
+}
 
+function normalizeLiveries(save: GameSave, source: Record<string, unknown>, repaired: string[]): void {
   if (source.unlockedLiveries !== undefined) {
     if (!isPlainObject(source.unlockedLiveries)) {
       repaired.push("unlockedLiveries");
@@ -400,12 +404,22 @@ function normalizeTrialsAndLiveries(save: GameSave, source: Record<string, unkno
   }
 }
 
-/** Old clients may still race on a new era's date. Compare each board separately. */
-function legacyBoardChanged(date: string, seed: number): boolean {
-  if (!date || date < DAILY_ROSTER_ERAS[1]!.effectiveFrom) return false;
-  const legacy = [DAILY_ROSTER_ERAS[0]!];
-  return dailyMapFor(seed, date, legacy) !== dailyMapFor(seed, date) ||
-    dailyVehicleFor(seed, date, legacy) !== dailyVehicleFor(seed, date);
+/** A client only knew the rosters shipped with it, even if it played on a later date. */
+function savedRosters(source: Record<string, unknown>, repaired: string[]): readonly DailyRosterEra[] {
+  if (source.rosterEra !== undefined) {
+    const index = DAILY_ROSTER_ERAS.findIndex(era => era.effectiveFrom === source.rosterEra);
+    if (index >= 0) return DAILY_ROSTER_ERAS.slice(0, index + 1);
+    repaired.push("rosterEra");
+  }
+  // v6.0 predates parts; v6.1 and v6.2 share the second draw and wrote no era marker.
+  const hasParts = source.unlockedParts !== undefined || source.equippedParts !== undefined;
+  return DAILY_ROSTER_ERAS.slice(0, hasParts || source.trialMedals !== undefined ? 2 : 1);
+}
+
+function boardChanged(date: string, seed: number, rosters: readonly DailyRosterEra[]): boolean {
+  if (!date || rosters.length === DAILY_ROSTER_ERAS.length) return false;
+  return dailyMapFor(seed, date, rosters) !== dailyMapFor(seed, date) ||
+    dailyVehicleFor(seed, date, rosters) !== dailyVehicleFor(seed, date);
 }
 
 function normalize(source: Record<string, unknown>, repaired: string[]): GameSave {
@@ -414,7 +428,11 @@ function normalize(source: Record<string, unknown>, repaired: string[]): GameSav
 
   const migrating = readRuleset(source) < CURRENT_RULESET;
   if (migrating) save.best = normalizeNonNegInt(source.best, "best", repaired);
-  else normalizeMaps(save, source, repaired);
+  else {
+    // Validate medal keys and tiers before granting map ownership or accepting a selection.
+    normalizeTrials(save, source, repaired);
+    normalizeMaps(save, source, repaired);
+  }
   save.coins = normalizeNonNegInt(source.coins, "coins", repaired);
   if (source.muted !== undefined && typeof source.muted !== "boolean") {
     repaired.push("muted");
@@ -480,9 +498,12 @@ function normalize(source: Record<string, unknown>, repaired: string[]): GameSav
   }
   if (!migrating) {
     normalizeParts(save, source, repaired);
-    normalizeTrialsAndLiveries(save, source, repaired);
+    normalizeLiveries(save, source, repaired);
   }
 
+  // Resolve the two events independently. A changed draw retires only that
+  // event's score and ghost, never the day's claim or a lifetime map record.
+  const rosters = readRuleset(source) === CURRENT_RULESET ? savedRosters(source, repaired) : DAILY_ROSTER_ERAS;
   if (
     source.dailyDate !== undefined &&
     source.dailyDate !== "" &&
@@ -500,7 +521,9 @@ function normalize(source: Record<string, unknown>, repaired: string[]): GameSav
   }
   save.dailyFirstClaimed = source.dailyFirstClaimed === true;
 
-  const dailyGhost = migrating ? null : sanitizeGhostRecord(source.dailyGhost);
+  const dailyChanged = boardChanged(save.dailyDate, dailySeedFor(save.dailyDate), rosters);
+  if (dailyChanged) save.dailyBest = 0;
+  const dailyGhost = migrating || dailyChanged ? null : sanitizeGhostRecord(source.dailyGhost);
   save.dailyGhost =
     dailyGhost &&
     dailyGhost.mode === "daily" &&
@@ -510,7 +533,7 @@ function normalize(source: Record<string, unknown>, repaired: string[]): GameSav
       ? compactGhost(dailyGhost)
       : null;
   if (
-    !migrating && source.dailyGhost !== undefined &&
+    !migrating && !dailyChanged && source.dailyGhost !== undefined &&
     source.dailyGhost !== null &&
     save.dailyGhost === null
   ) {
@@ -543,7 +566,9 @@ function normalize(source: Record<string, unknown>, repaired: string[]): GameSav
     save.sprintBestMs = 0;
     repaired.push("sprintBestMs");
   }
-  const sprintGhost = migrating ? null : sanitizeGhostRecord(source.sprintGhost);
+  const sprintChanged = boardChanged(save.sprintDate, sprintSeedFor(save.sprintDate), rosters);
+  if (sprintChanged) save.sprintBestMs = 0;
+  const sprintGhost = migrating || sprintChanged ? null : sanitizeGhostRecord(source.sprintGhost);
   save.sprintGhost =
     sprintGhost &&
     sprintGhost.mode === "sprint" &&
@@ -556,23 +581,11 @@ function normalize(source: Record<string, unknown>, repaired: string[]): GameSav
       ? compactGhost(sprintGhost)
       : null;
   if (
-    !migrating && source.sprintGhost !== undefined &&
+    !migrating && !sprintChanged && source.sprintGhost !== undefined &&
     source.sprintGhost !== null &&
     save.sprintGhost === null
   ) {
     repaired.push("sprintGhost");
-  }
-
-  // Only quarantine incompatible v6.0 event scores, never lifetime PBs or claims.
-  if (readRuleset(source) === CURRENT_RULESET && source.unlockedParts === undefined && source.equippedParts === undefined) {
-    if (legacyBoardChanged(save.dailyDate, dailySeedFor(save.dailyDate))) {
-      save.dailyBest = 0;
-      save.dailyGhost = null;
-    }
-    if (legacyBoardChanged(save.sprintDate, sprintSeedFor(save.sprintDate))) {
-      save.sprintBestMs = 0;
-      save.sprintGhost = null;
-    }
   }
 
   save.completedMissions = normalizeNonNegInt(

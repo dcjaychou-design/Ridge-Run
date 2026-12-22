@@ -252,6 +252,10 @@ test("coasting drag is a shared deceleration rather than a per-wheel force", () 
   for (const config of Object.values(VEHICLES)) {
     if (config.id === "rally") continue;
     const drop = coast(config);
+    if (config.id === "lunar") {
+      assert.ok(drop > 0 && drop < rallyDrop * 0.8, `low-resistance rover lost ${drop} m/s`);
+      continue;
+    }
     assert.ok(Math.abs(drop - rallyDrop) < 0.03,
       `${config.id} coasting should match the rally car, got ${drop.toFixed(3)} vs ${rallyDrop.toFixed(3)}`);
   }
@@ -295,7 +299,7 @@ test("each rig seats every wheel, shares one drivetrain and keeps rigid probes c
     assert.ok(wheelShares.every(share => share > 0));
     assert.ok(Math.abs(wheelShares.reduce((sum, share) => sum + share, 0) - 1) < 1e-9);
     assert.ok(wheelPositions.every((x, i) => i === 0 || x > wheelPositions[i - 1]!));
-    assert.ok(chassisPoints.every(p => p.y < wheelLocalY + wheelRadius - SUSPENSION_TRAVEL));
+    assert.ok(chassisPoints.every(p => p.y < wheelLocalY + wheelRadius - (config.suspensionTravel ?? SUSPENSION_TRAVEL)));
     assert.ok(roofPoints.every(p => p.y < 0 && Math.abs(p.x) < config.displayLength / 2));
     rig.setVehicle(config);
     rig.reset();
@@ -466,6 +470,20 @@ test("the chase camera previews rising and falling grades, with bounded look in 
   assert.ok(reverse.x < uphillX && reverse.x > uphillX - 7);
   assert.ok(still.scale > target(START_X, 14).scale && target(START_X, 14).scale > uphill.scale);
   assert.equal(effectiveCameraWidth(1440, uphill.scale), 43);
+});
+
+test("lunar flight widens the lens with altitude and keeps the touchdown area in frame", () => {
+  const scale = computeBaseScale(900, 36);
+  const target = (y: number) => computeTargetCamera("playing", 900, 400, scale, scale, { x: START_X, y, vx: 0 }, false);
+  try {
+    setWorldSeed(0);
+    const standard = target(-8);
+    setWorldSeed(0, undefined, "lunar");
+    assert.equal(target(-1).scale, standard.scale);
+    const flight = target(-8);
+    assert.ok(flight.scale < target(-4).scale && target(-4).scale < standard.scale);
+    assert.ok(flight.y > standard.y && -flight.y * flight.scale < 200);
+  } finally { setWorldSeed(0); }
 });
 
 test("portrait framing blends smoothly and keeps the rig clear through boost, braking and reverse", () => {

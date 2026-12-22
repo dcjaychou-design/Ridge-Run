@@ -30,6 +30,7 @@ const SEGMENT_LABELS: Record<TerrainSegmentKind, string> = {
   climb: "阶梯长坡",
   basin: "峡谷洼地",
   summitGap: "热流断谷",
+  crater: "环形山陨坑",
   tunnel: "限高隧道",
 };
 

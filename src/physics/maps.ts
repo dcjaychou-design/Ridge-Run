@@ -3,6 +3,7 @@ import type { BiomeId, MapId, TerrainSegmentKind } from "../types";
 /** Permanent wire order. Never reorder when adding a course. */
 export const MAP_ORDER: readonly MapId[] = [
   "alpine", "glacier", "canyon", "summit", "medley", "cavern", "fjord", "trestle",
+  "volcano", "lunar",
 ];
 export const DEFAULT_MAP: MapId = "alpine";
 export const SEASONS = ["alpine", "glacier", "canyon", "summit"] as const;
@@ -15,6 +16,7 @@ interface MapDefinition {
   tags: string;
   stages: readonly [string, string, string, string];
   unlockBest: number;
+  unlockMedals?: number;
   unlockCoins: number;
   salt: number;
 }
@@ -60,6 +62,16 @@ export const MAPS: Record<MapId, MapDefinition> = {
     hint: "加速上桥或沿谷底通行，重车别在桥上久留", stages: ["林间索站", "悬空栈桥", "断梁峡谷", "云端铁索"],
     unlockBest: 1100, unlockCoins: 750, salt: 0xb1dc8547,
   },
+  volcano: {
+    name: "火山裂谷", english: "VOLCANIC RIFT", accent: "#ff8956", tags: "地热喷口 · 碎石落岩",
+    hint: "借蒸汽喷柱起跳，避开红圈落石", stages: ["黑曜石坡", "硫磺裂隙", "炽岩熔谷", "火山口缘"],
+    unlockBest: 1400, unlockCoins: 950, salt: 0xea317c95,
+  },
+  lunar: {
+    name: "高空月面", english: "LUNAR HIGHLANDS", accent: "#a4e8ff", tags: "低重力 · 环形山陨坑",
+    hint: "低重力下提早稳姿，收集晶柱补充氮气", stages: ["静海降落区", "环形山带", "钛灰峭脊", "地球升起"],
+    unlockBest: Infinity, unlockMedals: 12, unlockCoins: 1200, salt: 0x608dc56f,
+  },
 };
 
 export const TERRAIN_THEMES: Record<BiomeId, { span: number; segments: TerrainSegmentKind[] }> = {
@@ -70,7 +82,15 @@ export const TERRAIN_THEMES: Record<BiomeId, { span: number; segments: TerrainSe
   cavern: { span: 2.4, segments: ["rolling", "tunnel", "whoops", "climb", "launch", "tunnel"] },
   fjord: { span: 3.1, segments: ["rolling", "launch", "climb", "summitGap", "whoops", "launch"] },
   trestle: { span: 2.7, segments: ["rolling", "launch", "climb", "whoops"] },
+  volcano: { span: 3, segments: ["basin", "launch", "climb", "whoops", "rolling", "launch"] },
+  lunar: { span: 2.4, segments: ["crater", "launch", "rolling", "crater", "climb", "whoops"] },
 };
+
+/** The free route is either distance or medals; purchased ownership is stored separately. */
+export function isMapEarned(id: MapId, best: number, medals: number): boolean {
+  const map = MAPS[id];
+  return map.unlockMedals === undefined ? best >= map.unlockBest : medals >= map.unlockMedals;
+}
 
 export function isMapId(value: unknown): value is MapId {
   return typeof value === "string" && Object.hasOwn(MAPS, value);

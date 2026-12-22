@@ -133,7 +133,9 @@ button:focus-visible{outline:3px solid #ffc875;outline-offset:4px}
 .boost-button.is-pressed:after{background:#126963}
 .boost-button svg{width:36%;height:36%;fill:currentColor}
 .boost-button small{font:700 9px/1 var(--mono);opacity:.75}
-.is-touch .boost-button small{display:none}
+.is-touch .boost-button:not([data-skill]) small{display:none}
+.boost-button[data-skill] svg{width:24%;height:24%}
+.boost-button[data-skill] small{display:block;font-size:clamp(8px,1.5vmin,10px);opacity:1}
 #settingsNitroBtn[aria-pressed=true]{color:#94ffe5;border-color:#94ffe5;background:#1b4a4b}
 #assistNote{margin:8px 0 14px}
 

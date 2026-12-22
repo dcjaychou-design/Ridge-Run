@@ -9,6 +9,10 @@ export interface EngineUpdateOptions {
   surface?: SurfaceKind;
   biome?: BiomeId;
   gliding?: boolean;
+  /** The rover's airborne jets have their own solver flag, independent of gas. */
+  thrusting?: boolean;
+  /** Proximity-weighted intensity of an erupting geothermal vent [0, 1]. */
+  eruption?: number;
   /** Signed acceleration at the car, from the fixed-step weather field. */
   wind?: number;
   /** Storm chase proximity threat [0, 1] modulating low wind howl. */
@@ -23,6 +27,9 @@ const ENGINE = {
   truck: { pitch: 0.74, brightness: 0.75, shaft: 0.5 },
   glider: { pitch: 1.15, brightness: 1.32, shaft: 0.21 },
   crawler: { pitch: 0.61, brightness: 0.86, shaft: 0.66 },
+  hopper: { pitch: 1.24, brightness: 1.42, shaft: 0.26 },
+  cargo: { pitch: 0.83, brightness: 0.69, shaft: 0.58 },
+  lunar: { pitch: 1.54, brightness: 0.48, shaft: 0.81 },
 };
 // Acoustic shift points relative to rated cruise speed, not solver gears.
 const GEARS = [0.3, 0.54, 0.79, 1.06, 1.47];
@@ -30,6 +37,7 @@ const ROAD = {
   ground: { roll: 535, gain: 0.044, rate: 0.9, slip: 890 },
   mud: { roll: 210, gain: 0.069, rate: 0.52, slip: 360 },
   ice: { roll: 1380, gain: 0.019, rate: 1.26, slip: 1510 },
+  gravel: { roll: 940, gain: 0.084, rate: 1.12, slip: 1160 },
 };
 const RIDGE = {
   alpine: { hz: 540, gain: 0.015 },
@@ -39,6 +47,8 @@ const RIDGE = {
   cavern: { hz: 165, gain: 0.024 },
   fjord: { hz: 810, gain: 0.028 },
   trestle: { hz: 410, gain: 0.019 },
+  volcano: { hz: 116, gain: 0.071 },
+  lunar: { hz: 880, gain: 0.042 },
 };
 const COINS = [784, 880, 988, 1175, 1319];
 const MASTER = 0.74;
@@ -137,7 +147,7 @@ function makeDrive(
   function layer(buffer: AudioBuffer, hz: number, q: number, rate: number, offset: number, lowpass = false) {
     const gain = gainTo(ac, master);
     const filter = filterTo(ac, gain, lowpass ? "lowpass" : "bandpass", hz, q);
-    return { level: gain.gain, hz: filter.frequency, rate: loop(buffer, filter, rate, offset) };
+    return { level: gain.gain, hz: filter.frequency, q: filter.Q, rate: loop(buffer, filter, rate, offset) };
   }
 
   let firing: AudioParam;
@@ -187,6 +197,7 @@ export class AudioController {
   private lastCoin = -Infinity;
   private lastLanding = -Infinity;
   private lastCreak = -Infinity;
+  private lastBump = -Infinity;
 
   constructor(initialMuted: boolean, onMutedChange: (muted: boolean) => void) {
     this.muted = initialMuted;
@@ -263,7 +274,7 @@ export class AudioController {
       for (const source of this.fading) stopSource(source, t);
       this.transients.clear();
       this.fading.clear();
-      this.lastCoin = this.lastLanding = this.lastCharge = this.lastCreak = -Infinity;
+      this.lastCoin = this.lastLanding = this.lastCharge = this.lastCreak = this.lastBump = -Infinity;
       this.master.gain.setValueAtTime(0, t);
     } else {
       this.master.gain.setTargetAtTime(MASTER, t, 0.018);
@@ -330,6 +341,7 @@ export class AudioController {
     const grounded = options?.grounded ?? true;
     const braking = options?.braking ?? false;
     const boost = nitro && gasHeld && grounded && !braking;
+    const thrust = vehicleId === "lunar" && !grounded && options?.thrusting;
     const road = ROAD[options?.surface ?? "ground"];
     const ridge = RIDGE[options?.biome ?? "alpine"];
     const ratio = v / VEHICLES[vehicleId].topSpeed;
@@ -352,8 +364,9 @@ export class AudioController {
         this.burst(470, 165, 0.095, gasHeld ? 0.046 : 0.026);
       }
     }
-    if (boost && !this.boosting) this.lastBoost = t;
-    this.boosting = boost;
+    const firingJet = boost || !!thrust;
+    if (firingJet && !this.boosting) this.lastBoost = t;
+    this.boosting = firingJet;
     const shift = Math.exp(-(t - this.lastShift) / 0.067);
     const throttle = gasHeld && !braking;
     const demand = throttle ? (grounded ? 0.82 - 0.017 * accel : 0.31) : 0.06;
@@ -384,18 +397,24 @@ export class AudioController {
     const pressure = options?.biome === "fjord" ? clamp(Math.abs(options.wind || 0) / WIND_PEAK_ACCEL, 0, 1) : 0;
     const storm = clamp(options?.stormThreat ?? 0, 0, 1);
     const wing = !grounded && options?.gliding ? 1 : 0;
+    // Tune the same noise bed into a low, broad vent roar or a narrow, slowly
+    // drifting lunar shimmer. No extra sources need starting on a map change.
+    const moon = options?.biome === "lunar", volcanic = options?.biome === "volcano";
+    const eruption = volcanic ? clamp(options.eruption || 0, 0, 1) : 0;
     const gust = 1 + Math.sin(t * 0.81) * 0.19 + Math.sin(t * 1.73) * 0.12;
-    air.hz.setTargetAtTime(ridge.hz * gust + pressure * 690 + storm * 340, t, pressure || storm ? 0.14 : 0.67);
-    air.level.setTargetAtTime(ridge.gain * gust + pressure * 0.093 + storm * 0.095, t, 0.16);
+    const band = moon ? ridge.hz + 22 * Math.sin(t * 0.47) : ridge.hz * gust + eruption * 77;
+    air.q.setTargetAtTime(moon ? 26 : volcanic ? 0.72 : 1.7, t, 0.12);
+    air.hz.setTargetAtTime(band + pressure * 690 + storm * 340, t, pressure || storm || volcanic ? 0.14 : 0.67);
+    air.level.setTargetAtTime(ridge.gain * gust + pressure * 0.093 + storm * 0.095 + eruption * 0.19, t, 0.16);
     wind.hz.setTargetAtTime(170 + travel * 670 + (grounded ? 0 : 180) + wing * 620 + storm * 220, t, 0.16);
     wind.level.setTargetAtTime(
-      travel ** 1.45 * (grounded ? 0.079 : 0.102) + wing * (0.036 + travel * 0.048) + storm * 0.09,
+      travel ** 1.45 * (moon ? 0.016 : grounded ? 0.079 : 0.102) + wing * (0.036 + travel * 0.048) + storm * 0.09,
       t,
       0.14,
     );
     const ignition = Math.exp(-(t - this.lastBoost) / 0.17);
-    jet.hz.setTargetAtTime(1000 + 790 * travel + 930 * ignition, t, 0.06);
-    jet.level.setTargetAtTime(boost ? 0.052 + 0.041 * ignition : 0, t, 0.045);
+    jet.hz.setTargetAtTime(thrust ? 2470 + 670 * ignition : 1000 + 790 * travel + 930 * ignition, t, 0.06);
+    jet.level.setTargetAtTime(firingJet ? (thrust ? 0.038 : 0.052) + 0.041 * ignition : 0, t, 0.045);
   }
 
   /** Charge cue is separate from the sustained jet while tyres have traction. */
@@ -442,6 +461,37 @@ export class AudioController {
   boostPad(): void {
     this.burst(320, 2450, 0.36, 0.095);
     this.note(225, 0.28, 0.03, 660);
+  }
+
+  hop(): void {
+    this.note(96, 0.16, 0.068, 49, 0, "triangle");
+    this.burst(420, 3300, 0.27, 0.11);
+    this.note(240, 0.19, 0.029, 650, 0.035);
+  }
+
+  cargoBump(lost = false): void {
+    if (!this.ac || this.muted || this.backgrounded) return;
+    // Coalesce chatter on washboard sections, but never swallow a dropped box.
+    if (!lost && this.ac.currentTime - this.lastBump < 0.24) return;
+    this.lastBump = this.ac.currentTime;
+    this.burst(780, 215, 0.13, lost ? 0.095 : 0.051);
+    this.note(184, 0.11, 0.036, 93, 0, "triangle");
+    if (lost) {
+      this.note(440, 0.24, 0.032, 165, 0.055, "triangle");
+      this.burst(1060, 120, 0.18, 0.085, 0.15);
+    }
+  }
+
+  rockfall(): void {
+    this.burst(1100, 104, 0.42, 0.16);
+    this.note(108, 0.35, 0.084, 38, 0, "triangle");
+    this.burst(710, 160, 0.21, 0.09, 0.12);
+  }
+
+  crystal(): void {
+    this.note(880, 0.31, 0.032);
+    this.note(1319, 0.39, 0.022, 0, 0.062);
+    this.note(1760, 0.51, 0.015, 0, 0.121);
   }
 
   breakBarrier(ice: boolean): void {

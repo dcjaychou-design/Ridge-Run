@@ -1,11 +1,13 @@
 import {
-  BARRIER_DRAG, BARRIER_HEIGHT, CHUNK, GATE_RADIUS, MAX_SOLVER_SPEED, MAX_VERTICAL_SPEED,
-  PAD_COOLDOWN, PAD_IMPULSE, PAD_LENGTH, SPRINT_DISTANCE, STAGE_LENGTH, START_X,
+  BARRIER_DRAG, BARRIER_HEIGHT, CHUNK, GATE_RADIUS, GEOTHERMAL_ERUPTION, GEOTHERMAL_LIFT,
+  GEOTHERMAL_PERIOD, GEOTHERMAL_WARNING, GRAVITY, LUNAR_GRAVITY_SCALE, MAX_SOLVER_SPEED, MAX_VERTICAL_SPEED,
+  PAD_COOLDOWN, PAD_IMPULSE, PAD_LENGTH, ROCK_FALL_TIME, ROCK_RADIUS, ROCK_WARNING_DISTANCE,
+  SPRINT_DISTANCE, STAGE_LENGTH, START_X,
   TERRAIN_SEGMENT_LENGTH, TRUCK_BARRIER_REDUCTION,
 } from "../constants";
 import { generateChunkItems } from "../items";
 import type { CarState, Item, Vec2, VehicleConfig } from "../types";
-import { clamp, lerp, mulberry32 } from "../utils";
+import { clamp, lerp, mulberry32, TAU } from "../utils";
 import { newBridgeState, type BridgeState } from "./crossings";
 import { MAP_ORDER, themeAtStage } from "./maps";
 import type { RunMutators } from "./mutators";
@@ -16,17 +18,54 @@ import {
 
 export interface TrackProp extends Vec2 {
   readonly id: number;
-  readonly kind: "gate" | "pad" | "barrier";
-  readonly material: "wood" | "ice" | "post";
+  readonly kind: "gate" | "pad" | "barrier" | "rock" | "crystal";
+  readonly material: "wood" | "ice" | "post" | "basalt" | "crystal";
 }
 
-const layouts = new Map<number, readonly TrackProp[]>();
+export interface GeothermalVent {
+  readonly x: number;
+  readonly width: number;
+  readonly phase: number;
+}
+
+interface SegmentLayout {
+  props: TrackProp[];
+  vent: GeothermalVent | null;
+}
+
+const layouts = new Map<number, SegmentLayout>();
 onWorldSeedChange(() => layouts.clear());
+
+export function gravityScale(): number {
+  return getWorldMap() === "lunar" ? LUNAR_GRAVITY_SCALE : 1;
+}
+
+export function geothermalVentForSegment(index: number): GeothermalVent | null {
+  return getWorldMap() === "volcano" ? layoutForSegment(index).vent : null;
+}
+
+/** Both the warning plume and the force use this same run-clock phase, including after a rescue. */
+export function geothermalPhase(vent: GeothermalVent, runTime: number): "idle" | "warning" | "eruption" {
+  const elapsed = (runTime + vent.phase / TAU * GEOTHERMAL_PERIOD + 1e-9) % GEOTHERMAL_PERIOD;
+  if (elapsed < GEOTHERMAL_WARNING) return "warning";
+  return elapsed < GEOTHERMAL_WARNING + GEOTHERMAL_ERUPTION ? "eruption" : "idle";
+}
+
+export function geothermalLiftAt(x: number, runTime: number): number {
+  if (getWorldMap() !== "volcano" || x < START_X) return 0;
+  const vent = geothermalVentForSegment(Math.floor((x - START_X) / TERRAIN_SEGMENT_LENGTH));
+  return vent && Math.abs(x - vent.x) < vent.width / 2 && geothermalPhase(vent, runTime) === "eruption"
+    ? -GEOTHERMAL_LIFT : 0;
+}
+
+export function propsForSegment(index: number): readonly TrackProp[] {
+  return layoutForSegment(index).props;
+}
 
 /** Bounded random access: a segment inspects only its own immutable pickup layout.
  * Never use collected/magnetized items or the order in which tiles were visited. */
-export function propsForSegment(index: number): readonly TrackProp[] {
-  if (index < 0 || !Number.isInteger(index)) return [];
+function layoutForSegment(index: number): SegmentLayout {
+  if (index < 0 || !Number.isInteger(index)) return { props: [], vent: null };
   const cached = layouts.get(index);
   if (cached) return cached;
   const map = getWorldMap();
@@ -35,31 +74,46 @@ export function propsForSegment(index: number): readonly TrackProp[] {
   const segment = segmentKindAt(base);
   const theme = themeAtStage(map, Math.floor((distance + TERRAIN_SEGMENT_LENGTH / 2) / STAGE_LENGTH));
   const rng = mulberry32(getLayoutSeed() ^ Math.imul(index + 1, 0x85ebca6b) ^ Math.imul(1 + MAP_ORDER.indexOf(map), 0x9e3779b1));
-  const props: TrackProp[] = [];
+  const layout: SegmentLayout = { props: [], vent: null };
+  const { props } = layout;
   // The official course chooses slots. Live relief changes only their world Y.
   const course = createTerrainSampler(getWorldSeed(), undefined, map);
   const pickups: Item[] = [];
   for (let chunk = Math.floor(distance / CHUNK); chunk <= Math.floor((distance + TERRAIN_SEGMENT_LENGTH) / CHUNK); chunk++) {
     generateChunkItems(chunk, pickups, course);
   }
-  const place = (kind: TrackProp["kind"], offset: number, lift = 0) => {
-    for (const shift of [0, 1.5, -1.5, 3, -3, 4.5, -4.5]) {
+  const place = (kind: TrackProp["kind"] | "vent", offset: number, lift = 0) => {
+    // Signature objects get first choice and can search the whole block. Keep the seven
+    // original candidate positions (and their order) for all pre-existing furniture.
+    const attempts = kind === "vent" || kind === "rock" || kind === "crystal" ? 37 : 7;
+    for (let attempt = 0; attempt < attempts; attempt++) {
+      const shift = Math.ceil(attempt / 2) * (attempt % 2 ? 1.5 : -1.5);
       const x = base + offset + shift;
       if (x < base + 5 || x > base + TERRAIN_SEGMENT_LENGTH - 5) continue;
       const d = x - START_X;
       if (Math.abs(d - SPRINT_DISTANCE) < 4 || Math.abs(d - Math.round(d / STAGE_LENGTH) * STAGE_LENGTH) < 4) continue;
       if (Math.abs(d - Math.round(d / 100) * 100) < 2.5) continue;
-      if (props.some(p => Math.abs(x - p.x) < 7)) continue;
+      if (props.some(p => Math.abs(x - p.x) < 7) || (layout.vent && Math.abs(x - layout.vent.x) < 7)) continue;
       const y = course.heightAt(x) - lift;
       if (pickups.some(p => kind === "gate"
         ? Math.hypot(p.x - x, p.y - y) < GATE_RADIUS + 0.7
         : Math.abs(p.x - x) < (kind === "pad" ? PAD_LENGTH / 2 + 0.8 : 1.6))) continue;
+      if (kind === "vent") {
+        layout.vent = { x, width: 8 + rng() * 2, phase: rng() * TAU };
+        return;
+      }
       props.push({ id: index * 4 + props.length, kind, x, y: heightAt(x) - lift,
-        material: theme === "glacier" ? "ice" : theme === "cavern" ? "post" : "wood" });
+        material: kind === "rock" ? "basalt" : kind === "crystal" ? "crystal" :
+          theme === "glacier" ? "ice" : theme === "cavern" || theme === "volcano" || theme === "lunar" ? "post" : "wood" });
       return;
     }
   };
   const density = cycleBoostFor(distance);
+  if (index > 0 && theme === "volcano") {
+    if (index % 4 === 1 || (index % 4 === 3 && rng() < 0.5 + density * 0.6)) place("vent", 24 + rng() * 8);
+    else if (index % 4 === 2 || (index % 4 === 0 && rng() < 0.24 + density * 0.6)) place("rock", 20 + rng() * 16);
+  }
+  if (segment === "crater") place("crystal", 34 + rng() * 6);
   // A safe first valley teaches the pad; later loops fill more of the free slots.
   if (index === 0 || rng() < 0.72 + density * 0.4 || segment === "summitGap" || segment === "launch") {
     switch (segment) {
@@ -75,6 +129,7 @@ export function propsForSegment(index: number): readonly TrackProp[] {
         break;
       case "climb": place("pad", 7); break;
       case "basin": place("pad", 14); break;
+      case "crater": place("gate", 21, 4.2); break;
       case "rolling":
         if (index === 0 || rng() < 0.55) place("pad", 38);
         else place("barrier", 22);
@@ -87,8 +142,22 @@ export function propsForSegment(index: number): readonly TrackProp[] {
   }
   props.sort((a, b) => a.x - b.x);
   if (layouts.size >= 64) layouts.clear();
-  layouts.set(index, props);
-  return props;
+  layouts.set(index, layout);
+  return layout;
+}
+
+export interface FallingRock {
+  readonly target: TrackProp;
+  readonly startTime: number;
+}
+
+/** The red ring marks the end of a two-second arc, independent of rendering cadence. */
+export function rockPosition(rock: FallingRock, time: number): Vec2 {
+  const t = clamp((time - rock.startTime) / ROCK_FALL_TIME, 0, 1);
+  return {
+    x: rock.target.x + 4 * (1 - t),
+    y: heightAt(rock.target.x) - ROCK_RADIUS - 0.5 * GRAVITY * ROCK_FALL_TIME ** 2 * (1 - t * t),
+  };
 }
 
 /** Consumption belongs to a run, not to a cached tile or a rival replay. */
@@ -97,10 +166,11 @@ export interface PropState {
   padUntil: number;
   padContact: number | null;
   bridges: BridgeState;
+  rocks: Map<number, FallingRock>;
 }
 
 export function newPropState(): PropState {
-  return { spent: new Set(), padUntil: 0, padContact: null, bridges: newBridgeState() };
+  return { spent: new Set(), padUntil: 0, padContact: null, bridges: newBridgeState(), rocks: new Map() };
 }
 
 function hitsBarrier(car: CarState, config: VehicleConfig, prop: TrackProp): boolean {
@@ -118,6 +188,50 @@ function hitsBarrier(car: CarState, config: VehicleConfig, prop: TrackProp): boo
   });
 }
 
+function hitsRock(car: CarState, config: VehicleConfig, rock: Vec2): boolean {
+  if (Math.abs(rock.x - car.x) > 4 || Math.abs(rock.y - car.y) > 4) return false;
+  const reach = config.wheelRadius + ROCK_RADIUS;
+  if (car.wheelWorld.some(w => (w.x - rock.x) ** 2 + (w.y - rock.y) ** 2 <= reach ** 2)) return true;
+
+  // Work in car space. Join consecutive probes to cover the wide gaps along a truck roof.
+  const c = Math.cos(car.angle), s = Math.sin(car.angle);
+  const x = c * (rock.x - car.x) + s * (rock.y - car.y);
+  const y = c * (rock.y - car.y) - s * (rock.x - car.x);
+  for (const points of [config.roofPoints, config.chassisPoints]) {
+    for (let i = 1; i < points.length; i++) {
+      const a = points[i - 1]!, b = points[i]!;
+      const dx = b.x - a.x, dy = b.y - a.y;
+      const t = clamp(((x - a.x) * dx + (y - a.y) * dy) / (dx * dx + dy * dy), 0, 1);
+      if ((x - a.x - dx * t) ** 2 + (y - a.y - dy * t) ** 2 <= ROCK_RADIUS ** 2) return true;
+    }
+  }
+  return false;
+}
+
+function stepRocks(
+  state: PropState, car: CarState, config: VehicleConfig, segment: number, time: number, onHit: (prop: TrackProp) => void,
+): void {
+  // Only the current block and its neighbour can enter warning range. An armed rock
+  // keeps falling even if the driver backs out, and a missed rock stays spent.
+  for (let i = segment; i <= segment + 1; i++) {
+    for (const prop of propsForSegment(i)) {
+      if (prop.kind !== "rock" || state.spent.has(prop.id) || state.rocks.has(prop.id)) continue;
+      if (prop.x >= car.x && prop.x - car.x <= ROCK_WARNING_DISTANCE) {
+        state.rocks.set(prop.id, { target: prop, startTime: time });
+      }
+    }
+  }
+  for (const [id, rock] of state.rocks) {
+    const elapsed = time - rock.startTime;
+    const position = rockPosition(rock, time);
+    const hit = elapsed <= ROCK_FALL_TIME + 1e-9 && hitsRock(car, config, position);
+    if (!hit && elapsed < ROCK_FALL_TIME - 1e-9) continue;
+    state.rocks.delete(id);
+    state.spent.add(id);
+    if (hit) onHit({ ...rock.target, ...position });
+  }
+}
+
 /** Resolve after each fixed physics step. Segment margins exceed the longest rig's reach. */
 export function stepTrackProps(
   state: PropState, car: CarState, config: VehicleConfig, previous: Vec2,
@@ -127,9 +241,12 @@ export function stepTrackProps(
   if (!(dt > 0) || car.crashed) return;
   let touching: number | null = null;
   const segment = Math.floor((car.x - START_X) / TERRAIN_SEGMENT_LENGTH);
+  if (getWorldMap() === "volcano") stepRocks(state, car, config, segment, time, onHit);
   for (const prop of propsForSegment(segment)) {
-    if (state.spent.has(prop.id) || Math.abs(car.x - prop.x) > 4) continue;
-    if (prop.kind === "gate") {
+    if (prop.kind === "rock" || state.spent.has(prop.id) || Math.abs(car.x - prop.x) > 4) continue;
+    if (prop.kind === "crystal") {
+      if (Math.hypot(car.x - prop.x, car.y - (prop.y - 1.1)) > 1.55) continue;
+    } else if (prop.kind === "gate") {
       if (previous.x >= prop.x || car.x < prop.x) continue;
       const y = lerp(previous.y, car.y, (prop.x - previous.x) / (car.x - previous.x));
       if (Math.abs(y - prop.y) > GATE_RADIUS) continue;

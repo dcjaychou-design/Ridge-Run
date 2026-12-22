@@ -2,7 +2,7 @@
 
 import type { BridgeState } from "./physics/crossings";
 
-export type VehicleId = "rally" | "moto" | "truck" | "glider" | "crawler";
+export type VehicleId = "rally" | "moto" | "truck" | "glider" | "crawler" | "hopper" | "cargo" | "lunar";
 export type TireId = "stock" | "studs" | "mud" | "slick";
 export type ModId = "standard" | "cage" | "wing" | "tank" | "turbo";
 export type PartId = TireId | ModId;
@@ -46,6 +46,7 @@ export type TerrainSegmentKind =
   | "climb"
   | "basin"
   | "summitGap"
+  | "crater"
   | "tunnel";
 
 /**
@@ -125,6 +126,8 @@ export interface GameSave {
   /** Optional custom mobile boost-button offset above the right pedal (px). */
   boostPos?: BoostPosition;
   dailyDate: string;
+  /** Latest daily roster known to the client that wrote this save. */
+  rosterEra?: string;
   dailyBest: number;
   dailyFirstClaimed: boolean;
   dailyGhost: GhostRecord | null;
@@ -164,12 +167,16 @@ export interface VehicleConfig {
   wheelPositions: number[];
   /** Local Y of every wheel hub. */
   wheelLocalY: number;
+  /** Optional per-vehicle strut travel, in metres. */
+  suspensionTravel?: number;
   /** Share of engine/brake force routed to each wheel (sums to 1). */
   wheelShares: number[];
   /** Airborne rotation torque. */
   rotTorque: number;
   unlockCoins: number;
   unlockBest: number;
+  unlockMedals?: number;
+  unlockMap?: MapId;
   chassisPoints: Vec2[];
   roofPoints: Vec2[];
   displayLength: number;
@@ -194,7 +201,23 @@ export interface VehicleStats {
   fuelEfficiency: number;
 }
 
+export interface TrailerState {
+  x: number;
+  y: number;
+  angle: number;
+  vx: number;
+  vy: number;
+  omega: number;
+  wheelCompression: number;
+  wheelSpin: number;
+  wheelWorld: Vec2;
+  contact: boolean;
+  crates: number;
+}
+
 export interface CarState {
+  trailer?: TrailerState;
+  hopCooldown?: number;
   x: number;
   y: number;
   angle: number;
@@ -225,6 +248,7 @@ export interface PhysicsModifiers {
   nitro: boolean;
   /** Raw button press, independent of automatic ignition or remaining charge. */
   active?: boolean;
+  thrustAvailable?: boolean;
   /** Fixed-step race clock and per-run damage shared with track rendering. */
   runTime?: number;
   bridges?: BridgeState;
@@ -240,6 +264,10 @@ export interface BodyImpact {
 }
 
 export interface PhysicsEvents {
+  hopped?: boolean;
+  thrustActive?: boolean;
+  cargoLost?: number;
+  cargoBump?: boolean;
   wasGrounded: boolean;
   grounded: boolean;
   wasWheelGrounded: boolean;
@@ -360,9 +388,9 @@ export type ParticleType =
   | "debris";
 
 /* ---------- biomes / surface hazards ---------- */
-export type BiomeId = "alpine" | "glacier" | "canyon" | "summit" | "cavern" | "fjord" | "trestle";
+export type BiomeId = "alpine" | "glacier" | "canyon" | "summit" | "cavern" | "fjord" | "trestle" | "volcano" | "lunar";
 export type MapId = BiomeId | "medley";
-export type SurfaceKind = "ground" | "ice" | "mud";
+export type SurfaceKind = "ground" | "ice" | "mud" | "gravel";
 export type DetailStyle = "pine" | "snow" | "rock" | "aurora";
 export type AtmosphereMode = "mote" | "snow" | "sand" | "night";
 
@@ -435,7 +463,7 @@ export interface SurfaceState {
 }
 
 export interface SurfacePatch {
-  kind: "ice" | "mud";
+  kind: Exclude<SurfaceKind, "ground">;
   /** World X of the patch bounds. */
   start: number;
   end: number;
@@ -478,6 +506,8 @@ export interface HudSnapshot {
   stageAccent: string;
   nitro: number;
   nitroCapacity: number;
+  /** Remaining seconds on the hydraulic jump; other rigs show nitro on the button. */
+  hopCooldown?: number;
   magnet: number;
   combo: number;
   cameraWidth: number;
@@ -554,7 +584,7 @@ export interface RunResult {
   /** 1-based pack standing when racing >=2 rival ghosts. */
   packRank?: number;
   packTotal?: number;
-  /** Maps newly unlocked via mileage on this run. */
+  /** Maps newly unlocked via mileage or medals on this run. */
   unlockedMaps?: MapId[];
   /** License trial settlement metadata when mode === "trial". */
   trialId?: string;

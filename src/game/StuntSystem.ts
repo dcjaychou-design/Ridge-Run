@@ -1,6 +1,7 @@
 import type { AudioController } from "../audio/AudioController";
 import {
   BARRIER_COINS,
+  CRYSTAL_NITRO_TIME,
   GATE_COINS,
   GATE_NITRO_TIME,
   FLIP_REWARD,
@@ -19,6 +20,7 @@ import {
   PERFECT_MAX_COMBO,
   PERFECT_MIN_AIR,
   REFUEL_NOTICE_RATIO,
+  ROCK_SPEED_FACTOR,
   WHEELIE_INTERVAL,
   WHEELIE_REWARD,
   WHEELIE_START,
@@ -30,6 +32,7 @@ import { isWheelie, pitchError } from "../physics/landing";
 import { DEFAULT_MUTATORS, type RunMutators } from "../physics/mutators";
 import { flipCharge, nitroCapacity, perfectAngleFor, perfectImpulseFor, stuntCharge } from "../physics/parts";
 import type { TrackProp } from "../physics/trackProps";
+import { cargoDelivery } from "../physics/trailer";
 import type { ParticleSystem } from "../render/ParticleSystem";
 import { persistSave } from "../storage";
 import type {
@@ -38,6 +41,7 @@ import type {
   ImpactMode,
   Item,
   JumpTier,
+  StageInfo,
   VehicleId,
   VehicleStats,
 } from "../types";
@@ -121,6 +125,23 @@ export class StuntSystem {
     } else if (prop.kind === "pad") {
       particles.spawnShockwave(x, y, "#92f6ed", 2.8);
       audio.boostPad();
+    } else if (prop.kind === "rock") {
+      this.deps.car.vx *= ROCK_SPEED_FACTOR;
+      particles.spawnDebris(x, y, "#ff8053");
+      particles.spawnShockwave(x, y, "#ff623b", 3.8);
+      addShake(1.2);
+      audio.rockfall();
+      hud.showToast("落石撞击", "车速下降 · 注意前方红圈");
+    } else if (prop.kind === "crystal") {
+      const { jump } = session;
+      jump.nitroTime = Math.min(
+        nitroCapacity(this.deps.getStats().parts.mod, mut),
+        jump.nitroTime + CRYSTAL_NITRO_TIME * mut.nitroChargeMult,
+      );
+      particles.spawnPickup(x, y, "#b0eeff");
+      particles.spawnShockwave(x, y, "#a5edff", 3.2);
+      audio.crystal();
+      hud.showToast("晶柱充能", `氮气储备 · ${jump.nitroTime.toFixed(1)}s`, "low");
     } else {
       const reward = Math.max(1, Math.round(BARRIER_COINS * mut.coinMult));
       this.grantCoins(reward);
@@ -130,6 +151,36 @@ export class StuntSystem {
       audio.breakBarrier(prop.material === "ice");
     }
   };
+
+  /** Peak-distance stages survive a rescue or reversing across the same marker. */
+  enterStage(stage: StageInfo): void {
+    const { session, car, audio, particles, hud, getStats } = this.deps;
+    if (stage.globalStage <= session.lastStageGlobal) return;
+    session.lastStageGlobal = stage.globalStage;
+    const title = stage.cycle > 0 ? `第 ${stage.cycle + 1} 周目 · ${stage.name}` : `进入赛段 · ${stage.name}`;
+    let detail = stage.cycle > 0 ? `${stage.hint} · 地势起伏加剧` : stage.hint;
+    if (car.trailer?.crates && !car.crashed) {
+      const { coins, fuel, multiplier } = cargoDelivery(car.trailer.crates);
+      const before = session.fuel;
+      this.refuel(fuel, getStats().fuelCapacity);
+      this.grantCoins(coins);
+      session.cargoEarnings += coins;
+      particles.spawnCoinReward(car.trailer.x, car.trailer.y - 0.7, coins);
+      audio.mission();
+      const gained = Math.round(session.fuel - before);
+      detail = `押运 ${car.trailer.crates} 箱 ×${multiplier} · +${coins} 金币 · ${gained ? `燃油 +${gained}` : "油箱已满"}`;
+    }
+    hud.showToast(title, detail, "high");
+  }
+
+  private refuel(amount: number, capacity: number): void {
+    const { session } = this.deps;
+    session.fuel = Math.min(capacity, session.fuel + amount);
+    session.emptyTimer = 0;
+    session.emptySlowTimer = 0;
+    session.emptyWarned = false;
+    if (session.fuel / capacity > LOW_FUEL_RATIO) session.lowFuelWarned = false;
+  }
 
   beginJump(): void {
     const { session } = this.deps;
@@ -405,11 +456,7 @@ export class StuntSystem {
     if (item.type === "fuel") {
       const before = session.fuel;
       const amount = Math.max(10, FUEL_PICKUP_AMOUNT + mut.fuelPickupBonus);
-      session.fuel = Math.min(stats.fuelCapacity, session.fuel + amount);
-      session.emptyTimer = 0;
-      session.emptySlowTimer = 0;
-      session.emptyWarned = false;
-      session.lowFuelWarned = false;
+      this.refuel(amount, stats.fuelCapacity);
       audio.fuelPickup();
       particles.spawnPickup(item.x, item.y, "#ffd08a");
       if (before / stats.fuelCapacity <= REFUEL_NOTICE_RATIO) {
@@ -426,7 +473,8 @@ export class StuntSystem {
       particles.spawnPickup(item.x, item.y, "#89d8c8");
       particles.spawnShockwave(item.x, item.y, "#89d8c8", 2.6);
       addShake(0.18);
-      const hint = save.autoNitroAssist ? "接地踩油门自动释放" : "接地时按住油门和氮气键";
+      const hint = this.deps.getVehicleId() === "lunar" ? "空中按住推进键微调落点"
+        : save.autoNitroAssist ? "接地踩油门自动释放" : "接地时按住油门和主动键";
       hud.showToast("涡轮充能", `${hint} · ${jump.nitroTime.toFixed(1)}s`);
       return;
     }

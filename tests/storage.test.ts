@@ -11,7 +11,7 @@ import {
   SAVE_BACKUP_KEY,
   SAVE_KEY,
 } from "../src/constants.ts";
-import { dailyMapFor, dailySeedFor, dailyVehicleFor, sprintSeedFor } from "../src/daily.ts";
+import { DAILY_ROSTER_ERAS, dailyMapFor, dailySeedFor, dailyVehicleFor, settleDaily, settleSprint, sprintSeedFor } from "../src/daily.ts";
 import { GhostRecorder } from "../src/ghost/GhostSystem.ts";
 import { defaultSave, type SaveWriterManager } from "../src/storage.ts";
 import { MissionTracker } from "../src/missions.ts";
@@ -97,9 +97,11 @@ test("ruleset 5 fills absent garages and credits provable progress without rewri
     assert.equal(save.sprintFinishes, 2);
     assert.equal(save.upgrades.moto.engine, 8);
     assert.deepEqual(save.unlockedParts, ["stock", "standard"]);
-    for (const id of ["glider", "crawler"] as const) {
+    for (const id of ["glider", "crawler", "hopper", "cargo", "lunar"] as const) {
       assert.deepEqual(save.upgrades[id], session.defaultUpgradeLevels());
       assert.deepEqual(save.equippedParts[id], { tire: "stock", mod: "standard" });
+      assert.equal(save.equippedLivery[id], "factory");
+      assert.equal(save.unlockedVehicles.includes(id), false);
     }
     save.unlockedParts.push("studs");
     save.equippedParts.moto.tire = "studs";
@@ -113,8 +115,8 @@ test("v6.0 event scores survive roster expansion only on matching map and vehicl
   for (const [date, dailyBest, sprintBestMs] of [
     ["2026-12-20", 725, 49000], // Historical boards.
     ["2026-12-21", 0, 0],      // Both maps changed, same daily vehicle.
-    ["2027-01-30", 0, 49000],  // Only the sprint still draws summit / rally.
-    ["2027-02-17", 725, 0],    // Only the trial still draws summit / rally.
+    ["2027-04-03", 0, 49000],  // Only the sprint still draws cavern / truck.
+    ["2027-02-07", 725, 0],    // Only the trial still draws glacier / moto.
   ] as const) {
     const store = new MemoryStorage();
     const old = { ruleset: 5, dailyDate: date, dailyBest: 725, dailyFirstClaimed: true,
@@ -133,6 +135,79 @@ test("v6.0 event scores survive roster expansion only on matching map and vehicl
       save.sprintBestMs = 42000;
       session.persistSave(save, true);
       assert.deepEqual(session.loadSave(), save, "new event scores survive subsequent loads");
+    });
+  }
+});
+
+test("unmarked v6.1/v6.2 saves compare each draw, keep matching ghosts and never reissue first rewards", async () => {
+  const priorEras = DAILY_ROSTER_ERAS.slice(0, 2);
+  for (const [date, keepDaily, keepSprint] of [
+    ["2026-12-21", true, true],
+    ["2026-12-22", false, false], // Sprint is still on alpine, but switched from truck to rally.
+    ["2027-01-25", false, true],
+    ["2027-05-31", true, false],
+  ] as const) {
+    const event = (mode: "daily" | "sprint") => {
+      const seed = mode === "daily" ? dailySeedFor(date) : sprintSeedFor(date);
+      const rec = new GhostRecorder();
+      rec.reset({ mode, dateKey: date, seed, mapId: dailyMapFor(seed, date, priorEras), vehicleId: dailyVehicleFor(seed, date, priorEras) });
+      for (let i = 0; i < 300; i++) rec.tick(0.15, 6 + 800 * i / 299, -0.8, 0);
+      return rec.finish(800, 806, -0.8, 0)!;
+    };
+    const old = {
+      ruleset: CURRENT_RULESET, coins: 1200, unlockedParts: ["stock", "standard", "wing"],
+      selectedVehicle: "glider", unlockedVehicles: ["rally", "glider"], upgrades: { glider: { fuel: 9 } },
+      equippedParts: { glider: { tire: "stock", mod: "wing" } }, mapBests: { fjord: 510 },
+      mapSprintBests: { trestle: 41100 }, mapRogueliteBests: { glacier: 1870 }, mapChaseBests: { cavern: 940 },
+      dailyDate: date, dailyBest: 800, dailyFirstClaimed: true, dailyGhost: event("daily"),
+      sprintDate: date, sprintBestMs: 45000, sprintFirstClaimed: true, sprintGhost: event("sprint"),
+    };
+    const store = new MemoryStorage();
+    store.setItem(SAVE_KEY, JSON.stringify(old));
+    await withMockStorage(store, session => {
+      const save = session.loadSave();
+      assert.equal(save.dailyBest, keepDaily ? 800 : 0, date);
+      assert.equal(save.sprintBestMs, keepSprint ? 45000 : 0, date);
+      assert.equal(save.dailyGhost?.distance ?? 0, save.dailyBest);
+      assert.equal(save.sprintGhost?.duration ?? 0, save.sprintBestMs / 1000);
+      assert.equal(save.rosterEra, "2026-12-22");
+      assert.equal(save.coins, old.coins);
+      assert.equal(save.selectedVehicle, "glider");
+      assert.equal(save.upgrades.glider.fuel, 9);
+      assert.deepEqual(save.equippedParts.glider, old.equippedParts.glider);
+      assert.deepEqual(save.mapBests, old.mapBests);
+      assert.deepEqual(save.mapSprintBests, old.mapSprintBests);
+      assert.deepEqual(save.mapRogueliteBests, old.mapRogueliteBests);
+      assert.deepEqual(save.mapChaseBests, old.mapChaseBests);
+      assert.deepEqual(session.getSaveReport().repairedFields, []);
+      assert.equal(session.getSaveReport().recordsReset, false);
+      assert.equal(store.writes, 1);
+      assert.equal(settleDaily(save, date, 650).firstClaim, false);
+      assert.equal(settleSprint(save, date, 46000).firstClaim, false);
+      session.persistSave(save, true);
+      const reloaded = session.loadSave();
+      assert.equal(reloaded.dailyBest, keepDaily ? 800 : 650);
+      assert.equal(reloaded.sprintBestMs, keepSprint ? 45000 : 46000);
+    });
+  }
+});
+
+test("medal map unlocks validate trial keys and tiers before restoring the selected map", async () => {
+  const trialMedals = Object.fromEntries(["C", "B"].flatMap(tier =>
+    Array.from({ length: 6 }, (_, i) => [`${tier}-0${i + 1}`, "bronze"])));
+  for (const eligible of [false, true]) {
+    const store = new MemoryStorage();
+    store.setItem(SAVE_KEY, JSON.stringify({
+      ruleset: CURRENT_RULESET, coins: 200, selectedMap: "lunar", mapBests: { alpine: 1400 },
+      trialMedals: eligible ? trialMedals : { ...trialMedals, "B-06": "bad", "X-07": "ace" },
+    }));
+    await withMockStorage(store, session => {
+      const save = session.loadSave();
+      assert.equal(save.unlockedMaps.includes("volcano"), true);
+      assert.equal(save.unlockedMaps.includes("lunar"), eligible);
+      assert.equal(save.selectedMap, eligible ? "lunar" : "alpine");
+      assert.equal(save.coins, 200);
+      assert.equal(session.getSaveReport().repairedFields.includes("selectedMap"), !eligible);
     });
   }
 });

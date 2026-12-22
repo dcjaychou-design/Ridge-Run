@@ -138,14 +138,15 @@ test("player docs describe the live courses, explicit QR maps and backup key", (
     const map = MAPS[id];
     const row = readme.split("\n").find(line => line.startsWith(`| ${map.name} \`${id}\``));
     assert.ok(row?.includes(map.stages.join(" → ")), `Missing progression: ${id}`);
-    assert.ok(row?.includes(map.unlockBest ? `\`${map.unlockBest}m\` / \`${map.unlockCoins}\` 金币` : "初始开放"));
+    const requirement = map.unlockMedals ? `\`${map.unlockMedals}\` 枚考核奖牌` : `\`${map.unlockBest}m\``;
+    assert.ok(row?.includes(map.unlockCoins ? `${requirement} / \`${map.unlockCoins}\` 金币` : "初始开放"));
   }
   assert.ok(readme.includes(`CURRENT_RULESET = ${CURRENT_RULESET}`));
   assert.ok(readme.includes(RULESET_BACKUP_KEY));
   assert.ok(readme.includes(`Wire v5 / Terrain v${CURRENT_TERRAIN_VERSION}`));
   for (const mode of ["s", "d", "t"]) assert.ok(readme.includes(`RRQ.${mode}.<mapId>.`));
   assert.ok(readText("index.html").includes("自动氮气辅助"));
-  assert.ok(JSON.parse(readText("public/manifest.webmanifest")).description.includes("八张独立地图"));
+  assert.ok(JSON.parse(readText("public/manifest.webmanifest")).description.includes("十张独立地图"));
 });
 
 test("player tables match the garage unlock prices, vehicle specs and official loan kits", () => {
@@ -154,8 +155,9 @@ test("player tables match the garage unlock prices, vehicle specs and official l
     const vehicle = VEHICLES[id];
     const row = lines.find(line => line.startsWith(`| \`#${vehicle.number}\` ${vehicle.name} |`));
     assert.ok(row, `Missing vehicle: ${id}`);
-    assert.ok(row.includes(vehicle.unlockBest
-      ? `\`${vehicle.unlockCoins}\` 金币或个人最佳 \`${vehicle.unlockBest}m\`` : "初始解锁"));
+    const best = vehicle.unlockMap ? `${MAPS[vehicle.unlockMap].name}常规最佳` : "个人最佳";
+    const free = vehicle.unlockMedals ? `累计 \`${vehicle.unlockMedals}\` 枚考核奖牌` : `${best} \`${vehicle.unlockBest}m\``;
+    assert.ok(row.includes(vehicle.unlockCoins ? `\`${vehicle.unlockCoins}\` 金币或${free}` : "初始解锁"), id);
     assert.ok(row.includes(`质量 \`${vehicle.mass}\``));
     assert.ok(row.includes(`引擎 \`${vehicle.engineBase} N\``));
     assert.ok(row.includes(`\`${vehicle.topSpeed} m/s\` 基准`));

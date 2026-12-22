@@ -465,13 +465,14 @@ export class TerrainRenderer {
     return pts;
   }
 
-  /* ---------- ice / mud ---------- */
+  /* ---------- ice / gravel / mud ---------- */
   private drawHazards(rc: RenderContext): void {
     const { width: W, view } = rc;
     const left = view.x - W / view.scale / 2 - 6;
     const right = view.x + W / view.scale / 2 + 6;
     for (const patch of visiblePatches(left, right)) {
       if (patch.kind === "ice") this.drawIcePatch(rc, patch);
+      else if (patch.kind === "gravel") this.drawGravelPatch(rc, patch);
       else this.drawMudPatch(rc, patch);
     }
   }
@@ -565,6 +566,42 @@ export class TerrainRenderer {
       ctx.lineTo(x, this.patchY[i]! + depth * t * t * (3 - 2 * t));
     }
     ctx.closePath();
+  }
+
+  private drawGravelPatch(rc: RenderContext, patch: SurfacePatch): void {
+    const { ctx, view } = rc;
+    const n = this.fillPatchPoints(rc, patch);
+    if (n < 2) return;
+    const s = view.scale;
+    ctx.save();
+    this.patchShape(ctx, n, s * 0.5);
+    ctx.fillStyle = "#4c2730";
+    ctx.fill();
+    ctx.clip();
+    // The hot seam remains legible on lite. Batch the clinker facets into one
+    // path on higher tiers, keyed to metres so they stay put during camera zoom.
+    this.tracePatch(ctx, n, 0.08 * s);
+    ctx.strokeStyle = "#ff9149";
+    ctx.lineWidth = Math.max(2, 0.14 * s);
+    ctx.stroke();
+    if (rc.quality?.gravelEnabled ?? true) {
+      ctx.beginPath();
+      for (let i = Math.ceil(patch.start * 4); i < patch.end * 4; i++) {
+        const h = hash(i * 12.35);
+        const wx = (i + h) / 4;
+        const x = this.toScreenX(rc, wx);
+        if (x < -s || x > rc.width + s) continue;
+        const y = this.toScreenY(rc, roadY(wx)) + s * (0.09 + h * 0.26);
+        const r = s * (0.05 + h * 0.09);
+        ctx.moveTo(x - r, y);
+        ctx.lineTo(x, y - r * 0.75);
+        ctx.lineTo(x + r, y + r * 0.44);
+        ctx.closePath();
+      }
+      ctx.fillStyle = "#c25f42";
+      ctx.fill();
+    }
+    ctx.restore();
   }
 
   private drawMudPatch(rc: RenderContext, patch: SurfacePatch): void {

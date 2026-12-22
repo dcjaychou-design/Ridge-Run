@@ -27,7 +27,7 @@ export const PARTS: Record<PartId, PartDefinition> = {
   stock: { name: "原厂全地形胎", effect: "适合混合路面，抓地与滚阻均衡", cost: 0 },
   studs: { name: "破冰钢钉胎", effect: "冰面抓地惩罚减免 60%，泥土滚阻 +6%", cost: 300,
     unlock: { label: "冰川里程", target: 500, progress: s => s.mapBests.glacier ?? 0 } },
-  mud: { name: "宽幅泥浆胎", effect: "泥地滚阻减免 55%，巡航极速 −3%", cost: 300,
+  mud: { name: "宽幅泥浆胎", effect: "泥地与火山碎石滚阻减免 55%，巡航极速 −3%", cost: 300,
     unlock: { label: "峡谷里程", target: 500, progress: s => s.mapBests.canyon ?? 0 } },
   slick: { name: "竞速半热熔胎", effect: "干地推力 +8%、极速 +5%，冰泥抓地 −15%", cost: 450,
     unlock: { label: "冲刺完赛", target: 3, progress: s => s.sprintFinishes } },
@@ -51,6 +51,8 @@ const OFFICIAL: Record<MapId, EquippedParts> = {
   cavern: { tire: "stock", mod: "wing" },
   fjord: { tire: "slick", mod: "wing" },
   trestle: { tire: "stock", mod: "cage" },
+  volcano: { tire: "mud", mod: "cage" },
+  lunar: { tire: "stock", mod: "turbo" },
 };
 
 export function recommendedParts(map: MapId): EquippedParts {
@@ -73,7 +75,7 @@ export function driveFactor(stats: VehicleStats, kind: SurfaceKind): number {
 
 /** Apply recovery to the penalty left *after* ordinary tyre upgrades, never to total grip. */
 export function contactGrip(grip: number, kind: SurfaceKind, vehicle: VehicleId, tire: TireId): number {
-  if (kind === "ground") return grip;
+  if (kind === "ground" || kind === "gravel") return grip;
   let penalty = 1 - grip;
   if (vehicle === "crawler") penalty *= 1 - CRAWLER_GRIP_RECOVERY;
   if (tire === "studs" && kind === "ice") penalty *= 1 - STUD_GRIP_RECOVERY;
@@ -83,10 +85,8 @@ export function contactGrip(grip: number, kind: SurfaceKind, vehicle: VehicleId,
 export function rollingFactor(kind: SurfaceKind, vehicle: VehicleId, tire: TireId): number {
   if (kind === "ice") return 1;
   let factor = tire === "studs" ? STUD_ROLL_FACTOR : 1;
-  if (kind === "mud") {
-    if (vehicle === "truck") factor *= 1 - TRUCK_MUD_REDUCTION;
-    if (tire === "mud") factor *= 1 - MUD_ROLL_REDUCTION;
-  }
+  if (kind === "mud" && vehicle === "truck") factor *= 1 - TRUCK_MUD_REDUCTION;
+  if ((kind === "mud" || kind === "gravel") && tire === "mud") factor *= 1 - MUD_ROLL_REDUCTION;
   return factor;
 }
 

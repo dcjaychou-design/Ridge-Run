@@ -79,6 +79,11 @@ export const DAILY_ROSTER_ERAS: readonly DailyRosterEra[] = [
     maps: ["alpine", "glacier", "canyon", "summit", "medley", "cavern", "fjord", "trestle"],
     vehicles: ["rally", "moto", "truck", "glider", "crawler"],
   },
+  {
+    effectiveFrom: "2026-12-22",
+    maps: ["alpine", "glacier", "canyon", "summit", "medley", "cavern", "fjord", "trestle", "volcano", "lunar"],
+    vehicles: ["rally", "moto", "truck", "glider", "crawler", "hopper", "cargo", "lunar"],
+  },
 ];
 
 function weightedMapRotation(maps: readonly MapId[]): readonly MapId[] {

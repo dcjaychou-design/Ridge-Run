@@ -1,6 +1,7 @@
 import { cameraWidthTag } from "../camera";
 import {
   DEFAULT_CAMERA_WIDTH,
+  HOP_COOLDOWN,
   JUMP_STAGES,
   LOW_FUEL_RATIO,
   MAGNET_MAX_TIME,
@@ -91,6 +92,8 @@ export class HudController {
     nitro: -1,
     magnet: -1,
     nitroFill: -1,
+    boostFill: -1,
+    boostReady: false,
     magnetFill: -1,
     combo: -1,
     fovKey: "",
@@ -222,9 +225,18 @@ export class HudController {
 
     const nitroFill = Math.round(clamp(nitro / snapshot.nitroCapacity, 0, 1) * 1000) / 1000;
     const magnetFill = Math.round(clamp(magnet / MAGNET_MAX_TIME, 0, 1) * 1000) / 1000;
+    const boostFill = snapshot.hopCooldown === undefined ? nitroFill
+      : live ? Math.round(clamp(1 - snapshot.hopCooldown / HOP_COOLDOWN, 0, 1) * 1000) / 1000 : 0;
+    const boostReady = snapshot.hopCooldown === undefined ? nitroFill > 0 : live && snapshot.hopCooldown <= 0;
+    if (force || boostFill !== this.last.boostFill) {
+      this.boostButton.style.setProperty("--charge", `${boostFill}turn`);
+      this.last.boostFill = boostFill;
+    }
+    if (force || boostReady !== this.last.boostReady) {
+      this.boostButton.classList.toggle("is-charged", boostReady);
+      this.last.boostReady = boostReady;
+    }
     if (force || nitroFill !== this.last.nitroFill) {
-      this.boostButton.style.setProperty("--charge", `${nitroFill}turn`);
-      this.boostButton.classList.toggle("is-charged", nitroFill > 0);
       this.nitroFill.style.transform = `scaleX(${nitroFill})`;
       this.last.nitroFill = nitroFill;
     }

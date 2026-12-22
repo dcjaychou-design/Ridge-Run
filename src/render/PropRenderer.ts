@@ -1,9 +1,14 @@
-import { BARRIER_HEIGHT, GATE_RADIUS, PAD_LENGTH, START_X, TERRAIN_SEGMENT_LENGTH, WIND_PEAK_ACCEL } from "../constants";
+import {
+  BARRIER_HEIGHT, GATE_RADIUS, PAD_LENGTH, ROCK_FALL_TIME, ROCK_RADIUS, START_X, TERRAIN_SEGMENT_LENGTH, WIND_PEAK_ACCEL,
+} from "../constants";
 import {
   bridgeForSegment, bridgeY, gustAt, windZoneForSegment,
   type Bridge, type BridgeState, type WindZone,
 } from "../physics/crossings";
-import { propsForSegment, type PropState } from "../physics/trackProps";
+import {
+  geothermalPhase, geothermalVentForSegment, propsForSegment, rockPosition,
+  type FallingRock, type GeothermalVent, type PropState,
+} from "../physics/trackProps";
 import { ceilingAt, heightAt, slopeAt } from "../physics/terrain";
 import type { RenderContext } from "../types";
 import { hash, mixHex, TAU, withAlpha } from "../utils";
@@ -189,6 +194,110 @@ function drawBridge(rc: RenderContext, bridge: Bridge, state: BridgeState): void
   ctx.strokeStyle = warning ? "#ff4926" : "#ffdc93"; ctx.stroke();
 }
 
+/** The ground trace spans the exact lift zone. Only cosmetic motion can be suppressed. */
+function drawGeothermal(rc: RenderContext, vent: GeothermalVent, runTime: number, motion: boolean): void {
+  const { ctx } = rc;
+  const lite = rc.quality?.tier === "lite";
+  const phase = geothermalPhase(vent, runTime);
+  const active = phase === "eruption";
+  const centerY = heightAt(vent.x);
+  const left = vent.x - vent.width / 2;
+  const count = lite ? 10 : 20;
+  ctx.beginPath();
+  for (let i = 0; i <= count; i++) {
+    const x = left + vent.width * (i / count), y = heightAt(x);
+    if (!i) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  }
+  ctx.strokeStyle = "#461a25"; ctx.lineWidth = 0.36; ctx.stroke();
+  ctx.strokeStyle = active ? "#fff69b" : phase === "warning" ? "#ff9e3d" : "#d54b27";
+  ctx.lineWidth = active ? 0.24 : 0.12; ctx.stroke();
+  if (phase === "idle") return;
+
+  const height = active ? 8.5 : 2.6;
+  const plume = ctx.createLinearGradient(0, centerY, 0, centerY - height);
+  plume.addColorStop(0, active ? "#ff6116df" : "#ffac677d");
+  plume.addColorStop(0.44, active ? "#ffc84388" : "#ffe2cf66");
+  plume.addColorStop(1, "#fff7d100");
+  ctx.fillStyle = plume;
+  ctx.lineTo(left + vent.width * 1.12, centerY - height);
+  ctx.lineTo(left - vent.width * 0.12, centerY - height); ctx.closePath(); ctx.fill();
+
+  const jets = lite ? 4 : rc.quality?.tier === "balanced" ? 9 : 15;
+  ctx.beginPath();
+  for (let i = 0; i < jets; i++) {
+    const x = left + vent.width * ((i + 0.5) / jets);
+    const t = (hash(i + vent.x) + (motion ? runTime * (active ? 1.2 : 0.6) : 0)) % 1;
+    const y = heightAt(x) - 0.2 - t * height * 0.72;
+    if (active) {
+      ctx.moveTo(x, y); ctx.lineTo(x + (x - vent.x) * 0.045, y - 1.15 - hash(i) * 0.7);
+    } else {
+      const r = 0.18 + t * 0.32;
+      ctx.moveTo(x + r, y); ctx.arc(x, y, r, 0, TAU);
+    }
+  }
+  if (active) { ctx.lineWidth = 0.085; ctx.strokeStyle = "#fffbd2cd"; ctx.stroke(); }
+  else { ctx.fillStyle = "#fff5df80"; ctx.fill(); }
+}
+
+function drawRock(rc: RenderContext, rock: FallingRock, runTime: number, motion: boolean): void {
+  const { ctx } = rc;
+  const { target } = rock;
+  const progress = (runTime - rock.startTime) / ROCK_FALL_TIME;
+  if (progress < 0 || progress > 1) return;
+  const lite = rc.quality?.tier === "lite";
+  const { x, y } = rockPosition(rock, runTime);
+  ctx.save(); ctx.translate(target.x, heightAt(target.x)); ctx.rotate(Math.atan(slopeAt(target.x)));
+  ctx.beginPath(); ctx.ellipse(0, -0.08, 1.38, 0.31, 0, 0, TAU);
+  ctx.fillStyle = "#ff392865"; ctx.fill();
+  ctx.strokeStyle = "#541526"; ctx.lineWidth = 0.21; ctx.stroke();
+  ctx.strokeStyle = "#ff4b39"; ctx.lineWidth = 0.13; ctx.stroke();
+  if (!lite) {
+    ctx.beginPath(); ctx.ellipse(0, -0.08, 1.38, 0.31, 0, -Math.PI / 2, TAU * progress - Math.PI / 2);
+    ctx.strokeStyle = "#fff29c"; ctx.lineWidth = 0.065; ctx.stroke();
+  }
+  ctx.restore();
+  ctx.save(); ctx.translate(x, y);
+  if (!lite) {
+    ctx.beginPath(); ctx.moveTo(-0.5, -0.25); ctx.lineTo(0.55, -2.8); ctx.lineTo(0.57, 0.12);
+    ctx.fillStyle = "#ff703f66"; ctx.fill();
+  }
+  if (motion) ctx.rotate(progress * TAU * 1.4);
+  ctx.beginPath();
+  for (let i = 0; i < 8; i++) {
+    const angle = i * TAU / 8, r = ROCK_RADIUS * (0.9 + 0.14 * hash(i + target.id));
+    ctx.lineTo(Math.cos(angle) * r, Math.sin(angle) * r);
+  }
+  ctx.closePath(); ctx.fillStyle = "#392535"; ctx.fill();
+  ctx.strokeStyle = "#ff964e"; ctx.lineWidth = 0.08; ctx.stroke();
+  if (!lite) {
+    ctx.beginPath(); ctx.moveTo(-0.25, -0.6); ctx.lineTo(0.12, -0.12); ctx.lineTo(-0.24, 0.04); ctx.lineTo(0.25, 0.6);
+    ctx.strokeStyle = "#ff673a"; ctx.lineWidth = 0.085; ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawCrystal(ctx: CanvasRenderingContext2D, time: number, lite: boolean): void {
+  if (!lite) {
+    const halo = ctx.createRadialGradient(0, -1, 0, 0, -1, 1.62);
+    halo.addColorStop(0, "#7aeaff96"); halo.addColorStop(1, "#72bcff00");
+    ctx.fillStyle = halo; ctx.fillRect(-1.65, -2.65, 3.3, 3.3);
+  }
+  ctx.beginPath();
+  for (let i = -1; i <= 1; i++) {
+    const x = i * 0.38, top = i ? -1.18 : -2.24;
+    ctx.moveTo(x, 0); ctx.lineTo(x - 0.23, top + 0.52); ctx.lineTo(x + 0.18 * i, top);
+    ctx.lineTo(x + 0.23, top + 0.52); ctx.closePath();
+  }
+  ctx.fillStyle = "#6199ef"; ctx.fill();
+  ctx.strokeStyle = "#c4ffff"; ctx.lineWidth = 0.056; ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(0, -2.2); ctx.lineTo(-0.21, -1.72); ctx.lineTo(0, -0.03); ctx.closePath();
+  ctx.fillStyle = "#98ffff"; ctx.fill();
+  if (!lite) {
+    ctx.beginPath(); ctx.ellipse(0, -1.08 + Math.sin(time * 3) * 0.24, 0.86, 0.24, -0.12, 0, TAU);
+    ctx.strokeStyle = "#95ffff"; ctx.lineWidth = 0.048; ctx.stroke();
+  }
+}
+
 /** Visible segments share the same immutable layout and spent IDs as the solver. */
 export function drawTrackProps(rc: RenderContext, state: PropState, runTime: number, reducedMotion = false): void {
   const { ctx, view } = rc;
@@ -207,11 +316,22 @@ export function drawTrackProps(rc: RenderContext, state: PropState, runTime: num
   for (let i = first; i <= last; i++) {
     const bridge = bridgeForSegment(i);
     if (bridge) drawBridge(rc, bridge, state.bridges);
+    if (rc.stage.id === "volcano") {
+      const vent = geothermalVentForSegment(i);
+      if (vent && Math.abs(vent.x - view.x) < half + vent.width / 2) drawGeothermal(rc, vent, runTime, !reducedMotion);
+    }
     for (const prop of propsForSegment(i)) {
       if (state.spent.has(prop.id) || Math.abs(prop.x - view.x) > half) continue;
+      if (prop.kind === "rock") {
+        const rock = state.rocks.get(prop.id);
+        if (rock) drawRock(rc, rock, runTime, !reducedMotion);
+        continue;
+      }
       ctx.save();
       ctx.translate(prop.x, prop.y);
-      if (prop.kind === "gate") {
+      if (prop.kind === "crystal") {
+        drawCrystal(ctx, time, lite);
+      } else if (prop.kind === "gate") {
         const r = GATE_RADIUS;
         ctx.strokeStyle = "#124844"; ctx.lineWidth = 0.11;
         ctx.beginPath();

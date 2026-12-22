@@ -9,13 +9,18 @@ import {
   CREST_REBOUND_ACCEL,
   DAMPER,
   DUAL_PEDAL_DAMPING,
+  GEOTHERMAL_LAUNCH_SPEED,
   GLIDE_FALL_LIMIT,
   GLIDE_FULL_SPEED,
   GLIDE_MAX_LIFT,
   GLIDE_UPDRAFT_FACTOR,
   GROUND_DAMPING,
+  HOP_COOLDOWN,
+  HOP_SPEED,
   LOAD_BIAS,
   LOW_GEAR_GAIN,
+  LUNAR_ROLL_FACTOR,
+  LUNAR_THRUST_ACCEL,
   MAX_SOLVER_SPEED,
   MAX_VERTICAL_SPEED,
   MOTO_WHEELIE_DAMPING,
@@ -31,6 +36,7 @@ import {
   SUSPENSION_TRAVEL,
   TANK_CENTER_RISE,
   TANK_TURN_FACTOR,
+  TRAILER_MASS,
   UPDRAFT_LIFT,
   WIND_GROUND_WEIGHT,
   WIND_PITCH_FACTOR,
@@ -57,6 +63,8 @@ import { isWheelie } from "./landing";
 import { DEFAULT_MUTATORS } from "./mutators";
 import { contactGrip, driveFactor, rollingFactor } from "./parts";
 import { ceilingAt, getWorldMap, heightAt, slopeAt } from "./terrain";
+import { geothermalLiftAt, gravityScale } from "./trackProps";
+import { seatTrailer, stepTrailer, trailerOnDeck } from "./trailer";
 import { getLiveTuning } from "./tuning";
 
 const SPRING_FORCE_CAP = 62000;
@@ -103,6 +111,8 @@ export class VehiclePhysics {
   private bodyGrounded = false;
   private reverseMode = false;
   private brakeWasHeld = false;
+  private activeWasHeld = false;
+  private ventLaunched = false;
   private carriedThrottle = false;
   private preload = 0;
   private bridges = newBridgeState();
@@ -110,6 +120,7 @@ export class VehiclePhysics {
   constructor(config: VehicleConfig) {
     this.config = config;
     this.car = createCarState(config);
+    this.resetEquipment();
   }
 
   get vehicle(): VehicleConfig {
@@ -125,6 +136,7 @@ export class VehiclePhysics {
       config.wheelPositions.length !== this.config.wheelPositions.length;
     this.config = config;
     this.resetDynamics();
+    this.resetEquipment();
     if (wheelCountChanged) {
       this.car.wheelSpin = new Array<number>(config.wheelPositions.length).fill(0);
       this.car.wheelCompression = new Array<number>(config.wheelPositions.length).fill(0);
@@ -140,10 +152,23 @@ export class VehiclePhysics {
 
   /** Park the car on the start line with every wheel resting on the slope. */
   reset(): void {
-    this.placeAt(START_X, 0);
     this.car.maxX = START_X;
-    this.bodyGrounded = false;
     this.bridges = newBridgeState();
+    this.parkAt(START_X);
+  }
+
+  /** Fit a fresh rig to the road without the rescue drop (also used by the showcase). */
+  parkAt(x: number): void {
+    this.placeAt(x, 0);
+    this.resetEquipment();
+  }
+
+  private resetEquipment(): void {
+    this.activeWasHeld = false;
+    if (this.config.id === "hopper") this.car.hopCooldown = 0;
+    else delete this.car.hopCooldown;
+    if (this.config.id === "cargo") this.car.trailer = seatTrailer(this.car, 0);
+    else delete this.car.trailer;
   }
 
   /**
@@ -232,12 +257,16 @@ export class VehiclePhysics {
     car.crashTimer = 0;
     this.resetDynamics();
     this.updateWheelWorld(false);
+    if (car.trailer && lift > 0) {
+      car.trailer = seatTrailer(car, lift, surfaceY, surfaceSlope, car.trailer.crates);
+    }
   }
 
   private resetDynamics(): void {
     this.bodyGrounded = false;
     this.reverseMode = false;
     this.brakeWasHeld = false;
+    this.ventLaunched = false;
     this.carriedThrottle = false;
     this.preload = 0;
     // Reseating the car invalidates tyre history, not damage to the span.
@@ -264,7 +293,7 @@ export class VehiclePhysics {
         if (alignment > 0) {
           const surfaceY = deck ? bridgeY(bridge, wx, state.sag) : heightAt(wx);
           const depth = wy - surfaceY + config.wheelRadius * Math.sqrt(1 + slope * slope);
-          travel = clamp(depth / alignment, 0, SUSPENSION_TRAVEL);
+          travel = clamp(depth / alignment, 0, config.suspensionTravel ?? SUSPENSION_TRAVEL);
         }
       }
       car.wheelCompression[i] = travel;
@@ -281,7 +310,7 @@ export class VehiclePhysics {
     const c = Math.cos(car.angle), s = Math.sin(car.angle);
     for (let i = 0; i < config.wheelPositions.length; i++) {
       if (!(state.wheels & (1 << i))) continue;
-      const lx = config.wheelPositions[i]!, ly = config.wheelLocalY - SUSPENSION_TRAVEL;
+      const lx = config.wheelPositions[i]!, ly = config.wheelLocalY - (config.suspensionTravel ?? SUSPENSION_TRAVEL);
       const x = car.x + lx * c - ly * s;
       if (x < bridge.start || x > bridge.end) continue;
       const slope = bridgeSlope(bridge, x, state.sag);
@@ -375,7 +404,7 @@ export class VehiclePhysics {
     let bridgeWheels = 0, bridgeLoad = 0;
     // As with drive bias, read the last settled contact set before overwriting it.
     const wheelieAssist = config.id === "moto" && wasWheelGrounded && isWheelie(car, contactSlope(car.x, bridges));
-    const gravity = tuning.gravity * mut.gravityMult;
+    const gravity = tuning.gravity * mut.gravityMult * gravityScale();
     let ax = 0;
     let ay = gravity;
     let alpha = 0;
@@ -385,6 +414,8 @@ export class VehiclePhysics {
     const sinA = Math.sin(car.angle);
     const wheelCount = config.wheelPositions.length;
     const wheelRadius = config.wheelRadius;
+    const travelLimit = config.suspensionTravel ?? SUSPENSION_TRAVEL;
+    const rollFactor = config.id === "lunar" ? LUNAR_ROLL_FACTOR : 1;
     const throttle = input.canDrive && input.throttle && !input.brake && !car.crashed;
     const boosting = throttle && modifiers.nitro;
     // Use the previous settled travel to bias some drive torque toward loaded
@@ -414,9 +445,11 @@ export class VehiclePhysics {
       const vt = pvx * tx + pvy * ty;
       const pen = (wy - gy) * norm + wheelRadius;
 
-      car.contact[i] = pen > 0;
+      // A freshly parked hopper can fire before gravity has compressed the
+      // tyres. Accept tangent contact despite roundoff on the start apron.
+      car.contact[i] = pen > 0 || (config.id === "hopper" && pen >= -1e-9);
 
-      if (pen > 0) {
+      if (car.contact[i]) {
         car.contactCount++;
         if (!wasWheelGrounded) landingSpeed = Math.max(landingSpeed, -vn);
         const share = config.wheelShares[i] ?? 1 / wheelCount;
@@ -426,8 +459,8 @@ export class VehiclePhysics {
         }
         const surface = onDeck ? GROUND_SURFACE : surfaceAt(wx, stats.gripFactor);
         const rollingScale = rollingFactor(surface.kind, config.id, tire) * mut.rollingDragMult;
-        const compression = Math.min(pen, SUSPENSION_TRAVEL);
-        const bump = Math.max(0, pen - SUSPENSION_TRAVEL * 0.55);
+        const compression = clamp(pen, 0, travelLimit);
+        const bump = Math.max(0, pen - travelLimit * 0.55);
         const spring = SPRING * stats.springFactor * tuning.springMult * mut.suspensionMult * compression + BUMP_STOP * bump;
         const damping = DAMPER * stats.damperFactor * tuning.damperMult * (vn > 0 ? REBOUND_DAMPING : 1);
         const fn = clamp(spring - damping * vn, 0, SPRING_FORCE_CAP);
@@ -490,7 +523,7 @@ export class VehiclePhysics {
         // when the drivetrain is idle, shared across axles by `wheelShares`.
         if (!throttle && !input.brake) {
           const speed = Math.abs(vt);
-          const rolling = ROLLING_RESIST_DECEL * rollingScale * Math.min(1, speed / 0.18);
+          const rolling = ROLLING_RESIST_DECEL * rollFactor * rollingScale * Math.min(1, speed / 0.18);
           const decel = (rolling + speed * COAST_DRAG_RATE) * surface.dragMultiplier;
           const stopDecel = dt > 0 ? speed / dt : decel;
           ft -= Math.sign(vt) * mass * Math.min(decel, stopDecel) * share;
@@ -518,7 +551,15 @@ export class VehiclePhysics {
       }
     }
 
-    if (bridge) stepBridge(bridge, bridges, bridgeWheels, bridgeLoad, car.x, car.vx, mass, dt, mut.bridgeSafeLoad);
+    const trailerDeck = bridge && car.trailer && trailerOnDeck(car.trailer, bridge, bridges, wheelCount, dt);
+    if (bridge) {
+      // Bridge loading includes the independent trailer axle, but propulsion,
+      // braking, airborne control and stunts still use only the tractor tyres.
+      const rigMass = car.trailer ? mass + TRAILER_MASS : mass;
+      if (trailerDeck) bridgeWheels |= 1 << wheelCount;
+      if (car.trailer) bridgeLoad = (bridgeLoad * mass + (trailerDeck ? TRAILER_MASS : 0)) / rigMass;
+      stepBridge(bridge, bridges, bridgeWheels, bridgeLoad, car.x, car.vx, rigMass, dt, mut.bridgeSafeLoad);
+    }
 
     // Soft chassis probes: rear bumper, belly and front bumper are a second
     // line of defence so sharp crests cannot clip straight through the body.
@@ -567,6 +608,29 @@ export class VehiclePhysics {
 
     const wheelGrounded = car.contactCount > 0;
     const grounded = wheelGrounded || bodyContact;
+    const ventLift = geothermalLiftAt(car.x, modifiers.runTime ?? 0);
+    ay += ventLift;
+    if (ventLift === 0) this.ventLaunched = false;
+    else if (wheelGrounded && !this.ventLaunched) {
+      // One kick per plume, including cars already resting over the vent.
+      car.vy = Math.min(car.vy, -GEOTHERMAL_LAUNCH_SPEED);
+      this.ventLaunched = true;
+    }
+
+    // Automatic boost can request ignition, but only a fresh physical button
+    // press can fire the hydraulic struts. Never buffer a press made in air.
+    let hopped = false;
+    if (config.id === "hopper") {
+      const remaining = (car.hopCooldown ?? 0) - dt;
+      car.hopCooldown = remaining > 1e-9 ? remaining : 0;
+      hopped = modifiers.active === true && !this.activeWasHeld && wheelGrounded &&
+        car.hopCooldown === 0 && input.canDrive && !car.crashed;
+      this.activeWasHeld = modifiers.active === true;
+      if (hopped) {
+        car.vy = Math.min(car.vy, -HOP_SPEED);
+        car.hopCooldown = HOP_COOLDOWN;
+      }
+    }
     if (!grounded && mut.airGravityMult !== 1) {
       ay += gravity * (mut.airGravityMult - 1);
     }
@@ -625,6 +689,14 @@ export class VehiclePhysics {
     // restores the normal descent immediately. Assist alone never deploys it.
     const gliding = config.id === "glider" && !grounded && !car.crashed &&
       (modifiers.active === true || (input.gasHeld && input.brakeHeld));
+    const thrustActive = config.id === "lunar" && !grounded && input.canDrive && !car.crashed &&
+      modifiers.active === true && modifiers.thrustAvailable === true;
+    if (thrustActive) {
+      // The rover fires opposite its angled nozzle, so pitch steers the jet.
+      const dir = config.exhaustDir;
+      ax -= (dir.x * cosA - dir.y * sinA) * LUNAR_THRUST_ACCEL;
+      ay -= (dir.x * sinA + dir.y * cosA) * LUNAR_THRUST_ACCEL;
+    }
     if (!grounded) {
       if (gliding) ay -= GLIDE_MAX_LIFT * smoothstep(0, GLIDE_FULL_SPEED, Math.abs(car.vx));
       const lift = updraftAt(car.x);
@@ -669,6 +741,11 @@ export class VehiclePhysics {
 
     this.updateWheelWorld(true, bridge, bridges);
     this.bodyGrounded = bodyContact;
+    const cargo = car.trailer && stepTrailer(
+      car.trailer, car, dt, gravity * (car.trailer.contact ? 1 : mut.airGravityMult),
+      stats.springFactor * tuning.springMult * mut.suspensionMult, stats.damperFactor * tuning.damperMult,
+      trailerDeck && bridges.wheels ? bridge : null, bridges,
+    );
 
     return {
       wasGrounded,
@@ -676,6 +753,10 @@ export class VehiclePhysics {
       wasWheelGrounded,
       wheelGrounded,
       nitroActive: boosting && wheelGrounded,
+      hopped,
+      thrustActive,
+      cargoLost: cargo?.cargoLost,
+      cargoBump: cargo?.cargoBump,
       gliding: gliding && !car.crashed,
       wheelieAssist: wheelieAssist && wheelGrounded && !car.crashed,
       landingSpeed,

@@ -194,6 +194,10 @@ export const TUNNEL_MAX_CLEARANCE = 4.2;
 export const CEILING_WARNING_GAP = 1.2;
 export const ICE_GRIP = 0.42;
 export const MUD_GRIP = 0.74;
+export const GRAVEL_GRIP = 0.81;
+export const GRAVEL_ROLLING_RESISTANCE = 310;
+export const GRAVEL_DRAG_MULTIPLIER = 1.35;
+export const LUNAR_GRAVITY_SCALE = 0.42;
 export const TIRE_PENALTY_OFFSET = 0.55;
 
 /* ---------- track interactions ---------- */
@@ -216,6 +220,17 @@ export const BRIDGE_OVERLOAD_MASS = 230;
 export const BRIDGE_SLOW_SPEED = 3;
 export const BRIDGE_BREAK_TIME = 2;
 export const BRIDGE_FLEX_PER_KG = 0.0027;
+export const GEOTHERMAL_LIFT = 9.5;
+/** Initial steam kick off the road; sustained lift alone is below 1g. */
+export const GEOTHERMAL_LAUNCH_SPEED = 3.2;
+export const GEOTHERMAL_PERIOD = 6;
+export const GEOTHERMAL_WARNING = 1.2;
+export const GEOTHERMAL_ERUPTION = 2.2;
+export const ROCK_WARNING_DISTANCE = 35;
+export const ROCK_FALL_TIME = 2;
+export const ROCK_RADIUS = 0.72;
+export const ROCK_SPEED_FACTOR = 0.75;
+export const CRYSTAL_NITRO_TIME = 0.8;
 
 /* ---------- tactical builds & signature handling ---------- */
 export const FACTORY_PARTS: Readonly<EquippedParts> = { tire: "stock", mod: "standard" };
@@ -232,6 +247,33 @@ export const GLIDE_MAX_LIFT = 5.8;
 export const GLIDE_FULL_SPEED = 20;
 export const GLIDE_UPDRAFT_FACTOR = 1.6;
 export const UPDRAFT_LIFT = 4.4;
+export const HOP_COOLDOWN = 2.4;
+export const HOP_SPEED = 6.6;
+export const LUNAR_ROLL_FACTOR = 0.22;
+export const LUNAR_THRUST_ACCEL = 4.5;
+/** Seconds of nitro spent per second of airborne thrust. */
+export const LUNAR_THRUST_COST = 0.6;
+
+/* ---------- articulated supply rig ---------- */
+export const TRAILER_HITCH = { x: -1.66, y: 0.14 } as const;
+/** Distance along the drawbar from the bed centre to the tractor hitch. */
+export const TRAILER_LENGTH = 1.65;
+export const TRAILER_HALF_WIDTH = 1.03;
+export const TRAILER_WHEEL_Y = 0.31;
+export const TRAILER_WHEEL_RADIUS = 0.37;
+export const TRAILER_ANGLE_LIMIT = 1.05;
+export const TRAILER_MASS = 58;
+export const TRAILER_HINGE_DAMPING = 2.8;
+export const TRAILER_MAX_SPIN = 13;
+export const CARGO_BUMP_SPEED = 3.1;
+export const CARGO_DROP_SPEED = 7.6;
+export const CARGO_TIP_ANGLE = 1.08;
+export const CARGO_MULTIPLIERS = [0, 1.5, 2, 2.8] as const;
+export const CARGO_CRATES = CARGO_MULTIPLIERS.length - 1;
+export const CARGO_BASE_COINS = 10;
+export const CARGO_FUEL = 10;
+
+/* ---------- parts ---------- */
 export const STUD_GRIP_RECOVERY = 0.6;
 export const STUD_ROLL_FACTOR = 1.06;
 export const MUD_ROLL_REDUCTION = 0.55;
@@ -445,10 +487,123 @@ export const VEHICLES: Record<VehicleId, VehicleConfig> = {
     exhaustDir: { x: -0.94, y: -0.34 },
     headlightPoint: { x: 1.62, y: -0.22 },
   },
+  hopper: {
+    id: "hopper",
+    number: "31",
+    name: "液压弹跳特技车",
+    englishName: "HYDRAULIC HOPPER",
+    tagline: "液压 · 主动起跳",
+    blurb: `【底盘液压跳】车轮接地时点按主动键，原地弹起或抢先跃过路障。每次弹跳冷却 ${HOP_COOLDOWN} 秒。`,
+    accent: "#ff815f",
+    mass: 145,
+    inertia: 143,
+    wheelRadius: 0.43,
+    engineBase: 730,
+    topSpeed: 16.2,
+    wheelPositions: [-1.03, 1.03],
+    wheelLocalY: 0.39,
+    wheelShares: [0.54, 0.46],
+    rotTorque: 4.7,
+    unlockCoins: 1100,
+    unlockBest: 0,
+    unlockMedals: 15,
+    chassisPoints: [
+      { x: -1.39, y: 0.2 },
+      { x: 0, y: 0.3 },
+      { x: 1.43, y: 0.17 },
+    ],
+    roofPoints: [
+      { x: -0.99, y: -0.44 },
+      { x: -0.54, y: -0.75 },
+      { x: 0.25, y: -0.75 },
+      { x: 0.87, y: -0.4 },
+    ],
+    displayLength: 3.5,
+    displayHeight: 2.05,
+    exhaustPoint: { x: -1.36, y: 0.05 },
+    exhaustDir: { x: -0.985, y: -0.174 },
+    headlightPoint: { x: 1.38, y: -0.12 },
+  },
+  cargo: {
+    id: "cargo",
+    number: "70",
+    name: "拖挂补给车",
+    englishName: "SUPPLY CONVOY",
+    tagline: "铰接 · 押运补给",
+    blurb: "【物理载货押运】每过 500 米按剩余箱数领取赏金与燃油。落地过猛或拖斗倾覆会甩掉补给箱。",
+    accent: "#f6bd66",
+    mass: 193,
+    inertia: 217,
+    wheelRadius: 0.47,
+    engineBase: 940,
+    topSpeed: 15.2,
+    wheelPositions: [-1.1, 1.1],
+    wheelLocalY: 0.35,
+    wheelShares: [0.53, 0.47],
+    rotTorque: 3.1,
+    unlockCoins: 1300,
+    unlockBest: 1400,
+    chassisPoints: [
+      { x: -1.53, y: 0.25 },
+      { x: 0, y: 0.31 },
+      { x: 1.59, y: 0.22 },
+    ],
+    roofPoints: [
+      { x: -1.2, y: -0.49 },
+      { x: -0.35, y: -0.91 },
+      { x: 0.71, y: -0.91 },
+      { x: 1.25, y: -0.44 },
+    ],
+    displayLength: 3.9,
+    displayHeight: 2.25,
+    exhaustPoint: { x: -1.47, y: 0.06 },
+    exhaustDir: { x: -0.985, y: -0.174 },
+    headlightPoint: { x: 1.52, y: -0.13 },
+  },
+  lunar: {
+    id: "lunar",
+    number: "99",
+    name: "月面探索车",
+    englishName: "LUNAR ROVER",
+    tagline: "低阻 · 空中微推",
+    blurb: "【低阻磁感悬架】超长悬架吸收冲击，松开油门也能滑行很远。腾空按住主动键，消耗少量氮气微调落点。",
+    accent: "#c0b0ff",
+    mass: 157,
+    inertia: 180,
+    wheelRadius: 0.43,
+    engineBase: 770,
+    topSpeed: 16.8,
+    wheelPositions: [-1.24, 1.24],
+    wheelLocalY: 0.5,
+    suspensionTravel: 0.42,
+    wheelShares: [0.5, 0.5],
+    rotTorque: 3.6,
+    unlockCoins: 1600,
+    unlockBest: 1000,
+    unlockMap: "lunar",
+    chassisPoints: [
+      { x: -1.45, y: 0.2 },
+      { x: 0, y: 0.29 },
+      { x: 1.48, y: 0.17 },
+    ],
+    roofPoints: [
+      { x: -1.24, y: -0.52 },
+      { x: -0.59, y: -0.86 },
+      { x: 0.44, y: -0.86 },
+      { x: 0.94, y: -0.53 },
+    ],
+    displayLength: 3.95,
+    displayHeight: 2.3,
+    exhaustPoint: { x: -1.33, y: 0.13 },
+    exhaustDir: { x: -0.8, y: 0.6 },
+    headlightPoint: { x: 1.36, y: -0.12 },
+  },
 };
 
 /** Permanent RR2 wire indices. New vehicles must be appended. */
-export const VEHICLE_ORDER: readonly VehicleId[] = ["rally", "moto", "truck", "glider", "crawler"];
+export const VEHICLE_ORDER: readonly VehicleId[] = [
+  "rally", "moto", "truck", "glider", "crawler", "hopper", "cargo", "lunar",
+];
 
 /* ---------- upgrades ---------- */
 export const UPGRADES: UpgradeDefinition[] = [

@@ -1,4 +1,4 @@
-import { START_X, VEHICLES } from "../constants";
+import { START_X, TRAILER_HALF_WIDTH, VEHICLES } from "../constants";
 import { VehiclePhysics } from "../physics/VehiclePhysics";
 import { getLiveTuning } from "../physics/tuning";
 import { getWorldMap, getWorldSeed, getWorldTerrainVersion } from "../physics/terrain";
@@ -19,9 +19,7 @@ export class HomeShowcase {
     const key = `${config.id}:${getWorldMap()}:${getLiveTuning().terrainScale}:${getWorldSeed()}:${getWorldTerrainVersion()}`;
     if (key !== this.poseKey) {
       this.machine.setVehicle(config);
-      this.machine.teleportTo(START_X + 81.5);
-      this.machine.car.y += 0.32;
-      for (const wheel of this.machine.car.wheelWorld) wheel.y += 0.32;
+      this.machine.parkAt(START_X + 81.5);
       this.poseKey = key;
     }
     // An art-directed close-up has its own lens. Changing the racing camera
@@ -34,6 +32,16 @@ export class HomeShowcase {
     const framing = portrait ? (rc.mapSheet ? -0.31 : -0.008) : 0.113;
     if (portrait && rc.mapSheet) this.view.scale = Math.min(this.view.scale, h * 0.105 * size);
     this.view.x = this.car.x - (portrait ? 0.058 : 0.209) * w / this.view.scale;
+    // Leave room for the actual bed behind the hitch, including on a narrow phone.
+    // displayLength belongs to the cab and is also used for its sprite bounds.
+    const trailer = this.car.trailer;
+    if (trailer) {
+      const rear = trailer.x - TRAILER_HALF_WIDTH;
+      const front = this.car.x + config.displayLength / 2;
+      const span = front - rear;
+      this.view.scale = Math.min(this.view.scale, w * (portrait ? 0.78 : 0.42) / span);
+      this.view.x = (front + rear) / 2 - (portrait ? 0.01 : 0.21) * w / this.view.scale;
+    }
     this.view.y = this.car.y - framing * h / this.view.scale;
     if (!this.context) this.context = { ...rc, view: this.view };
     else {

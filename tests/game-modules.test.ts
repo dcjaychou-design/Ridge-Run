@@ -4,7 +4,9 @@ import {
   CURRENT_TERRAIN_VERSION,
   deriveVehicleStats,
   SPRINT_DISTANCE,
+  STAGE_LENGTH,
   START_X,
+  VEHICLES,
 } from "../src/constants.ts";
 import { dailyMapFor, dailySeedFor, dailyVehicleFor, refreshDaily, sprintSeedFor } from "../src/daily.ts";
 import {
@@ -15,8 +17,11 @@ import {
   resolveRunConfig,
   settleCareer,
   settleMapBest,
+  syncEarnedMaps,
 } from "../src/game/RunState.ts";
-import { getTrial } from "../src/trials.ts";
+import { getTrial, TRIALS } from "../src/trials.ts";
+import { stageInfoAt } from "../src/physics/biomes.ts";
+import { VehiclePhysics } from "../src/physics/VehiclePhysics.ts";
 import { StuntSystem } from "../src/game/StuntSystem.ts";
 import { GhostRecorder } from "../src/ghost/GhostSystem.ts";
 import { selectMap } from "../src/ui/MapSelectModal.ts";
@@ -121,6 +126,85 @@ test("track rewards preserve combo, cap nitro and reset spent IDs only on a new 
   assert.equal(session.props.spent.size, 0);
 });
 
+test("rocks slow either direction without a barrier payout; crystals recharge without awarding gates", () => {
+  const save = defaultSave();
+  const session = createRunSession(82);
+  const car = new VehiclePhysics(VEHICLES.lunar).car;
+  const noop = () => {};
+  const sounds: string[] = [];
+  const stunts = new StuntSystem({
+    save, session, car, addShake: (amount: number) => assert.ok(amount >= 1),
+    getStats: () => deriveVehicleStats(save.upgrades.lunar),
+    onGatePass: () => assert.fail("crystals are not aerial gates"),
+    hud: { showToast: noop },
+    particles: { spawnShockwave: noop, spawnDebris: noop, spawnPickup: noop },
+    audio: { rockfall: () => sounds.push("rock"), crystal: () => sounds.push("crystal") },
+  } as unknown as ConstructorParameters<typeof StuntSystem>[0]);
+  for (const vx of [20, -4]) {
+    car.vx = vx;
+    stunts.hitProp({ id: 1, kind: "rock", x: 100, y: 0, material: "basalt" });
+    assert.equal(car.vx, vx * 0.75);
+  }
+  const crystal = { id: 2, kind: "crystal", x: 120, y: -1, material: "crystal" } as const;
+  stunts.hitProp(crystal);
+  assert.equal(session.jump.nitroTime, 0.8);
+  session.jump.nitroTime = 2.9;
+  stunts.hitProp(crystal);
+  assert.equal(session.jump.nitroTime, 3);
+  assert.equal(save.coins, 0);
+  assert.deepEqual(sounds, ["rock", "rock", "crystal", "crystal"]);
+});
+
+test("cargo pays once per new distance marker, uses surviving crates after rescue, and resets only on a new run", () => {
+  const save = defaultSave();
+  const rig = new VehiclePhysics(VEHICLES.cargo);
+  rig.reset();
+  const session = createRunSession(82);
+  const noop = () => {};
+  const stunts = new StuntSystem({
+    save, session, car: rig.car,
+    getStats: () => deriveVehicleStats(save.upgrades.cargo),
+    hud: { bumpCoins: noop, showToast: noop },
+    particles: { spawnCoinReward: noop },
+    audio: { mission: noop },
+  } as unknown as ConstructorParameters<typeof StuntSystem>[0]);
+  const enter = (at: number) => stunts.enterStage(stageInfoAt(at));
+  Object.assign(session, { fuel: 0, emptyTimer: 8, emptySlowTimer: 1, emptyWarned: true });
+  enter(STAGE_LENGTH - 0.01);
+  assert.equal(save.coins, 0);
+  enter(STAGE_LENGTH);
+  assert.equal(session.fuel, 10);
+  assert.equal(session.emptyTimer, 0);
+  assert.equal(session.emptySlowTimer, 0);
+  assert.equal(session.emptyWarned, false);
+  assert.equal(save.coins, 28);
+  rig.car.trailer!.crates = 2;
+  rig.teleportTo(START_X + STAGE_LENGTH - 4);
+  enter(STAGE_LENGTH - 4);
+  enter(STAGE_LENGTH + 1);
+  assert.equal(save.coins, 28);
+  enter(STAGE_LENGTH * 2);
+  assert.equal(session.fuel, 20);
+  assert.equal(save.coins, 48);
+  rig.car.trailer!.crates = 1;
+  session.fuel = 80;
+  enter(STAGE_LENGTH * 3);
+  assert.equal(session.fuel, 82);
+  assert.equal(save.coins, 63);
+  rig.car.trailer!.crates = 0;
+  session.fuel = 5;
+  enter(STAGE_LENGTH * 4);
+  assert.equal(session.fuel, 5);
+  assert.equal(session.runCoins, 63);
+  assert.equal(session.cargoEarnings, 63);
+  assert.equal(session.coinsCollected, 0);
+  resetRunSession(session, 82, false, []);
+  rig.reset();
+  enter(STAGE_LENGTH);
+  assert.equal(session.cargoEarnings, 28);
+  assert.equal(save.coins, 91);
+});
+
 test("standard PB, rival route and garage mileage use different scopes", () => {
   const save = defaultSave();
   const recorder = new GhostRecorder();
@@ -143,8 +227,16 @@ test("standard PB, rival route and garage mileage use different scopes", () => {
   assert.ok(selected.ghosts[0]!.frames.length <= 240 * 3);
   assert.equal(settleMapBest(save, "medley", 450.99, null), false);
   assert.equal(settleMapBest(save, "medley", 1000, null), true);
-  assert.deepEqual(save.unlockedMaps, MAP_ORDER.filter(id => id !== "trestle"));
+  assert.deepEqual(save.unlockedMaps, MAP_ORDER.filter(id => !["trestle", "volcano", "lunar"].includes(id)));
   assert.equal(settleMapBest(save, "medley", 1100, null), true);
+  assert.deepEqual(save.unlockedMaps, MAP_ORDER.filter(id => id !== "volcano" && id !== "lunar"));
+  assert.equal(settleMapBest(save, "medley", 1400, null), true);
+  assert.deepEqual(save.unlockedMaps, MAP_ORDER.filter(id => id !== "lunar"));
+  for (const trial of TRIALS.slice(0, 11)) save.trialMedals[trial.id] = "ace";
+  syncEarnedMaps(save);
+  assert.equal(save.unlockedMaps.includes("lunar"), false);
+  save.trialMedals[TRIALS[11]!.id] = "bronze";
+  syncEarnedMaps(save);
   assert.deepEqual(save.unlockedMaps, MAP_ORDER);
   assert.equal(save.mapGhosts.medley, undefined);
   assert.equal(save.mapBests.alpine, 200);
@@ -167,7 +259,9 @@ test("browsing cannot spend coins; mileage unlocks are free and purchases are id
     assert.equal(save.coins, 0);
     assert.equal(save.unlockedMaps.filter(m => m === id).length, 1);
     const earned = defaultSave();
-    earned.best = map.unlockBest;
+    if (map.unlockMedals) {
+      for (const trial of TRIALS.slice(0, map.unlockMedals)) earned.trialMedals[trial.id] = "bronze";
+    } else earned.best = map.unlockBest;
     earned.coins = 1000;
     assert.equal(selectMap(earned, id), true);
     assert.equal(earned.coins, 1000);

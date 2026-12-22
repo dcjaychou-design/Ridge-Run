@@ -6,7 +6,7 @@ import {
   upgradeCost,
 } from "../constants";
 import {
-  LIVERIES, LIVERY_ORDER, equipLivery, isLiveryEarned, liveryProgressText, syncUnlockedLiveries,
+  LIVERIES, LIVERY_ORDER, countTrialMedals, equipLivery, isLiveryEarned, liveryProgressText, syncUnlockedLiveries,
 } from "../liveries";
 import { MAPS } from "../physics/maps";
 import {
@@ -29,6 +29,32 @@ import { byId } from "./dom";
 import { closeOverlay, openOverlay } from "./Overlays";
 
 export type GarageActionKind = "upgrade" | "unlock" | "select" | "equip";
+
+function vehicleUnlockProgress(save: GameSave, config: VehicleConfig) {
+  if (config.unlockMedals !== undefined) {
+    return { label: "考核奖牌", value: countTrialMedals(save.trialMedals), target: config.unlockMedals, unit: "枚" };
+  }
+  const mapId = config.unlockMap;
+  return {
+    label: mapId ? `${MAPS[mapId].name}最佳` : "常规赛最佳",
+    value: mapId ? save.mapBests[mapId] ?? 0 : save.best,
+    target: config.unlockBest,
+    unit: "m",
+  };
+}
+
+/** Only a confirmed garage action may buy a vehicle. Earned claims always take priority. */
+export function unlockVehicle(save: GameSave, id: VehicleId): boolean {
+  if (save.unlockedVehicles.includes(id)) return false;
+  const config = VEHICLES[id];
+  const { value, target } = vehicleUnlockProgress(save, config);
+  if (value < target) {
+    if (save.coins < config.unlockCoins) return false;
+    save.coins -= config.unlockCoins;
+  }
+  save.unlockedVehicles = VEHICLE_ORDER.filter(key => key === id || save.unlockedVehicles.includes(key));
+  return true;
+}
 
 export interface GarageCallbacks {
   /** The shared save object has already been mutated. */
@@ -296,6 +322,7 @@ export class GarageModal {
     const config = this.currentVehicle;
     const unlocked = this.isUnlocked(config.id);
     const selected = this.save.selectedVehicle === config.id;
+    const progress = vehicleUnlockProgress(this.save, config);
 
     this.name.textContent = config.name;
     this.tagline.textContent = config.tagline;
@@ -307,12 +334,12 @@ export class GarageModal {
     } else if (unlocked) {
       this.state.textContent = "已解锁 · 可立即切换";
       this.state.dataset.tone = "ready";
-    } else if (this.save.best >= config.unlockBest) {
-      this.state.textContent = `未解锁 · 里程门槛 ${config.unlockBest}m 已达成`;
-      this.state.dataset.tone = "ready";
     } else {
-      this.state.textContent = `未解锁 · 最佳 ${this.save.best}m / 门槛 ${config.unlockBest}m`;
-      this.state.dataset.tone = "locked";
+      const { label, value, target, unit } = progress;
+      this.state.textContent = value >= target
+        ? `${label} ${target}${unit} 已达成`
+        : `未解锁 · ${label} ${value} / ${target}${unit}`;
+      this.state.dataset.tone = value >= target ? "ready" : "locked";
     }
 
     this.dotButtons.forEach((dot, i) => {
@@ -325,7 +352,7 @@ export class GarageModal {
     });
 
     if (this.activeTab === "upgrades") this.renderUpgrades(!unlocked);
-    this.renderAction(config, unlocked, selected);
+    this.renderAction(config, unlocked, selected, progress);
     this.coinValue.textContent = formatCoins(this.save.coins);
     this.renderBuild();
   }
@@ -340,7 +367,8 @@ export class GarageModal {
       this.draftLivery !== currentLivery;
     this.tag.textContent = `#${config.number} · ${config.englishName}${trying ? " · 试装中" : ""}`;
     const stats = deriveBuildStats(this.save.upgrades[config.id], this.draft);
-    const wheelLabel = config.id === "crawler" ? "履带" : config.id === "moto" ? "2 轮" : `${config.wheelPositions.length * 2} 轮`;
+    const wheelLabel = config.id === "crawler" ? "履带" : config.id === "moto" ? "2 轮"
+      : config.id === "cargo" ? "2+1 轴" : `${config.wheelPositions.length * 2} 轮`;
     this.specs.innerHTML = [
       ["干地推力", `${Math.round(config.engineBase * driveFactor(stats, "ground"))} N`],
       ["巡航", `${Math.round(config.topSpeed * stats.topSpeedFactor * 3.6)} km/h`],
@@ -453,6 +481,7 @@ export class GarageModal {
     config: VehicleConfig,
     unlocked: boolean,
     selected: boolean,
+    { value, target, unit }: ReturnType<typeof vehicleUnlockProgress>,
   ): void {
     const button = this.actionBtn;
     button.disabled = false;
@@ -470,8 +499,8 @@ export class GarageModal {
       button.dataset.action = "select";
       return;
     }
-    if (this.save.best >= config.unlockBest) {
-      button.textContent = "里程达成 · 免费解锁";
+    if (value >= target) {
+      button.textContent = "条件达成 · 免费解锁";
       button.dataset.action = "unlock-free";
       return;
     }
@@ -480,7 +509,7 @@ export class GarageModal {
       button.dataset.action = "unlock";
       return;
     }
-    button.textContent = `未解锁 · ${config.unlockBest}m 或 ${config.unlockCoins} 金币`;
+    button.textContent = `未解锁 · ${target}${unit} 或 ${config.unlockCoins} 金币`;
     button.disabled = true;
     button.classList.add("is-disabled");
   }
@@ -495,14 +524,7 @@ export class GarageModal {
       return;
     }
 
-    const free = this.save.best >= config.unlockBest;
-    if (!free) {
-      if (this.save.coins < config.unlockCoins) return;
-      this.save.coins -= config.unlockCoins;
-    }
-    if (!this.save.unlockedVehicles.includes(config.id)) {
-      this.save.unlockedVehicles.push(config.id);
-    }
+    if (!unlockVehicle(this.save, config.id)) return;
     this.save.selectedVehicle = config.id;
     this.callbacks.onAction("unlock");
     this.render();

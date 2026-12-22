@@ -144,7 +144,7 @@ test("motor follows load, gear hysteresis, air revs and each rig's timbre", (t) 
   ac.currentTime += 0.31;
   audio.updateEngine(true, false, threshold * 0.7);
   assert.ok(ac.sources.length > shift, "downshift on deceleration");
-  const rates = (["crawler", "truck", "rally", "glider", "moto"] as const).map(id => {
+  const rates = (["crawler", "truck", "cargo", "rally", "glider", "hopper", "moto", "lunar"] as const).map(id => {
     ac.currentTime += 1;
     audio.updateEngine(true, true, VEHICLES[id].topSpeed * 0.5, false, id);
     return motor.playbackRate.value;
@@ -335,6 +335,63 @@ test("mine warning echoes use bounded audio-clock voices and respect mute", (t) 
   audio.rockEcho();
   assert.equal(ac.sources.length, count);
   assert.ok(ac.sources.every(source => source.stopAt === ac.currentTime));
+});
+
+test("volcanic gravel and eruptions, lunar resonance and air jets share the existing drive graph", t => {
+  const { ac, audio } = fixture(t);
+  audio.ensure();
+  audio.updateEngine(true, false, 12, false, "lunar", { biome: "volcano" });
+  const [, road, , wind, air, jet] = ac.sources.filter(s => s.loop);
+  const level = (s: Source) => s.output.output.gain.value;
+  const count = ac.sources.length, quiet = level(air), dirt = level(road), normalWind = level(wind);
+  ac.currentTime += 0.1;
+  audio.updateEngine(true, false, 12, false, "lunar", { biome: "volcano", surface: "gravel", eruption: 1, thrusting: true });
+  assert.ok(level(air) > quiet * 2 && air.output.frequency.value < 250);
+  assert.ok(level(road) > dirt);
+  assert.equal(level(jet), 0, "grounded rovers still need ground nitro");
+  const rumbleQ = air.output.Q.value;
+  ac.currentTime += 0.1;
+  audio.updateEngine(true, false, 12, false, "lunar", { grounded: false, biome: "lunar", thrusting: true });
+  assert.ok(level(wind) < normalWind && air.output.frequency.value > 800 && air.output.Q.value > rumbleQ);
+  assert.ok(level(jet) > 0, "rover thrust is independent of the throttle");
+  assert.equal(level(road), 0);
+  ac.currentTime += 0.1;
+  audio.updateEngine(true, true, 12, true, "lunar", { grounded: false, biome: "lunar" });
+  assert.equal(level(jet), 0, "ground nitro must not leak into flight");
+  ac.currentTime += 0.1;
+  audio.updateEngine(true, false, 12, false, "cargo", { grounded: false, thrusting: true });
+  assert.equal(level(jet), 0, "a stale thrust flag cannot power another vehicle");
+  assert.equal(ac.sources.length, count);
+  audio.setBackgrounded(true);
+  assert.ok(ac.sources.every(s => s.stopAt === ac.currentTime));
+});
+
+test("box bumps coalesce without dropping loss feedback; special cues respect mute and background", t => {
+  const { ac, audio } = fixture(t);
+  audio.ensure();
+  audio.cargoBump();
+  const first = ac.sources.length;
+  assert.ok(first > 0);
+  ac.currentTime += 0.05;
+  audio.cargoBump();
+  assert.equal(ac.sources.length, first);
+  audio.cargoBump(true);
+  assert.ok(ac.sources.length > 2 * first);
+  const cues = [() => audio.hop(), () => audio.crystal(), () => audio.rockfall(), () => audio.cargoBump(true)];
+  for (const cue of cues) {
+    for (const source of ac.sources) source.onended?.();
+    const before = ac.sources.length;
+    cue();
+    assert.ok(ac.sources.length > before);
+    assert.ok(ac.sources.slice(before).every(s => s.stopAt > s.startAt && s.stopAt < ac.currentTime + 1));
+  }
+  const count = ac.sources.length;
+  audio.setBackgrounded(true);
+  for (const cue of cues) cue();
+  audio.setBackgrounded(false);
+  audio.setMuted(true);
+  for (const cue of cues) cue();
+  assert.equal(ac.sources.length, count);
 });
 
 test("storm threat modulates existing wind/ridge loops with zero allocations and pauses cleanly", (t) => {

@@ -160,8 +160,13 @@ test("sprint ghosts round-trip in RR2. binary wire v5 and RRQ.t. QR target codes
   assert.equal(qrDecoded.targetOnly, true);
 });
 
-test("v6.1 sprint packs resolve both new courses and vehicles from their own board dates", () => {
-  for (const [date, map, vehicle] of [["2026-12-26", "fjord", "glider"], ["2027-01-15", "trestle", "crawler"]] as const) {
+test("sprint packs use frozen roster boundaries and the full expanded fleet on later dates", () => {
+  for (const [date, map, vehicle] of [
+    ["2026-12-21", "trestle", "rally"], ["2026-12-22", "alpine", "rally"],
+    ["2027-01-05", "fjord", "glider"], ["2027-01-07", "trestle", "crawler"],
+    ["2026-12-28", "volcano", "hopper"], ["2027-06-02", "volcano", "cargo"],
+    ["2027-06-12", "lunar", "lunar"],
+  ] as const) {
     const ghost = recordSprintRun(date, 43.25);
     const target = decodeChallengeCode(`RRQ.t.${map}.${date}.44000`);
     assert.ok(target);

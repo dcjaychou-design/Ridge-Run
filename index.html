@@ -225,9 +225,10 @@
       <button class="icon-btn pit-close" id="pitCloseBtn" type="button" aria-label="关闭"><svg viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
       <p class="eyebrow">Ridge Run</p><h2 id="pitTitle">驾驶手册</h2>
       <section id="guidePanel" hidden>
-        <p class="modal-copy">划动首页或点箭头选图，点地图名查看八个赛区和推荐配件。每 500 米进入新赛段，四季巡礼保留经典路线。</p>
+        <p class="modal-copy">划动首页或点箭头选图，点地图名查看十个赛区和推荐配件。每 500 米进入新赛段，四季巡礼保留经典路线。</p>
         <p class="drive-note">穿过光环赚金币、攒氮气，车轮压上箭头板即可加速。撞碎路障会减速，跳过去能保住速度。矿洞里注意岩顶，提前收油压低车头。</p>
         <p class="drive-note">风暴峡湾的红色风向袋提前 40 米预告阵风。断裂索道可加速上桥或走谷底，重车在桥上慢行太久会压断桥面。</p>
+        <p class="drive-note">火山裂谷里，地面冒烟意味着喷口即将喷发，红圈标出落石位置。高空月面重力只有地球的 42%，越过陨坑后记得提早稳住车身。</p>
         <div class="pickup-guide">
           <canvas id="pickupKey" width="800" height="100" aria-label="金币、燃油、氮气和磁铁的赛道图标"></canvas>
           <span>金币</span><span>燃油</span><span>氮气</span><span>磁铁</span>
@@ -237,6 +238,9 @@
         <div class="drive-row"><span class="keys"><kbd>A</kbd>+<kbd>D</kbd></span>空中同时踩下两个踏板，减慢旋转</div>
         <div class="drive-row"><span class="keys"><kbd>Shift</kbd></span>接地时与油门同按喷氮气，也可用 W / ↑</div>
         <div class="drive-row"><span class="keys">#24 滑翔车</span>腾空按住主动键或双踏板展开滑翔翼，松开收翼，不消耗氮气</div>
+        <div class="drive-row"><span class="keys">#31 液压跳</span>接地点按 HOP 越障，冷却 2.4 秒，原地也能起跳</div>
+        <div class="drive-row"><span class="keys">#70 押运</span>平稳落地保住补给箱，每过 500 米按剩余箱数领赏金和燃油</div>
+        <div class="drive-row"><span class="keys">#99 微推</span>腾空按住 THRUST 消耗少量氮气，微调落点</div>
         <div class="drive-row"><span class="keys"><kbd>P</kbd><kbd>M</kbd></span>暂停 / 静音</div>
         <div class="drive-row"><span class="keys"><kbd>[</kbd><kbd>]</kbd></span>拉近 / 拉远镜头</div>
         <div class="drive-row"><span class="keys"><kbd>R</kbd>× 2</span>比赛中连按两次重开；驾照考核内单按 R 立即无延迟重来</div>
@@ -263,7 +267,7 @@
         </div>
 
         <button class="btn-ghost" id="settingsNitroBtn" type="button" aria-pressed="false" aria-describedby="assistNote">自动氮气辅助：关</button>
-        <p class="drive-note" id="assistNote">默认按住氮气键和油门点火。开启辅助后，接地踩油门自动喷射并隐藏氮气键；#24 仍保留滑翔键，腾空按住它或双踏板即可展翼。每日试炼和冲刺同样适用。</p>
+        <p class="drive-note" id="assistNote">默认按住氮气键和油门点火。开启辅助后，接地踩油门自动喷射，仍保留 #24 滑翔、#31 液压跳与 #99 微推技能键。每日试炼和冲刺同样适用。</p>
         <button class="btn-ghost" id="settingsMuteBtn" type="button">声音：开</button>
         <button class="btn-ghost" id="settingsQualityBtn" type="button">画质：自动</button>
         <button class="btn-ghost" id="settingsTuningBtn" type="button">实时手感调参台 <kbd>`</kbd></button>

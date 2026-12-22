@@ -1,6 +1,7 @@
 import { createChaseState, resetChaseState, type ChaseState } from "../chase";
 import { effectiveCameraWidth } from "../camera";
 import {
+  CARGO_CRATES,
   CURRENT_TERRAIN_VERSION,
   MAX_SAVE_INT,
   MAX_SPRINT_MS,
@@ -23,9 +24,10 @@ import {
   ghostTerrainVersion,
   type GhostPose,
 } from "../ghost/GhostSystem";
+import { countTrialMedals } from "../liveries";
 import { createMutators, type RunMutators } from "../physics/mutators";
 import { newPropState, type PropState } from "../physics/trackProps";
-import { MAP_ORDER, MAPS } from "../physics/maps";
+import { isMapEarned, MAP_ORDER, MAPS } from "../physics/maps";
 import { nitroCapacity, recommendedParts } from "../physics/parts";
 import { stageInfoAt } from "../physics/biomes";
 import { getTrial, type TrialDefinition } from "../trials";
@@ -101,6 +103,7 @@ export interface RunSession {
   exhaustTimer: number;
   nitroExhaustTimer: number;
   nitroActive: boolean;
+  thrusting: boolean;
   nextRockEcho: number;
   hasTouchedGround: boolean;
   chunkCursor: number;
@@ -125,6 +128,7 @@ export interface RunSession {
   highestStunt: string;
   highestStuntScore: number;
   missionEarnings: number;
+  cargoEarnings: number;
   missionSyncClock: number;
   runCustomTuned: boolean;
   activeGhosts: ActiveGhostEntry[];
@@ -219,6 +223,7 @@ export function createRunSession(fuelCapacity: number): RunSession {
     exhaustTimer: 0,
     nitroExhaustTimer: 0,
     nitroActive: false,
+    thrusting: false,
     nextRockEcho: 0,
     hasTouchedGround: false,
     chunkCursor: 0,
@@ -243,6 +248,7 @@ export function createRunSession(fuelCapacity: number): RunSession {
     highestStunt: "",
     highestStuntScore: 0,
     missionEarnings: 0,
+    cargoEarnings: 0,
     missionSyncClock: 0,
     runCustomTuned: false,
     activeGhosts: [],
@@ -278,6 +284,7 @@ export function resetRunSession(
   session.exhaustTimer = 0;
   session.nitroExhaustTimer = 0;
   session.nitroActive = false;
+  session.thrusting = false;
   session.nextRockEcho = 0;
   session.hasTouchedGround = false;
   session.chunkCursor = 0;
@@ -301,6 +308,7 @@ export function resetRunSession(
   session.highestStunt = "";
   session.highestStuntScore = 0;
   session.missionEarnings = 0;
+  session.cargoEarnings = 0;
   session.missionSyncClock = 0;
   session.runCustomTuned = customTuned;
   session.activeGhosts = activeGhosts;
@@ -488,6 +496,12 @@ export function resolveRunConfig(
   };
 }
 
+/** Medal awards and standard PBs both unlock courses, preserving prior purchases. */
+export function syncEarnedMaps(save: GameSave): void {
+  const medals = countTrialMedals(save.trialMedals);
+  save.unlockedMaps = MAP_ORDER.filter(id => save.unlockedMaps.includes(id) || isMapEarned(id, save.best, medals));
+}
+
 /** Standard and standard rival runs share only the launch map's board. */
 export function settleMapBest(save: GameSave, mapId: MapId, distance: number, ghost: GhostRecord | null): boolean {
   if (!save.unlockedMaps.includes(mapId) || !Number.isFinite(distance)) return false;
@@ -495,7 +509,7 @@ export function settleMapBest(save: GameSave, mapId: MapId, distance: number, gh
   if (metres <= (save.mapBests[mapId] ?? 0)) return false;
   save.mapBests[mapId] = metres;
   save.best = Math.max(save.best, metres);
-  save.unlockedMaps = MAP_ORDER.filter(id => save.unlockedMaps.includes(id) || save.best >= MAPS[id].unlockBest);
+  syncEarnedMaps(save);
   if (ghost && ghost.mode === "standard" && ghost.mapId === mapId && ghost.distance === metres && !ghost.targetOnly && ghost.frames.length >= 3) {
     save.mapGhosts[mapId] = compactGhost(ghost);
   } else delete save.mapGhosts[mapId];
@@ -530,6 +544,8 @@ export function buildHudSnapshot(params: {
   speed: number;
   state: GameState;
   crashed: boolean;
+  hopCooldown?: number;
+  crates?: number;
   viewportWidth: number;
   cameraScale: number;
 }): HudSnapshot {
@@ -556,6 +572,10 @@ export function buildHudSnapshot(params: {
   } else if (runMode === "chase") {
     trialObjective = `风暴距车 ${Math.max(0, Math.round(session.chase.gap))}m`;
   }
+  if (params.crates !== undefined) {
+    const cargo = `补给箱 ${params.crates}/${CARGO_CRATES}`;
+    trialObjective = trialObjective ? `${trialObjective} · ${cargo}` : cargo;
+  }
   const best =
     runMode === "daily"
       ? save.dailyBest
@@ -581,6 +601,7 @@ export function buildHudSnapshot(params: {
     stageAccent: stage.accent,
     nitro: session.jump.nitroTime,
     nitroCapacity: nitroCapacity(runConfig.parts.mod, session.mutators),
+    hopCooldown: runConfig.vehicleId === "hopper" ? params.hopCooldown ?? 0 : undefined,
     magnet: session.jump.magnetTime,
     combo: session.jump.perfectCombo,
     cameraWidth: effectiveCameraWidth(

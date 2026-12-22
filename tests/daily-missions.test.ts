@@ -217,33 +217,39 @@ test("v6.0 daily and sprint seeds keep their exact six-map rotation and direct v
   }
 });
 
-test("v6.1 keeps half-weight medley while drawing every vehicle on every official course", () => {
-  const date = "2026-12-21";
-  const era = dailyRosterForDate(date);
-  assert.equal(era.effectiveFrom, date);
-  assert.deepEqual(era.maps, ["alpine", "glacier", "canyon", "summit", "medley", "cavern", "fjord", "trestle"]);
-  assert.deepEqual(era.vehicles, ["rally", "moto", "truck", "glider", "crawler"]);
-  const weights = new Map<string, number>();
-  for (let seed = 1; seed <= 75; seed++) {
-    const map = dailyMapFor(seed, date);
-    const vehicle = dailyVehicleFor(seed, date);
-    assert.equal(vehicle, era.vehicles[Math.floor(seed / 15) % 5]);
-    const key = `${map}/${vehicle}`;
-    weights.set(key, (weights.get(key) ?? 0) + 1);
-  }
-  for (const map of era.maps) {
-    for (const vehicle of era.vehicles) {
-      assert.equal(weights.get(`${map}/${vehicle}`), map === "medley" ? 1 : 2);
+test("v6.1 and v6.3 give every vehicle every course, with half weight for medley", () => {
+  const oldMaps = ["alpine", "glacier", "canyon", "summit", "medley", "cavern", "fjord", "trestle"];
+  const oldVehicles = ["rally", "moto", "truck", "glider", "crawler"];
+  for (const [date, maps, vehicles, slots] of [
+    ["2026-12-21", oldMaps, oldVehicles, 15],
+    ["2026-12-22", [...oldMaps, "volcano", "lunar"], [...oldVehicles, "hopper", "cargo", "lunar"], 19],
+  ] as const) {
+    const era = dailyRosterForDate(date);
+    assert.deepEqual(era, { effectiveFrom: date, maps, vehicles });
+    const weights = new Map<string, number>();
+    for (let seed = 1; seed <= slots * vehicles.length; seed++) {
+      const map = dailyMapFor(seed, date);
+      const vehicle = dailyVehicleFor(seed, date);
+      assert.equal(vehicle, vehicles[Math.floor(seed / slots) % vehicles.length]);
+      const key = `${map}/${vehicle}`;
+      weights.set(key, (weights.get(key) ?? 0) + 1);
     }
-  }
-  for (const seedFor of [dailySeedFor, sprintSeedFor]) {
-    const seen = new Set<string>();
-    for (let day = 0; day < 365; day++) {
-      const key = utcDateKey(new Date(Date.UTC(2026, 11, 21 + day)));
-      const seed = seedFor(key);
-      seen.add(`${dailyMapFor(seed, key)}/${dailyVehicleFor(seed, key)}`);
+    for (const map of maps) {
+      for (const vehicle of vehicles) {
+        assert.equal(weights.get(`${map}/${vehicle}`), map === "medley" ? 1 : 2);
+      }
     }
-    assert.deepEqual(seen, new Set(weights.keys()));
+    // A client from this era continued to use its last draw on subsequent days.
+    const shipped = DAILY_ROSTER_ERAS.filter(item => item.effectiveFrom <= date);
+    for (const seedFor of [dailySeedFor, sprintSeedFor]) {
+      const seen = new Set<string>();
+      for (let day = 0; day < 730; day++) {
+        const key = utcDateKey(new Date(Date.parse(date) + day * 86400000));
+        const seed = seedFor(key);
+        seen.add(`${dailyMapFor(seed, key, shipped)}/${dailyVehicleFor(seed, key, shipped)}`);
+      }
+      assert.deepEqual(seen, new Set(weights.keys()));
+    }
   }
 });
 

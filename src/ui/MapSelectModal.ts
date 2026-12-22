@@ -1,5 +1,6 @@
 import type { AudioController } from "../audio/AudioController";
-import { MAP_ORDER, MAPS } from "../physics/maps";
+import { countTrialMedals } from "../liveries";
+import { MAP_ORDER, MAPS, isMapEarned } from "../physics/maps";
 import { PARTS, recommendedParts } from "../physics/parts";
 import { persistSave } from "../storage";
 import type { GameSave, MapId } from "../types";
@@ -11,7 +12,7 @@ import { closeOverlay, isOverlayOpen, openOverlay } from "./Overlays";
 export function selectMap(save: GameSave, id: MapId, buy = false): boolean {
   const map = MAPS[id];
   if (!save.unlockedMaps.includes(id)) {
-    if (save.best < map.unlockBest) {
+    if (!isMapEarned(id, save.best, countTrialMedals(save.trialMedals))) {
       if (!buy || save.coins < map.unlockCoins) return false;
       save.coins -= map.unlockCoins;
     }
@@ -91,7 +92,7 @@ export class MapSelectModal {
     byId("introBest").textContent = String(this.save.mapBests[id] ?? 0);
     byId("mapSelectBtn").style.setProperty("--accent", map.accent);
     byId("startLabel").textContent = this.locked ? "查看解锁" : "发车出发";
-    byId("startBtn").title = this.locked ? "查看里程或金币解锁条件" : "Enter 开始 · 按住 D 直接加速发车";
+    byId("startBtn").title = this.locked ? "查看地图解锁条件" : "Enter 开始 · 按住 D 直接加速发车";
   }
 
   restoreSelection(): void {
@@ -146,22 +147,27 @@ export class MapSelectModal {
       const map = MAPS[id];
       const owned = save.unlockedMaps.includes(id);
       const fastest = save.mapSprintBests[id];
+      const threshold = map.unlockMedals !== undefined ? `${map.unlockMedals} 枚奖牌` : `${map.unlockBest}m`;
       card.setAttribute("aria-pressed", String(id === preview));
       card.classList.toggle("is-locked", !owned);
       card.innerHTML = `<span class="map-id">${map.english}</span>
         <strong>${map.name}</strong><span class="map-tags">${map.tags}</span>
-        <span class="map-record">${owned ? `最佳 ${save.mapBests[id] ?? 0}m` : `未解锁 · ${map.unlockBest}m / ${map.unlockCoins} 币`}</span>
+        <span class="map-record">${owned ? `最佳 ${save.mapBests[id] ?? 0}m` : `未解锁 · ${threshold} / ${map.unlockCoins} 币`}</span>
         ${fastest ? `<span class="map-time">冲刺 ${formatRaceTime(fastest)}</span>` : ""}`;
     }
     const map = MAPS[preview];
-    byId("mapDetail").textContent = this.locked
-      ? `任意常规赛达到 ${map.unlockBest}m 免费解锁，或使用金币。当前最佳 ${save.best}m。`
-      : map.stages.join(" → ");
+    const medals = countTrialMedals(save.trialMedals);
+    const earned = isMapEarned(preview, save.best, medals);
+    byId("mapDetail").textContent = !this.locked || earned ? map.stages.join(" → ")
+      : map.unlockMedals !== undefined
+        ? `累计 ${map.unlockMedals} 枚考核奖牌免费解锁，或使用金币。已获 ${medals} 枚。`
+        : `任意常规赛达到 ${map.unlockBest}m 免费解锁，或使用金币。当前最佳 ${save.best}m。`;
     const { tire, mod } = recommendedParts(preview);
     byId("mapRecommendation").textContent = `官方推荐 · ${PARTS[tire].name} + ${PARTS[mod].name}`;
     const short = map.unlockCoins - save.coins;
-    this.confirm.disabled = this.locked && short > 0;
+    this.confirm.disabled = this.locked && !earned && short > 0;
     this.confirm.textContent = !this.locked ? `选择${map.name}`
+      : earned ? `免费解锁${map.name}`
       : short > 0 ? `还差 ${short} 金币` : `确认花 ${map.unlockCoins} 金币解锁${map.name}`;
   }
 

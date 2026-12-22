@@ -1,5 +1,8 @@
 import {
   BIOME_TRANSITION,
+  GRAVEL_DRAG_MULTIPLIER,
+  GRAVEL_GRIP,
+  GRAVEL_ROLLING_RESISTANCE,
   ICE_GRIP,
   MUD_GRIP,
   STAGE_LENGTH,
@@ -224,6 +227,27 @@ const TRESTLE = grade(ALPINE, GLACIER, 0.35, {
   groundTop: "#795237", groundUpper: "#483a32", rim: "#ffcf7d", rimHalo: "#da8245",
 });
 
+const VOLCANO = grade(CANYON, SUMMIT, 0.5, {
+  skyTop: "#24182f", skyUpper: "#47223c", skyMid: "#9e3940", skyLow: "#e95a34", skyHorizon: "#ffb450",
+  sunGlow: "#ff5521", sunCore: "#ffe8af", sunAlpha: 0.74, starAlpha: 0.09, birdAlpha: 0,
+  farTop: "#bf5152", farBottom: "#ec723b", midTop: "#723144", nearTop: "#362539", nearBottom: "#211829",
+  groundTop: "#5b3341", groundUpper: "#382334", groundMid: "#1f182b", groundBottom: "#110f1d",
+  hazeColor: "#ff6933", rim: "#ff9450", rimHalo: "#fc3f1a", rimSoft: "#ffe8a9",
+  rockColor: "#241b2d", strataColor: "#fe653d", detailColor: "#ffa142",
+});
+
+// A star field above bare basalt; grading between these four moods can't introduce clouds or pines.
+const LUNAR = grade(CANYON, SUMMIT, 0.9, {
+  skyTop: "#04081d", skyUpper: "#0a1132", skyMid: "#192557", skyLow: "#374583", skyHorizon: "#788bca",
+  skyBottom: "#202546", sunGlow: "#a8bcff", sunCore: "#f7feff", sunEdge: "#dceaff", sunAlpha: 0.5,
+  starAlpha: 1.65, cloudAlpha: 0, birdAlpha: 0, atmosphere: "night", nightFactor: 1,
+  farTop: "#808abd", farBottom: "#515b8f", midTop: "#525d88", midBottom: "#292f55",
+  nearTop: "#353b61", nearBottom: "#171c3e", crestColor: "#dbe4ff", hazeAlpha: 0.03, hazeColor: "#789aff",
+  groundTop: "#8589ab", groundUpper: "#565879", groundMid: "#323654", groundBottom: "#161832",
+  rim: "#bfeaff", rimHalo: "#828eff", rimSoft: "#f6fcff", strataColor: "#adafd8",
+  detailColor: "#ccd8ef", rockColor: "#454667",
+});
+
 const PALETTES: Record<MapId, readonly [BiomePalette, BiomePalette, BiomePalette, BiomePalette]> = {
   medley: [ALPINE, GLACIER, CANYON, SUMMIT],
   alpine: [
@@ -267,6 +291,18 @@ const PALETTES: Record<MapId, readonly [BiomePalette, BiomePalette, BiomePalette
     grade(TRESTLE, ALPINE, 0.38, { skyTop: "#38658c", skyHorizon: "#ffcd85", treeAlpha: 0.52, hazeAlpha: 0.24 }),
     grade(TRESTLE, CANYON, 0.69, { skyTop: "#643540", skyHorizon: "#f8b570", treeAlpha: 0.22, rim: "#ffbb72" }),
     grade(TRESTLE, GLACIER, 0.64, { skyTop: "#4b5892", skyHorizon: "#ffecca", hazeAlpha: 0.39, treeAlpha: 0.12, snowCap: 0.33 }),
+  ],
+  volcano: [
+    VOLCANO,
+    { ...VOLCANO, skyTop: "#45303d", skyMid: "#be813c", skyHorizon: "#fff798", hazeColor: "#ffe86a", hazeAlpha: 0.32, rim: "#ffdf68" },
+    { ...VOLCANO, skyTop: "#350e2a", skyMid: "#a62036", skyHorizon: "#ff6836", groundTop: "#84302b", rim: "#ff6536", rimHalo: "#ff190e" },
+    { ...VOLCANO, skyTop: "#120b28", skyMid: "#572144", skyHorizon: "#ffd58c", starAlpha: 0.75, sunAlpha: 0.15, nightFactor: 1 },
+  ],
+  lunar: [
+    LUNAR,
+    { ...LUNAR, skyTop: "#100c2e", skyMid: "#332264", skyHorizon: "#cf98ff", rim: "#e1cfff", sunAlpha: 0.22 },
+    { ...LUNAR, skyTop: "#020715", skyMid: "#161e36", skyHorizon: "#868ca1", groundTop: "#9396a9", rim: "#e9eeff", sunAlpha: 0.05 },
+    { ...LUNAR, skyTop: "#071733", skyMid: "#184775", skyHorizon: "#7adce8", rim: "#95f6ff", sunCore: "#acefff", sunGlow: "#58a8ff", sunAlpha: 1 },
   ],
 };
 
@@ -453,6 +489,15 @@ function profileForStage(stage: number): StageProfile {
   const base = START_X + stage * STAGE_LENGTH;
   const profile: StageProfile = { patches: [], vents: [] };
 
+  if (theme === "volcano") {
+    // Each hundred-metre interval retains a clear approach and exit at its marker.
+    const rng = mulberry32(getLayoutSeed() ^ Math.imul(stage + 1, 0xe31a7643));
+    for (let x = base; x < base + STAGE_LENGTH; x += 100) {
+      const start = x + 22 + rng() * 32;
+      profile.patches.push({ kind: "gravel", start, end: start + 18 + rng() * 12, stage });
+    }
+  }
+
   if (theme === "glacier" || theme === "canyon") {
     const ice = theme === "glacier";
     const seed = getLayoutSeed();
@@ -567,18 +612,19 @@ export function surfaceAt(x: number, gripFactor: number): SurfaceState {
   if (d < 0) return GROUND_SURFACE;
   const stage = Math.floor(d / STAGE_LENGTH);
   const theme = themeAtStage(getWorldMap(), stage);
-  if (theme !== "glacier" && theme !== "canyon") return GROUND_SURFACE;
+  if (theme !== "glacier" && theme !== "canyon" && theme !== "volcano") return GROUND_SURFACE;
 
   for (const patch of profileForStage(stage).patches) {
     if (x < patch.start || x > patch.end) continue;
-    const base = patch.kind === "ice" ? ICE_GRIP : MUD_GRIP;
+    const gravel = patch.kind === "gravel";
+    const base = gravel ? GRAVEL_GRIP : patch.kind === "ice" ? ICE_GRIP : MUD_GRIP;
     const offset =
       clamp((gripFactor - 1) / 0.9, 0, 1) * TIRE_PENALTY_OFFSET;
     return {
       kind: patch.kind,
       grip: base + (1 - base) * offset,
-      rollingResistance: patch.kind === "ice" ? 0 : 460,
-      dragMultiplier: patch.kind === "ice" ? 0.38 : 1.85,
+      rollingResistance: gravel ? GRAVEL_ROLLING_RESISTANCE : patch.kind === "ice" ? 0 : 460,
+      dragMultiplier: gravel ? GRAVEL_DRAG_MULTIPLIER : patch.kind === "ice" ? 0.38 : 1.85,
     };
   }
   return GROUND_SURFACE;

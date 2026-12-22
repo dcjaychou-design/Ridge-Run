@@ -6,6 +6,7 @@ import {
   CURRENT_TERRAIN_VERSION,
   DAILY_RECORD_BOUNTY,
   GOAL_STEP,
+  HOP_COOLDOWN,
   MAX_LINEAR_SPEED,
   RESCUE_FUEL_COST,
   SAVE_KEY,
@@ -17,7 +18,7 @@ import { resetLiveTuning, setLiveTuningField } from "../src/physics/tuning.ts";
 import { PosterGenerator, type PosterData } from "../src/ui/PosterGenerator.ts";
 import { GarageModal } from "../src/ui/GarageModal.ts";
 import { VehicleRenderer, type VehicleVisual } from "../src/render/VehicleRenderer.ts";
-import { MAPS } from "../src/physics/maps.ts";
+import { MAP_ORDER, MAPS } from "../src/physics/maps.ts";
 import { recommendedParts } from "../src/physics/parts.ts";
 import { VehiclePhysics } from "../src/physics/VehiclePhysics.ts";
 import { getWorldMap, getWorldTerrainVersion } from "../src/physics/terrain.ts";
@@ -273,6 +274,10 @@ test("game entry coalesces end and restart frames, keeps UTC entry dates and rou
     await import("../src/main.ts");
     assert.deepEqual(h.tick(), { paints: 1, pending: 0 });
     h.node("prevStageBtn").click();
+    assert.equal(h.node("previewName").textContent, "高空月面");
+    h.node("prevStageBtn").click();
+    assert.equal(h.node("previewName").textContent, "火山裂谷");
+    h.node("prevStageBtn").click();
     assert.equal(h.node("previewName").textContent, "断裂索道");
     assert.equal(h.node("previewStage").textContent, "未解锁");
     assert.equal(h.node("startLabel").textContent, "查看解锁");
@@ -280,7 +285,7 @@ test("game entry coalesces end and restart frames, keeps UTC entry dates and rou
     h.key("KeyD", h.body);
     assert.equal(h.node("mapOverlay").classList.contains("is-hidden"), false);
     assert.equal(h.node("gasBtn").classList.contains("is-pressed"), false);
-    assert.equal(h.node("mapList").children.length, 8);
+    assert.equal(h.node("mapList").children.length, MAP_ORDER.length);
     assert.match(h.node("mapRecommendation").textContent, /原厂全地形胎.*强化防滚架/);
     assert.equal(h.save().coins, 500);
     h.key("ArrowLeft", h.body);
@@ -295,6 +300,8 @@ test("game entry coalesces end and restart frames, keeps UTC entry dates and rou
     assert.equal(getWorldMap(), "trestle");
     assert.equal(h.save().coins, 500);
     assert.deepEqual(h.tick(), { paints: 1, pending: 0 });
+    h.node("nextStageBtn").click();
+    h.node("nextStageBtn").click();
     h.node("nextStageBtn").click();
     assert.equal(h.node("previewName").textContent, "晨雾松林");
     assert.equal(h.node("startLabel").textContent, "发车出发");
@@ -311,7 +318,7 @@ test("game entry coalesces end and restart frames, keeps UTC entry dates and rou
     h.key("Escape", h.body);
     h.node("pauseHomeBtn").click();
     h.node("challengeClearBtn").click();
-    for (const preview of ["fjord", "trestle", "alpine"]) {
+    for (const preview of ["fjord", "trestle", "volcano", "lunar", "alpine"]) {
       h.node("nextStageBtn").click();
       assert.equal(getWorldMap(), preview);
       assert.equal(h.save().selectedMap, preview === "alpine" ? "alpine" : "cavern");
@@ -682,7 +689,7 @@ test("game entry coalesces end and restart frames, keeps UTC entry dates and rou
       h.node("homeBtn").click();
       assist.click();
       assert.equal(boost.hidden, true);
-      h.location.hash = "#challenge=RRQ.t.fjord.2026-12-26.45000";
+      h.location.hash = "#challenge=RRQ.t.fjord.2027-01-05.45000";
       h.window.dispatch("hashchange");
       h.node("challengeStartBtn").click();
       assert.equal(boost.hidden, false);
@@ -697,7 +704,7 @@ test("game entry coalesces end and restart frames, keeps UTC entry dates and rou
       h.node("pauseBtn").click();
       h.node("pauseHomeBtn").click();
       h.node("challengeClearBtn").click();
-      h.location.hash = "#challenge=RRQ.t.trestle.2027-01-15.45000";
+      h.location.hash = "#challenge=RRQ.t.trestle.2027-01-07.45000";
       h.window.dispatch("hashchange");
       h.node("challengeStartBtn").click();
       assert.equal(boost.hidden, true);
@@ -802,6 +809,50 @@ test("game entry coalesces end and restart frames, keeps UTC entry dates and rou
       assert.deepEqual(afterChase.mapBests, beforeChase.mapBests);
       assert.equal(afterChase.best, beforeChase.best);
       assert.equal(afterChase.sprintFinishes, beforeChase.sprintFinishes);
+
+      // Borrowed skills must remain available with automatic ground ignition.
+      h.node("homeBtn").click();
+      const borrow = (map: string, date: string) => {
+        h.node("challengeClearBtn").click();
+        h.location.hash = `#challenge=RRQ.t.${map}.${date}.45000`;
+        h.window.dispatch("hashchange");
+        h.node("challengeStartBtn").click();
+        assert.equal(getWorldMap(), map);
+        assert.equal(h.save().autoNitroAssist, true);
+        h.tick();
+      };
+      const leave = () => { h.node("pauseBtn").click(); h.node("pauseHomeBtn").click(); };
+      const stub = VehiclePhysics.prototype.solve;
+      VehiclePhysics.prototype.solve = originalSolve;
+      borrow("volcano", "2026-12-28");
+      assert.equal(boost.hidden, false);
+      assert.equal(boost.querySelector("small").textContent, "HOP");
+      assert.equal(boost.styleProps.get("--charge"), "1turn");
+      for (let i = 0; i < 30; i++) h.tick();
+      h.key("ShiftLeft", h.body);
+      h.tick(tickMs);
+      h.keyUp("ShiftLeft");
+      assert.equal(boost.styleProps.get("--charge"), "0turn");
+      for (let i = 0; i < HOP_COOLDOWN / GOAL_STEP / 2; i++) h.tick(tickMs);
+      assert.equal(boost.styleProps.get("--charge"), "0.5turn");
+      assert.equal(boost.classList.contains("is-charged"), false);
+      for (let i = 0; i < HOP_COOLDOWN / GOAL_STEP / 2; i++) h.tick(tickMs);
+      assert.equal(boost.classList.contains("is-charged"), true);
+      leave();
+      borrow("fjord", "2027-01-16");
+      assert.equal(boost.hidden, false);
+      assert.equal(boost.querySelector("small").textContent, "THRUST");
+      assert.equal(boost.styleProps.get("--charge"), "0turn");
+      leave();
+      VehiclePhysics.prototype.solve = stub;
+      borrow("summit", "2026-12-29");
+      assert.equal(boost.hidden, true);
+      assert.match(h.node("trialObjective").textContent, /补给箱 3\/3/);
+      driveLimit = 510;
+      for (let i = 0; i < 300; i++) h.tick(50);
+      assert.match(h.node("toastDetail").textContent, /押运 3 箱 ×2.8/);
+      leave();
+      assert.deepEqual(h.save().unlockedVehicles, afterChase.unlockedVehicles);
     } finally {
       PosterGenerator.prototype.render = poster;
       resetLiveTuning();
@@ -878,6 +929,10 @@ test("garage previews both slots without spending, unlocks once, and remembers e
   assert.equal(tireAction.disabled, true, "an owned part cannot be equipped on a borrowed car");
   garage.cycle(1);
   assert.match(h.node("garageVehicleSpecs").innerHTML, /履带/);
+  for (const trait of [/底盘液压跳/, /物理载货押运/, /低阻磁感悬架/]) {
+    garage.cycle(1);
+    assert.match(h.node("garageVehicleBlurb").textContent, trait);
+  }
   garage.cycle(1);
   assert.deepEqual(visual?.parts, { tire: "studs", mod: "wing" });
   choose("stock");

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { START_X, VEHICLES } from "../src/constants.ts";
+import { START_X, TRAILER_HALF_WIDTH, TRAILER_WHEEL_RADIUS, VEHICLES } from "../src/constants.ts";
 import { biomePaletteAt, stageInfoAt } from "../src/physics/biomes.ts";
 import { MAP_ORDER } from "../src/physics/maps.ts";
 import { VehiclePhysics } from "../src/physics/VehiclePhysics.ts";
@@ -24,9 +24,17 @@ test("menu showcase seats every vehicle on the real slope without moving the liv
     const composed = showcase.compose(rc, config);
     assert.notEqual(composed.view, view);
     assert.equal(composed.showcase, true);
-    const ratio = config.displayLength * composed.view.scale / rc.width;
-    assert.ok(ratio > 0.27 && ratio < 0.4, `${config.id} must be featured without cropping`);
-    const centre = (showcase.car.x - composed.view.x) * composed.view.scale / rc.width + 0.5;
+    const { trailer } = showcase.car;
+    assert.equal(Boolean(trailer), config.id === "cargo");
+    const front = showcase.car.x + config.displayLength / 2;
+    const rear = trailer ? trailer.x - TRAILER_HALF_WIDTH : front - config.displayLength;
+    const ratio = (front - rear) * composed.view.scale / rc.width;
+    assert.ok(ratio > 0.27 && ratio < (trailer ? 0.43 : 0.4), `${config.id} must be featured without cropping`);
+    const centre = ((front + rear) / 2 - composed.view.x) * composed.view.scale / rc.width + 0.5;
+    if (trailer) {
+      const { x, y } = trailer.wheelWorld;
+      assert.ok(Math.abs((heightAt(x) - y) * Math.cos(trailer.angle) - TRAILER_WHEEL_RADIUS) < 0.12);
+    }
     assert.ok(centre - ratio / 2 > 0.47 && centre + ratio / 2 < 0.98);
     const lens = composed.view.scale;
     showcase.compose({ ...rc, view: { ...view, scale: 21 } }, config);
@@ -47,7 +55,10 @@ test("menu showcase seats every vehicle on the real slope without moving the liv
       const { x, y, scale } = frame.view;
       const cx = width / 2 + (showcase.car.x - x) * scale;
       const cy = height / 2 + (showcase.car.y - y) * scale;
-      assert.ok(cx > width * 0.45 && cx < width * 0.65);
+      const rear = showcase.car.trailer ? width / 2 + (showcase.car.trailer.x - TRAILER_HALF_WIDTH - x) * scale : cx - config.displayLength * scale / 2;
+      const centre = (rear + cx + config.displayLength * scale / 2) / 2;
+      assert.ok(centre > width * 0.45 && centre < width * 0.65);
+      assert.ok(rear > 0, "rear bumper or trailer must be visible");
       assert.ok(cy > height * 0.42 && cy < height * 0.55);
       assert.ok(cx + config.displayLength * scale * 0.5 < width, "front bumper visible");
       assert.ok(cy + config.displayHeight * scale * 0.5 < height * 0.7, "wheels clear of controls");

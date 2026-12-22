@@ -144,11 +144,14 @@ function driveRidge(vehicle: VehicleId, level: number, technique: "hold" | "trim
   return { distance, time80, firstJump, perfect, fuelPer100: 100 * fuel / distance };
 }
 
-test("v6.1 rigs append to the permanent vehicle order with independent mileage and coin prices", () => {
-  assert.deepEqual(VEHICLE_ORDER, ["rally", "moto", "truck", "glider", "crawler"]);
-  assert.deepEqual(VEHICLE_ORDER.map(id => VEHICLES[id].number), ["07", "12", "88", "24", "55"]);
+test("new rigs append to the permanent wire order with independent free and coin unlocks", () => {
+  assert.deepEqual(VEHICLE_ORDER, ["rally", "moto", "truck", "glider", "crawler", "hopper", "cargo", "lunar"]);
+  assert.deepEqual(VEHICLE_ORDER.map(id => VEHICLES[id].number), ["07", "12", "88", "24", "55", "31", "70", "99"]);
   assert.deepEqual([VEHICLES.glider.unlockBest, VEHICLES.glider.unlockCoins], [1000, 750]);
   assert.deepEqual([VEHICLES.crawler.unlockBest, VEHICLES.crawler.unlockCoins], [800, 650]);
+  assert.deepEqual([VEHICLES.hopper.unlockMedals, VEHICLES.hopper.unlockCoins], [15, 1100]);
+  assert.deepEqual([VEHICLES.cargo.unlockBest, VEHICLES.cargo.unlockCoins], [1400, 1300]);
+  assert.deepEqual([VEHICLES.lunar.unlockMap, VEHICLES.lunar.unlockBest, VEHICLES.lunar.unlockCoins], ["lunar", 1000, 1600]);
   assert.equal(VEHICLES.glider.wheelPositions.length, 2);
   assert.equal(VEHICLES.crawler.wheelPositions.length, 4);
 });

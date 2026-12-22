@@ -3,14 +3,18 @@ import assert from "node:assert/strict";
 import {
   GOAL_STEP, VEHICLES, deriveVehicleStats, BIOME_PERIOD, CURRENT_TERRAIN_VERSION, ICE_GRIP, MUD_GRIP, STAGE_LENGTH,
   START_X, TERRAIN_RAMP_START, TERRAIN_SEGMENT_LENGTH, FUEL_PICKUP_AMOUNT, SPRINT_DISTANCE,
+  GRAVEL_GRIP, GEOTHERMAL_PERIOD, ROCK_FALL_TIME, ROCK_RADIUS,
 } from "../src/constants.ts";
 import { fairUpgrades } from "../src/daily.ts";
 import { fuelBurnRate } from "../src/physics/fuel.ts";
 import { resetLiveTuning, setLiveTuningField } from "../src/physics/tuning.ts";
 import { generateChunkItems, pickupRadius } from "../src/items.ts";
 import { biomePaletteAt, stageInfoAt, surfaceAt, updraftAt, visiblePatches, visibleVents } from "../src/physics/biomes.ts";
-import { MAPS, MAP_ORDER, SEASONS, isMapId } from "../src/physics/maps.ts";
-import { newPropState, propsForSegment, stepTrackProps, type TrackProp } from "../src/physics/trackProps.ts";
+import { MAPS, MAP_ORDER, SEASONS, isMapEarned, isMapId } from "../src/physics/maps.ts";
+import {
+  geothermalLiftAt, geothermalPhase, geothermalVentForSegment, gravityScale, newPropState,
+  propsForSegment, rockPosition, stepTrackProps, type TrackProp,
+} from "../src/physics/trackProps.ts";
 import { VehiclePhysics } from "../src/physics/VehiclePhysics.ts";
 import { ceilingAt, createTerrainSampler, getWorldMap, heightAt, setWorldSeed, slopeAt } from "../src/physics/terrain.ts";
 import type { Item } from "../src/types.ts";
@@ -19,7 +23,7 @@ test.afterEach(() => setWorldSeed(0));
 
 test("all C1 routes keep a flat launch and isolated samplers through ten loops", () => {
   assert.equal(CURRENT_TERRAIN_VERSION, 6);
-  assert.deepEqual(MAP_ORDER, ["alpine", "glacier", "canyon", "summit", "medley", "cavern", "fjord", "trestle"]);
+  assert.deepEqual(MAP_ORDER, ["alpine", "glacier", "canyon", "summit", "medley", "cavern", "fjord", "trestle", "volcano", "lunar"]);
   assert.ok(!isMapId("constructor") && !isMapId("__proto__"));
   const profiles = new Set<string>();
   for (const id of MAP_ORDER) {
@@ -95,10 +99,15 @@ test("map changes invalidate hazard layouts without changing deterministic picku
       const x = START_X + stage * STAGE_LENGTH;
       const patches = visiblePatches(x, x + STAGE_LENGTH);
       const vents = visibleVents(x, x + STAGE_LENGTH);
-      if (id === "glacier" || id === "canyon") {
+      if (id === "glacier" || id === "canyon" || id === "volcano") {
         assert.ok(patches.length >= 3);
         for (const patch of patches) {
-          assert.equal(surfaceAt((patch.start + patch.end) / 2, 1).grip, id === "glacier" ? ICE_GRIP : MUD_GRIP);
+          const surface = surfaceAt((patch.start + patch.end) / 2, 1);
+          assert.equal(surface.grip, id === "glacier" ? ICE_GRIP : id === "volcano" ? GRAVEL_GRIP : MUD_GRIP);
+          if (id === "volcano") {
+            assert.equal(surface.kind, "gravel");
+            assert.ok(surface.rollingResistance > 0 && surface.dragMultiplier > 1);
+          }
         }
       } else assert.equal(patches.length, 0);
       if (id === "summit") {
@@ -186,9 +195,106 @@ test("track furniture is reproducible after eviction, never overlaps or spawns i
         else assert.equal(prop.y, heightAt(prop.x));
         if (map === "glacier" && prop.kind === "barrier") assert.equal(prop.material, "ice");
       }
-      assert.equal(new Set(props.map(p => p.kind)).size, 3);
+      const expected = ["pad", "gate", "barrier"];
+      if (map === "volcano") expected.push("rock");
+      if (map === "lunar") expected.push("crystal");
+      assert.deepEqual(new Set(props.map(p => p.kind)), new Set(expected));
     }
   }
+});
+
+test("new maps use distinct free routes, with lunar gravity and crater rims isolated to the Moon", () => {
+  assert.equal(isMapEarned("volcano", 1399, 24), false);
+  assert.equal(isMapEarned("volcano", 1400, 0), true);
+  assert.equal(isMapEarned("lunar", 10_000_000, 11), false);
+  assert.equal(isMapEarned("lunar", 0, 12), true);
+  for (const id of MAP_ORDER) {
+    setWorldSeed(73, undefined, id);
+    assert.equal(gravityScale(), id === "lunar" ? 0.42 : 1);
+    const route = createTerrainSampler(73, undefined, id);
+    const x = START_X + TERRAIN_SEGMENT_LENGTH;
+    if (id !== "lunar") {
+      for (let i = 0; i < 80; i++) assert.notEqual(route.segmentKindAt(x + i * TERRAIN_SEGMENT_LENGTH), "crater");
+      continue;
+    }
+    assert.equal(route.segmentKindAt(x), "crater");
+    const h = (u: number) => route.heightAt(x + u * TERRAIN_SEGMENT_LENGTH);
+    assert.ok(h(0.5) > Math.max(h(0.2), h(0.8)) + 2);
+  }
+});
+
+test("geothermal warning and lift share a seeded, periodic clock and never leak between maps", () => {
+  setWorldSeed(57, undefined, "volcano");
+  const vent = geothermalVentForSegment(1)!;
+  const start = GEOTHERMAL_PERIOD * (1 - vent.phase / (2 * Math.PI));
+  for (const cycle of [0, 1, 100]) {
+    const t = start + cycle * GEOTHERMAL_PERIOD;
+    for (const [offset, phase] of [[0, "warning"], [1.199, "warning"], [1.2, "eruption"], [3.399, "eruption"], [3.4, "idle"]] as const) {
+      assert.equal(geothermalPhase(vent, t + offset), phase);
+      assert.equal(geothermalLiftAt(vent.x, t + offset), phase === "eruption" ? -9.5 : 0);
+      assert.equal(geothermalLiftAt(vent.x + vent.width / 2 + 0.01, t + offset), 0);
+    }
+  }
+  for (let i = 0; i < 130; i++) {
+    const slot = geothermalVentForSegment(i);
+    if (slot) assert.ok(propsForSegment(i).every(p => Math.abs(p.x - slot.x) >= 7));
+  }
+  assert.deepEqual(geothermalVentForSegment(1), vent);
+  setWorldSeed(58, undefined, "volcano");
+  assert.notDeepEqual(geothermalVentForSegment(1), vent);
+  setWorldSeed(57, undefined, "summit");
+  assert.equal(geothermalVentForSegment(1), null);
+  assert.equal(geothermalLiftAt(vent.x, start + 2), 0);
+});
+
+test("falling rocks arm 35m ahead once, share the visible arc, and expire even if dodged", () => {
+  setWorldSeed(57, undefined, "volcano");
+  const target = propsForSegment(2).find(p => p.kind === "rock")!;
+  const rig = new VehiclePhysics(VEHICLES.rally);
+  for (const dodge of [true, false]) {
+    const state = newPropState(), hits: TrackProp[] = [];
+    const step = (time: number, dt = GOAL_STEP) => stepTrackProps(state, rig.car, rig.vehicle, rig.car, time, dt, p => {
+      if (p.kind === "rock") hits.push(p);
+    });
+    rig.teleportTo(target.x - 35.01); step(1);
+    rig.teleportTo(target.x - 35); step(2, 0);
+    assert.equal(state.rocks.size, 0);
+    step(2);
+    const rock = state.rocks.get(target.id)!;
+    assert.equal(rock.startTime, 2);
+    const endTime = 2 + ROCK_FALL_TIME;
+    assert.deepEqual(rockPosition(rock, endTime), { x: target.x, y: target.y - ROCK_RADIUS });
+    rig.teleportTo(target.x - 40); step(2.1);
+    assert.equal(state.rocks.get(target.id), rock);
+    rig.teleportTo(target.x + (dodge ? 5 : 0));
+    for (let i = 0; i <= 120; i++) {
+      const time = endTime - (120 - i) * GOAL_STEP;
+      step(time);
+      if (hits.length) {
+        const impact = rockPosition(rock, time);
+        assert.deepEqual(hits[0], { ...target, ...impact });
+        break;
+      }
+    }
+    assert.equal(state.rocks.size, 0);
+    assert.ok(state.spent.has(target.id));
+    rig.teleportTo(target.x - 35); step(8);
+    assert.equal(state.rocks.size, 0);
+    assert.equal(hits.length, dodge ? 0 : 1);
+  }
+});
+
+test("lunar crystals can be missed or collected once, never mistaken for barriers", () => {
+  setWorldSeed(0, undefined, "lunar");
+  const prop = propsForSegment(1).find(p => p.kind === "crystal")!;
+  const rig = new VehiclePhysics(VEHICLES.rally), state = newPropState();
+  const hits: TrackProp[] = [];
+  const step = () => stepTrackProps(state, rig.car, rig.vehicle, rig.car, 2, GOAL_STEP, p => hits.push(p));
+  rig.teleportTo(prop.x); rig.car.y -= 4; step();
+  assert.equal(hits.length, 0);
+  rig.teleportTo(prop.x); rig.car.vx = 12; step(); step();
+  assert.equal(rig.car.vx, 12);
+  assert.deepEqual(hits, [prop]);
 });
 
 test("a real fixed-step alpine launch threads the gate and cannot farm it on reverse", () => {

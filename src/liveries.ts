@@ -155,6 +155,21 @@ const UNLOCK_RULES: Record<VehicleId, Record<Exclude<LiveryId, "factory">, Liver
     carbon: { mapId: "cavern", mapDistance: 600, medals: 10 },
     ace: { mapId: "glacier", mapDistance: 1100, medals: 16, goldMedals: 6 },
   },
+  hopper: {
+    rescue: { mapId: "trestle", mapDistance: 500, medals: 4 },
+    carbon: { mapId: "cavern", mapDistance: 600, medals: 10 },
+    ace: { mapId: "trestle", mapDistance: 1100, medals: 16, goldMedals: 6 },
+  },
+  cargo: {
+    rescue: { mapId: "canyon", mapDistance: 600, medals: 4 },
+    carbon: { mapId: "volcano", mapDistance: 600, medals: 10 },
+    ace: { mapId: "volcano", mapDistance: 1100, medals: 16, goldMedals: 6 },
+  },
+  lunar: {
+    rescue: { mapId: "lunar", mapDistance: 500, medals: 4 },
+    carbon: { mapId: "volcano", mapDistance: 600, medals: 10 },
+    ace: { mapId: "lunar", mapDistance: 1100, medals: 16, goldMedals: 6 },
+  },
 };
 
 export function isLiveryId(value: unknown): value is LiveryId {

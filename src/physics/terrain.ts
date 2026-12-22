@@ -22,7 +22,7 @@ import { getLiveTuning, onLiveTuningChange } from "./tuning";
  * The world past `START_X` is partitioned into fixed 56 m macro blocks.
  * Each block connects deterministic boundary anchors `(height, slope)` via a
  * cubic Hermite spine and overlays a biome-weighted set-piece feature
- * (`rolling`, `launch`, `whoops`, `climb`, `basin`, `summitGap`, `tunnel`) windowed by a
+ * (`rolling`, `launch`, `whoops`, `climb`, `basin`, `summitGap`, `tunnel`, `crater`) windowed by a
  * C1-flat smoothstep envelope (`env(0) = env'(0) = env(1) = env'(1) = 0`).
  *
  * This guarantees:
@@ -102,6 +102,8 @@ function segmentKindFor(seg: number, route: Route): TerrainSegmentKind {
   if (mapId === "cavern" && seg % 5 === 1) return "tunnel";
   if (mapId === "canyon" && seg % 4 === 1) return "basin";
   if (mapId === "summit" && seg % 4 === 1) return "summitGap";
+  if (mapId === "lunar" && seg % 3 === 1) return "crater";
+  if (mapId === "volcano" && seg % 4 === 1) return "basin";
   // Leave two approach blocks between spans. Both valley shapes start and
   // finish on the same C1 spine as the rest of the lower route.
   if (mapId === "trestle" && seg % 3 === 1) return seg % 6 === 1 ? "basin" : "summitGap";
@@ -157,6 +159,9 @@ function featureProfile(kind: TerrainSegmentKind, u: number): number {
       return 5.4 * bell - 0.55 * (0.5 * (1 - Math.cos(2 * TAU * u)));
     case "tunnel":
       return 1.4 * bell - 0.9 * sWave;
+    case "crater":
+      // Raised rims around a broad, shallow floor. Both factors are C1-flat at the seams.
+      return 4.2 * bell * bell - 1.8 * Math.sin(TAU * u) ** 2;
     case "summitGap":
       // Twin flanking ridges around a soaring thermal valley trough.
       return 4.8 * bell - 1.9 * (0.5 * (1 - Math.cos(2 * TAU * u)));
